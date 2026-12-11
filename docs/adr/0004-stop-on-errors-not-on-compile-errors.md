@@ -1,0 +1,14 @@
+# A deployment stops on errors, not on compile errors
+
+Until now a failing schema clearing, a failing install file or a failing REST call never stopped a deployment: SQL*Plus exited 0 (or `apply.sh` lost the return code), and REST errors were only printed, so a deployment could finish "green" on a half-dropped or half-installed schema. dbFlow now stops the deployment on the first SQL error, in both connection modes, but **not** on an object created with compilation errors (ORA-24344): that is a warning, the deployment goes on, and the schema compile at the end of the deployment gets the chance to resolve it once all objects are in place. In SQLNET mode this is `WHENEVER SQLERROR EXIT` (SQL*Plus already treats compilation errors as warnings). In REST mode rest_compile logs an ORA-24344 statement as a warning and carries on with the next statement, exactly like SQL*Plus, so `success:false` from rest_compile always means a real error and `apply.sh` aborts on it.
+
+## Considered Options
+
+- **Keep going on every error, as before**: rejected, because a deployment that reports success on a broken schema can't be trusted, least of all in CI mode where nobody reads the log.
+- **Stop on compile errors too**: rejected, because objects often compile only once their dependencies, deployed later in the same run, are in place; stopping would make the deployment order fragile.
+- **In REST mode, let `apply.sh` ignore ORA-24344 but keep rest_compile stopping at it**: rejected, because the statements after the failing one in the same file (grants, comments, indexes) would be silently skipped, which SQL*Plus never does.
+
+## Consequences
+
+- Pipelines that used to go green despite errors now go red: a breaking change for 4.0.0. Typical causes are a missing FLASHBACK ARCHIVE ADMINISTER privilege for flashback-archived tables, and AQ queue tables, which schema clearing can't drop yet.
+- The rest_compile response contract changes (compile problems arrive with `success:true`), which is covered by the `api_level` 4 minimum.

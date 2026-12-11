@@ -2,6 +2,20 @@
 
 dbFlow builds and deploys Oracle/APEX projects from a git repository, consumed as a git submodule (`.dbFlow/`) by those projects.
 
+## Deployments
+
+**Init deployment**:
+A deployment that builds a release's schemas from scratch, on empty or cleared schemas. On a production instance it runs once, for the first release; on a build or test instance it lays down a known release that patches are then tested against.
+_Avoid_: initial install, full deployment, fresh install
+
+**Patch deployment**:
+A deployment of the changes between two releases, applied on top of the previous release already in the schemas. Every deployment to production after the first is a patch deployment.
+_Avoid_: update, delta deployment, upgrade
+
+**Schema clearing**:
+Dropping every object in the project's schemas at the start of an init deployment. It happens only when `CLEAR_SCHEMA_ON_INIT=YES`, and a failed schema clearing stops the deployment.
+_Avoid_: drop all, schema reset, wipe
+
 ## REST deployment
 
 **REST mode**:
