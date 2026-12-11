@@ -20,6 +20,10 @@ _Avoid_: no-OAuth mode, insecure mode
 The random secret, created when rest_compile is installed, that every REST request must present in both OAuth mode and token-only mode. It is not derived from schema or workspace names.
 _Avoid_: dbflow token, API key
 
+**Upgrade**:
+Running the current rest_compile installer again over an existing installation. There is no separate upgrade script: the installer must be safe to re-run, and keeps the client token and the OAuth client. The deployment log is not kept.
+_Avoid_: reinstall, migration
+
 ## Running unattended
 
 **CI mode**:
