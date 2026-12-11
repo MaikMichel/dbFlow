@@ -19,3 +19,9 @@ _Avoid_: no-OAuth mode, insecure mode
 **Client token**:
 The random secret, created when rest_compile is installed, that every REST request must present in both OAuth mode and token-only mode. It is not derived from schema or workspace names.
 _Avoid_: dbflow token, API key
+
+## Running unattended
+
+**CI mode**:
+A run in which no one is at the keyboard, switched on by `DBFLOW_JENKINS` or by the absence of a terminal. In CI mode a script never waits for input: each question either takes its default or stops the run with an error.
+_Avoid_: Jenkins mode, batch mode, non-interactive mode
