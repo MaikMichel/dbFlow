@@ -47,3 +47,13 @@ _Avoid_: reinstall, migration
 **CI mode**:
 A run in which no one is at the keyboard, switched on by `DBFLOW_JENKINS` or by the absence of a terminal. In CI mode a script never waits for input: each question either takes its default or stops the run with an error.
 _Avoid_: Jenkins mode, batch mode, non-interactive mode
+
+## Coding agents
+
+**Agent skill**:
+A skill that dbFlow installs into a project so that coding agents call `exec-sql.sh`, `build.sh` (with `release.sh`) or `apply.sh` the way dbFlow intends. It is a copy from the submodule, refreshed by running `setup.sh --agents` again.
+_Avoid_: agent snippet, AGENTS block
+
+**Routing block**:
+The short, dbFlow-managed block in a project's `AGENTS.md` or `CLAUDE.md` that tells coding agents which agent skill to use for which task. It holds no instructions of its own.
+_Avoid_: managed block, agent instructions
