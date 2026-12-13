@@ -78,9 +78,13 @@ _Avoid_: test data, sample project
 A manual run of the REST test steps against a REST mode installation that dbFlow does not control, such as oracleapex.com, with only the privileges an ordinary workspace schema has. It is never part of the full matrix.
 _Avoid_: oracleapex test, manual matrix
 
+**Sign-off**:
+The record on the release PR that a manual release step passed on a given commit, or was waived for a failure on the hosted instance's side, with the reason given. A missing sign-off blocks the release just like a red full matrix.
+_Avoid_: approval, manual check
+
 **Smoke run**:
-A run of only the test cases marked for it (by default one per connection mode), for quick feedback on a push to `develop`. A green smoke run is not a release gate.
-_Avoid_: quick test, sanity run
+A run of only the test cases marked for it (by default one per connection mode), wherever it runs. Every smoke run runs the same test cases; only the platform dbFlow runs on changes. In CI it gives quick feedback on a push to `develop` and is not a release gate; on macOS it is a manual release step.
+_Avoid_: quick test, sanity run, macOS run
 
 **Full matrix**:
 A run of every test case. It is the release gate: the release pull request into `master` cannot merge until it is green.
