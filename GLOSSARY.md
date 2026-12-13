@@ -57,3 +57,17 @@ _Avoid_: agent snippet, AGENTS block
 **Routing block**:
 The short, dbFlow-managed block in a project's `AGENTS.md` or `CLAUDE.md` that tells coding agents which agent skill to use for which task. It holds no instructions of its own.
 _Avoid_: managed block, agent instructions
+
+## Testing dbFlow
+
+**Test case**:
+One run of the Docker test harness for one combination of project mode, connection mode, REST auth variant (where it applies) and SQL client. It generates its own project with its own schemas and workspace, and goes through the same sequence of deployments as every other test case.
+_Avoid_: cell, matrix job, scenario
+
+**Smoke run**:
+A run of only the test cases marked for it (by default one per connection mode), for quick feedback on a push to `develop`. A green smoke run is not a release gate.
+_Avoid_: quick test, sanity run
+
+**Full matrix**:
+A run of every test case. It is the release gate: the release pull request into `master` cannot merge until it is green.
+_Avoid_: full run, all tests
