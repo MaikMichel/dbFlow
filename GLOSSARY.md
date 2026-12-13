@@ -41,7 +41,7 @@ The random secret, created when rest_compile is installed, that every REST reque
 _Avoid_: dbflow token, API key
 
 **API level**:
-The single number the health check of a rest_compile installation reports as its contract with clients. It only ever goes up. A client states the minimum it needs and accepts any higher level; a breaking change raises that minimum. It is separate from the package version, which follows the dbFlow release.
+The single number the health check of a rest_compile installation reports as its contract with clients. It only ever goes up. A client states the minimum it needs and accepts any higher level; a breaking change raises that minimum. It is separate from the package version, which names the dbFlow release that last changed rest_compile.
 _Avoid_: API version, protocol version
 
 **Upgrade**:
@@ -91,6 +91,10 @@ _Avoid_: full run, all tests
 **Release PR**:
 The pull request from `develop` into `master` whose merge, as a merge commit, is the release. The release gates run on it and the sign-offs are recorded on it.
 _Avoid_: release branch, merge PR
+
+**Release checklist**:
+The ordered steps of every release, copied from the template into the release PR, whose ticked items link to the release gates and sign-offs. Every release goes through the same checklist; steps needed only once for one release are kept outside it.
+_Avoid_: release template, runbook
 
 **Sign-off**:
 The record on the release PR that a manual release step passed on a given commit, or was waived for a failure on the hosted instance's side, with the reason given. A missing sign-off blocks the release just like a red full matrix.
