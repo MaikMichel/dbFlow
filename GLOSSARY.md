@@ -70,6 +70,14 @@ _Avoid_: managed block, agent instructions
 One run of the Docker test harness for one combination of project mode, connection mode, REST auth variant (where it applies) and SQL client. It generates its own project with its own schemas and workspace, and goes through the same sequence of deployments as every other test case.
 _Avoid_: cell, matrix job, scenario
 
+**Fixture**:
+One version (v1 or v2) of the project content that every test case deploys, written once for the data, logic and app parts of a project and turned into each project mode's layout. Each version is a complete snapshot, so a file missing from v2 counts as deleted. It comes with the checks that prove the deployment worked.
+_Avoid_: test data, sample project
+
+**Hosted run**:
+A manual run of the REST test steps against a REST mode installation that dbFlow does not control, such as oracleapex.com, with only the privileges an ordinary workspace schema has. It is never part of the full matrix.
+_Avoid_: oracleapex test, manual matrix
+
 **Smoke run**:
 A run of only the test cases marked for it (by default one per connection mode), for quick feedback on a push to `develop`. A green smoke run is not a release gate.
 _Avoid_: quick test, sanity run
