@@ -2,6 +2,12 @@
 
 dbFlow builds and deploys Oracle/APEX projects from a git repository, consumed as a git submodule (`.dbFlow/`) by those projects.
 
+## Projects
+
+**Project mode**:
+How a project's schema folders under `db/` relate to database schemas: SINGLE has one schema, `DB_APP_USER`, and its folder name is only a label; MULTI has the fixed data/logic/app schemas and FLEX any number of them, where each folder name is a schema reached through `DB_APP_USER` by proxy.
+_Avoid_: schema mode, project type
+
 ## Deployments
 
 **Init deployment**:
