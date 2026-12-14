@@ -3,6 +3,12 @@
 # Build with tests/images/build.sh; every ARG comes from tests/versions.env.
 
 ARG DEBIAN_TAG
+ARG TEMURIN_TAG
+
+# SQLcl needs a JRE: the pinned Temurin build, the same one the DB image uses,
+# instead of Debian's openjdk package, which moves with every point release.
+FROM eclipse-temurin:${TEMURIN_TAG} AS java
+
 FROM debian:${DEBIAN_TAG}
 
 ARG INSTANTCLIENT_VERSION
@@ -12,17 +18,18 @@ ARG SQLCL_VERSION
 LABEL org.opencontainers.image.title="dbFlow test runner" \
       org.opencontainers.image.source="https://github.com/MaikMichel/dbFlow" \
       org.opencontainers.image.description="bash, git, curl, jq, zip, Oracle Instant Client (sqlplus) and SQLcl for the dbFlow tests. Oracle components under the Oracle Free Use Terms, see /licenses/." \
-      org.opencontainers.image.licenses="LicenseRef-Oracle-Free-Use-Terms" \
-      dbflow.license.url="https://www.oracle.com/downloads/licenses/oracle-free-license.html"
+      org.opencontainers.image.licenses="https://www.oracle.com/downloads/licenses/oracle-free-license.html"
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # hadolint ignore=DL3008
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      bash ca-certificates curl git jq zip unzip libaio1t64 openjdk-21-jre-headless \
+      bash ca-certificates curl git jq zip unzip libaio1t64 \
  && rm -rf /var/lib/apt/lists/* \
  && ln -s "$(find /usr/lib -name 'libaio.so.1t64' | head -n 1)" /usr/lib/libaio.so.1
+
+COPY --from=java /opt/java/openjdk/ /opt/java/openjdk/
 
 RUN arch="$(dpkg --print-architecture)" \
  && case "${arch}" in \
@@ -44,7 +51,8 @@ RUN arch="$(dpkg --print-architecture)" \
  && echo /opt/oracle/instantclient > /etc/ld.so.conf.d/oracle-instantclient.conf \
  && ldconfig
 
-ENV PATH="/opt/oracle/instantclient:/opt/oracle/sqlcl/bin:${PATH}" \
+ENV JAVA_HOME=/opt/java/openjdk \
+    PATH="/opt/oracle/instantclient:/opt/oracle/sqlcl/bin:/opt/java/openjdk/bin:${PATH}" \
     LANG=C.UTF-8
 
 COPY licenses/ /licenses/

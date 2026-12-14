@@ -50,8 +50,7 @@ ARG DB_SYS_PWD
 LABEL org.opencontainers.image.title="dbFlow test DB" \
       org.opencontainers.image.source="https://github.com/MaikMichel/dbFlow" \
       org.opencontainers.image.description="Oracle Database Free with APEX, the ORDS schema and utPLSQL for the dbFlow tests. Fixed, non-secret test passwords. Oracle Free Use Terms, see /licenses/." \
-      org.opencontainers.image.licenses="LicenseRef-Oracle-Free-Use-Terms" \
-      dbflow.license.url="https://www.oracle.com/downloads/licenses/oracle-free-license.html"
+      org.opencontainers.image.licenses="https://www.oracle.com/downloads/licenses/oracle-free-license.html"
 
 # Fixed test password (tests/versions.env), not a secret. The base image's
 # startup keeps SYS/SYSTEM/PDBADMIN on this value.

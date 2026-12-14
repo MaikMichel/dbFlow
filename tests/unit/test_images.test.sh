@@ -120,9 +120,21 @@ for image in "${IMAGES[@]}"; do
 
   assert_true "${image}: no 'latest' anywhere" file_lacks "${df}" 'latest'
   assert_true "${image}: ships /licenses/" file_has "${df}" '^COPY .* /licenses/'
-  assert_true "${image}: carries the org.opencontainers.image.licenses label" \
-    file_has "${df}" 'org\.opencontainers\.image\.licenses='
+  assert_true "${image}: the org.opencontainers.image.licenses label points to the licence text" \
+    file_has "${df}" 'org\.opencontainers\.image\.licenses="https://www\.oracle\.com/downloads/licenses/oracle-free-license\.html"'
 done
+
+ORDS_DF="${IMAGES_DIR}/ords/Dockerfile"
+assert_true "ords: the config path is written once" test "$(grep -c '/etc/ords/config' "${ORDS_DF}")" -eq 1
+assert_true "ords: ENTRYPOINT takes the config from ORDS_CONFIG" \
+  bash -c "grep '^ENTRYPOINT' '${ORDS_DF}' | grep -vq -- '--config'"
+assert_true "ords: the ords command is not word-split from a string" file_lacks "${ORDS_DF}" '\$\{?ords\}? '
+assert_true "ords: basic connection type" file_has "${ORDS_DF}" 'db\.connectionType basic'
+assert_true "ords: proxied PL/SQL gateway, as installed in the DB" file_has "${ORDS_DF}" 'plsql\.gateway\.mode proxied'
+
+RUNNER_DF="${IMAGES_DIR}/runner/Dockerfile"
+assert_true "runner: Java comes from the pinned Temurin image" file_has "${RUNNER_DF}" '^COPY --from=(java|eclipse-temurin:\$\{TEMURIN_TAG\})'
+assert_true "runner: no floating Debian JRE package" file_lacks "${RUNNER_DF}" 'openjdk-[0-9]+-j'
 
 assert_true "db: built from the full database/free image" \
   file_has "${IMAGES_DIR}/db/Dockerfile" '^FROM container-registry\.oracle\.com/database/free:\$\{DB_VERSION\}'
