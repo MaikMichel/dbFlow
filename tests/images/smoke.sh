@@ -150,15 +150,16 @@ if [[ -z "${missing_tools}" ]]; then pass "runner has bash >= 4, git, curl, jq, 
 #########################################
 log "ORDS serves APEX"
 
-# the runner follows /ords/ to the APEX sign-in page
+# The runner follows /ords/apex to the APEX sign-in page (/ords/ itself is
+# the ORDS landing page). APEX redirects with a session cookie, hence the jar.
 status=""
 for _ in $(seq "$(( ${ORDS_TIMEOUT:-300} / 5 ))"); do
-  status="$(docker exec "${RUNNER}" curl -sS -L -o /tmp/ords.html -w '%{http_code} %{url_effective}' http://ords:8080/ords/ 2>&1 || true)"
+  status="$(docker exec "${RUNNER}" curl -sS -L -c /tmp/cookies -b /tmp/cookies -o /tmp/ords.html -w '%{http_code} %{url_effective}' http://ords:8080/ords/apex 2>&1 || true)"
   [[ "${status}" == 200* ]] && break
   if [[ "$(docker inspect -f '{{.State.Running}}' "${ORDS}")" != "true" ]]; then break; fi
   sleep 5
 done
-if [[ "${status}" == 200* ]] && docker exec "${RUNNER}" grep -qi 'sign in' /tmp/ords.html; then
+if [[ "${status}" == 200* ]] && docker exec "${RUNNER}" grep -q '<title>Oracle APEX - Sign In' /tmp/ords.html; then
   pass "ORDS serves the APEX sign-in page (${status#200 })"
 else
   fail "ORDS serves the APEX sign-in page" "${status}"

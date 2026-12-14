@@ -29,7 +29,7 @@ The three are only used as a set, under the one tag `TEST_IMAGES_TAG`.
   them.
 - **`tests/images/smoke.sh`** runs the three images together (DB as host `db`)
   and checks them: APEX, the ORDS schema and utPLSQL at their pinned versions,
-  ORDS serving the APEX sign-in page, `sqlplus` and `sql` in the runner
+  ORDS serving the APEX sign-in page at `/ords/apex`, `sqlplus` and `sql` in the runner
   connecting to `FREEPDB1`, `/licenses/` and the licence label. Without
   arguments it tests the images `build.sh` tags.
 - **`.github/workflows/test-images.yml`** builds amd64 (on `ubuntu-24.04`) and

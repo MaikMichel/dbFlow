@@ -249,7 +249,10 @@ assert_true "smoke.sh: checks the ORDS schema is at ORDS_VERSION" \
   bash -c "grep -q 'ords_metadata.ords_version' '${SMOKE}' && grep -q 'ORDS_VERSION' '${SMOKE}'"
 assert_true "smoke.sh: checks utPLSQL is at UTPLSQL_VERSION" \
   bash -c "grep -q 'ut3.ut_utils.gc_version' '${SMOKE}' && grep -q 'UTPLSQL_VERSION' '${SMOKE}'"
-assert_true "smoke.sh: ORDS serves APEX to the runner" bash -c "grep -q 'curl .*-L' '${SMOKE}' && grep -q 'ords:8080/ords/' '${SMOKE}'"
+# /ords/ itself goes to the ORDS landing page; /ords/apex is APEX's entry.
+# APEX redirects with a session cookie, so curl needs a cookie jar.
+assert_true "smoke.sh: ORDS serves APEX to the runner" \
+  bash -c "grep -q 'curl .*-L .*-c .* -b ' '${SMOKE}' && grep -q 'ords:8080/ords/apex' '${SMOKE}'"
 assert_true "smoke.sh: connects to FREEPDB1 at the host db" file_has "${SMOKE}" '^PDB_URL="//db:1521/FREEPDB1"$'
 assert_true "smoke.sh: sqlplus connects from the runner" file_has "${SMOKE}" 'sqlplus.* "system/.*@\$\{PDB_URL\}"'
 assert_true "smoke.sh: SQLcl connects from the runner" file_has "${SMOKE}" ' sql -S -L "system/.*@\$\{PDB_URL\}"'
