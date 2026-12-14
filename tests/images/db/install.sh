@@ -5,13 +5,13 @@
 # image. Versions and passwords arrive as build args from tests/versions.env.
 #
 # Expects: APEX_VERSION, UTPLSQL_VERSION, ORACLE_PWD (SYS), ORDS_PUBLIC_USER_PWD,
-#          APEX_ADMIN_PWD, ORDS_HOME (ords distribution), ORDS_JAVA (java binary),
+#          APEX_ADMIN_PWD, ORDS_HOME (ords distribution), ORDS_JAVA_HOME (Java 17+ for ORDS),
 #          LICENSES_DIR (where third-party licence texts go)
 
 set -o errexit -o nounset -o pipefail
 
 : "${APEX_VERSION:?}" "${UTPLSQL_VERSION:?}" "${ORACLE_PWD:?}" "${ORDS_PUBLIC_USER_PWD:?}" "${APEX_ADMIN_PWD:?}"
-: "${ORDS_HOME:?}" "${ORDS_JAVA:?}" "${LICENSES_DIR:?}"
+: "${ORDS_HOME:?}" "${ORDS_JAVA_HOME:?}" "${LICENSES_DIR:?}"
 
 PDB=FREEPDB1
 WORK=/tmp/dbflow-install
@@ -72,7 +72,7 @@ log "Installing the ORDS schema"
 # The same ORDS release as the ORDS image; its config is thrown away, the
 # ORDS image configures itself against the DB container.
 printf '%s\n%s\n' "${ORACLE_PWD}" "${ORDS_PUBLIC_USER_PWD}" | \
-  "${ORDS_JAVA}" -jar "${ORDS_HOME}/ords.war" --config "${WORK}/ords-config" install \
+  JAVA_HOME="${ORDS_JAVA_HOME}" PATH="${ORDS_JAVA_HOME}/bin:${PATH}" "${ORDS_HOME}/bin/ords" --config "${WORK}/ords-config" install \
     --admin-user SYS \
     --db-hostname localhost --db-port 1521 --db-servicename "${PDB}" \
     --feature-db-api true --feature-rest-enabled-sql true --feature-sdw true \

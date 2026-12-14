@@ -34,7 +34,7 @@ RUN APEX_VERSION="${APEX_VERSION}" \
     ORDS_PUBLIC_USER_PWD="${ORDS_PUBLIC_USER_PWD}" \
     APEX_ADMIN_PWD="${APEX_ADMIN_PWD}" \
     ORDS_HOME=/tmp/ords \
-    ORDS_JAVA=/tmp/ords-java/bin/java \
+    ORDS_JAVA_HOME=/tmp/ords-java \
     LICENSES_DIR=/home/oracle/licenses \
     bash /tmp/dbflow-install.sh
 
