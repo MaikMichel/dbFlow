@@ -192,6 +192,25 @@ assert_true "workflow: reads tests/versions.env" file_has "${WORKFLOW}" 'tests/v
 assert_true "workflow: pushes to ghcr.io" file_has "${WORKFLOW}" 'ghcr\.io'
 assert_true "workflow: may write packages" file_has "${WORKFLOW}" 'packages: write'
 assert_true "workflow: tags with TEST_IMAGES_TAG" file_has "${WORKFLOW}" 'TEST_IMAGES_TAG'
+assert_true "workflow: reads the tag through build.sh --tag" file_has "${WORKFLOW}" 'tests/images/build\.sh --tag'
+assert_true "workflow: does not parse versions.env itself" file_lacks "${WORKFLOW}" 'sed .*versions\.env'
+assert_true "workflow: takes the image list from build.sh --images" file_has "${WORKFLOW}" 'tests/images/build\.sh --images'
+assert_true "workflow: no hard-coded image list" file_lacks "${WORKFLOW}" 'for image in db ords runner'
+# A published tag is never overwritten: the workflow checks GHCR for the tag
+# before building, and only an explicit dispatch with force rebuilds it.
+assert_true "workflow: dispatch has a boolean force input" \
+  bash -c "grep -A6 '^  workflow_dispatch:' '${WORKFLOW}' | grep -q 'force:' && grep -A10 '^  workflow_dispatch:' '${WORKFLOW}' | grep -q 'type: boolean'"
+assert_true "workflow: checks whether the tag already exists on GHCR" file_has "${WORKFLOW}" '(manifest inspect|imagetools inspect)'
+assert_true "workflow: build waits for the tag check" file_has "${WORKFLOW}" 'needs: (check|\[check)'
+if [[ -f "${WORKFLOW}" ]]; then
+  check_line=$(grep -nE '(manifest inspect|imagetools inspect)' "${WORKFLOW}" | head -n 1 | cut -d: -f1)
+  build_all_line=$(grep -n 'tests/images/build\.sh all' "${WORKFLOW}" | head -n 1 | cut -d: -f1)
+  if [[ -n "${check_line}" && -n "${build_all_line}" && "${check_line}" -lt "${build_all_line}" ]]; then
+    pass "workflow: the tag check comes before the build"
+  else
+    fail "workflow: the tag check comes before the build" "check at ${check_line:-?}, build at ${build_all_line:-?}"
+  fi
+fi
 assert_true "workflow: also tags latest" file_has "${WORKFLOW}" ':latest'
 assert_true "workflow: merges both arches into one manifest" file_has "${WORKFLOW}" 'imagetools create'
 assert_true "workflow: needs no secrets but GITHUB_TOKEN" \
@@ -199,7 +218,7 @@ assert_true "workflow: needs no secrets but GITHUB_TOKEN" \
 # The free-disk step must come before the first build step in each job.
 if [[ -f "${WORKFLOW}" ]]; then
   free_line=$(grep -n '[Ff]ree disk' "${WORKFLOW}" | head -n 1 | cut -d: -f1)
-  build_line=$(grep -n 'tests/images/build\.sh' "${WORKFLOW}" | grep -v '^[0-9]*: *#' | head -n 1 | cut -d: -f1)
+  build_line=$(grep -n 'tests/images/build\.sh all' "${WORKFLOW}" | grep -v '^[0-9]*: *#' | head -n 1 | cut -d: -f1)
   if [[ -n "${free_line}" && -n "${build_line}" && "${free_line}" -lt "${build_line}" ]]; then
     pass "workflow: disk is freed before the build"
   else

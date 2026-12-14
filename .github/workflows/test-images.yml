@@ -6,6 +6,11 @@ name: test-images
 
 on:
   workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild and overwrite TEST_IMAGES_TAG even if it is already published
+        type: boolean
+        default: false
   push:
     branches:
       - develop
@@ -24,8 +29,41 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A published tag is never overwritten: an image change has to bump
+  # TEST_IMAGES_TAG (its -rN suffix) in tests/versions.env.
+  check:
+    name: check the tag is new
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+
+      - name: Refuse to overwrite a published TEST_IMAGES_TAG
+        id: tag
+        env:
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
+        run: |
+          tag="$(tests/images/build.sh --tag)"
+          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+          prefix="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dbflow-test-"
+          for image in $(tests/images/build.sh --images); do
+            if docker manifest inspect "${prefix}${image}:${tag}" > /dev/null 2>&1; then
+              if [[ "${FORCE}" == "true" ]]; then
+                echo "::warning::${prefix}${image}:${tag} is already published, overwriting it (force)"
+              else
+                echo "::error::${prefix}${image}:${tag} is already published. Bump TEST_IMAGES_TAG in tests/versions.env, or run the workflow by hand with force."
+                exit 1
+              fi
+            fi
+          done
+
   build:
     name: build (${{ matrix.arch }})
+    needs: check
     strategy:
       fail-fast: true
       matrix:
@@ -61,7 +99,7 @@ jobs:
 
   publish:
     name: publish multi-arch tags
-    needs: build
+    needs: [check, build]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -69,15 +107,16 @@ jobs:
       - name: Log in to GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
 
-      - name: Merge amd64 and arm64 into one tag plus latest
+      - name: Merge amd64 and arm64 into TEST_IMAGES_TAG plus latest
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
         run: |
-          tag="$(sed -n 's/^TEST_IMAGES_TAG=//p' tests/versions.env)"
           prefix="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dbflow-test-"
-          for image in db ords runner; do
+          for image in $(tests/images/build.sh --images); do
             docker buildx imagetools create \
-              --tag "${prefix}${image}:${tag}" \
+              --tag "${prefix}${image}:${TAG}" \
               --tag "${prefix}${image}:latest" \
-              "${prefix}${image}:${tag}-amd64" \
-              "${prefix}${image}:${tag}-arm64"
+              "${prefix}${image}:${TAG}-amd64" \
+              "${prefix}${image}:${TAG}-arm64"
           done
-          echo "Published TEST_IMAGES_TAG ${tag}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "Published TEST_IMAGES_TAG ${TAG}" >> "${GITHUB_STEP_SUMMARY}"
