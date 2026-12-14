@@ -25,9 +25,16 @@ The three are only used as a set, under the one tag `TEST_IMAGES_TAG`.
 - **`tests/versions.env`** pins every version, the shared tag and the test
   passwords. Nothing else hard-codes a version.
 - **`tests/images/build.sh [all|db|ords|runner]`** builds the images locally
-  from `versions.env` (`DRY_RUN=1` prints the commands only).
+  from `versions.env` (`DRY_RUN=1` prints the commands only); `--push` pushes
+  them.
+- **`tests/images/smoke.sh`** runs the three images together (DB as host `db`)
+  and checks them: APEX, the ORDS schema and utPLSQL at their pinned versions,
+  ORDS serving the APEX sign-in page, `sqlplus` and `sql` in the runner
+  connecting to `FREEPDB1`, `/licenses/` and the licence label. Without
+  arguments it tests the images `build.sh` tags.
 - **`.github/workflows/test-images.yml`** builds amd64 (on `ubuntu-24.04`) and
-  arm64 (on the native `ubuntu-24.04-arm` runner), pushes them, and merges both
+  arm64 (on the native `ubuntu-24.04-arm` runner), smoke-tests each arch and
+  only then pushes it, and merges both
   into `TEST_IMAGES_TAG` and `latest`. It runs on `workflow_dispatch` and when
   `versions.env`, a Dockerfile or an image script changes on `develop`.
 
