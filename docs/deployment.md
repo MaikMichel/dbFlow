@@ -346,9 +346,8 @@ APP_ID_MAP="1111:12120"
 ```
 
 The logical database folder remains unchanged (for example `db/ati`). In SINGLE,
-the APEX parsing schema is always `DB_APP_USER`. An explicit `DBFLOW_<SCHEMA>_PWD`
-changes the connection user but does not change the SINGLE parsing schema. That
-connection must be permitted to import into the configured parsing schema.
+the APEX parsing schema is always `DB_APP_USER`, and dbFlow always connects as
+`DB_APP_USER` (`DBFLOW_<SCHEMA>_PWD` is ignored in SINGLE).
 In MULTI and FLEX, the parsing schema is the target schema of the proxy or
 explicit schema connection. Numeric directory-order prefixes are removed from
 schema names using the same rule as connection resolution. No `APEX_APP_SCHEMA`

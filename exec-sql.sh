@@ -202,6 +202,7 @@ function main() {
   load_environment
   validate_schema "${targetschema}"
   validate_runtime
+  check_single_folder_is_label "${targetschema}"
   execute_command "${targetschema}" "${command_input}"
 }
 

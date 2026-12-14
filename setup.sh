@@ -924,6 +924,8 @@ function write_apply() {
 function generate() {
   local effective_conn_mode
   effective_conn_mode=$(normalize_conn_mode "${wiz_conn_mode:-${CONN_MODE:-SQLNET}}")
+  # SINGLE: the users script is named after DB_APP_USER, not the folder
+  local single_users_file="${targetpath}/users/00_create_${wiz_db_app_user:-${wiz_project_name}}.sql"
 
   printf "${CYAN}Generating project with following options${NC}\n"
   printf "  Project:                          ${BWHITE}${wiz_project_name}${NC}\n"
@@ -1138,8 +1140,11 @@ function generate() {
       sed "s/\^wiz_db_app_user/${wiz_project_name}_depl/g" "${schema_file}" > "${schema_file}.tmp" && mv "${schema_file}.tmp" "${schema_file}"
 
     elif [[ $(toLowerCase "${wiz_project_mode}") == "s" ]]; then
-      sed "s/\^wiz_db_app_user/${wiz_project_name}/g" .dbFlow/scripts/setup/users/00_depl.sql > "${targetpath}/users/00_create_${wiz_project_name}.sql"
-      sed "s/\^schema_name/${wiz_project_name}/g" .dbFlow/scripts/setup/users/02_grants.sql >> "${targetpath}/users/00_create_${wiz_project_name}.sql"
+      # SINGLE: the schema folder is only a label, so create and grant
+      # DB_APP_USER, never a user named after the folder (see ADR 0007).
+      # ^db_app_user is resolved at --install time from env.sql (apply.env).
+      cat .dbFlow/scripts/setup/users/00_depl.sql > "${single_users_file}"
+      sed "s/\^schema_name/^db_app_user/g" .dbFlow/scripts/setup/users/02_grants.sql >> "${single_users_file}"
     elif [[ $(toLowerCase "${wiz_project_mode}") == "f" ]]; then
       sed "s/\^wiz_db_app_user/${wiz_project_name}_depl/g" .dbFlow/scripts/setup/users/00_depl.sql > "${targetpath}/users/00_create_${wiz_project_name}_depl.sql"
     fi
@@ -1179,8 +1184,9 @@ function generate() {
       sed "s/\^workspace/${wiz_project_name}/g" "${wsadmin_file}" > "${wsadmin_file}.tmp" && mv "${wsadmin_file}.tmp" "${wsadmin_file}"
 
       if [[ $(toLowerCase "${wiz_project_mode}") == "s" ]]; then
-        sed "s/\^app_schema/${wiz_project_name}/g" "${workspace_file}" > "${workspace_file}.tmp" && mv "${workspace_file}.tmp" "${workspace_file}"
-        sed "s/\^app_schema/${wiz_project_name}/g" "${wsadmin_file}" > "${wsadmin_file}.tmp" && mv "${wsadmin_file}.tmp" "${wsadmin_file}"
+        # SINGLE: the workspace schema is DB_APP_USER, resolved from env.sql
+        sed "s/\^app_schema/^db_app_user/g" "${workspace_file}" > "${workspace_file}.tmp" && mv "${workspace_file}.tmp" "${workspace_file}"
+        sed "s/\^app_schema/^db_app_user/g" "${wsadmin_file}" > "${wsadmin_file}.tmp" && mv "${wsadmin_file}.tmp" "${wsadmin_file}"
       else
         sed "s/\^app_schema/${wiz_project_name}_app/g" "${workspace_file}" > "${workspace_file}.tmp" && mv "${workspace_file}.tmp" "${workspace_file}"
         sed "s/\^app_schema/${wiz_project_name}_app/g" "${wsadmin_file}" > "${wsadmin_file}.tmp" && mv "${wsadmin_file}.tmp" "${wsadmin_file}"
@@ -1192,13 +1198,20 @@ function generate() {
 } # generate
 
 function is_any_schema_installed () {
+    # SINGLE: the user that gets dropped and recreated is DB_APP_USER, the
+    # schema folder (APP_SCHEMA) is only a label (see ADR 0007)
+    local single_user_term=""
+    if [[ ${PROJECT_MODE:-} == "SINGLE" && -n ${DB_APP_USER:-} ]]; then
+      single_user_term=", upper('${DB_APP_USER}')"
+    fi
+
     ${SQLCLI} -S -L "${DB_ADMIN_USER}/${DB_ADMIN_PWD}@${DB_TNS}${DBA_OPTION}" << EOF
     set heading off
     set feedback off
     set pages 0
     with checksql as (select count(1) cnt
                         from all_users
-                       where username in (upper('${DATA_SCHEMA}'), upper('${LOGIC_SCHEMA}'), upper('${APP_SCHEMA}')))
+                       where username in (upper('${DATA_SCHEMA}'), upper('${LOGIC_SCHEMA}'), upper('${APP_SCHEMA}')${single_user_term}))
     select case when nvl(cnt, 0) = 0 then 'false' else 'true' end
       from checksql;
 

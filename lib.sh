@@ -199,25 +199,85 @@ function get_connect_string() {
     dbschema=${dbfolder/$firstpart"_"/""}
   fi
 
-  # if a var with naming DBFLOW_dbschema_PWD exists, then use this
+  # optional schema password: DBFLOW_<dbschema>_PWD
   local dyn_schema_pwd="DBFLOW_${dbschema}_PWD"
+  local schema_pwd="${!dyn_schema_pwd:-}"
 
-  # Überprüfen, ob die Variable existiert
-  if eval '[ ! -z "${'"$dyn_schema_pwd"'}" ]'; then
-    echo "${dbschema}/${!dyn_schema_pwd}@${DB_TNS}"
-  else
-    # In SINGLE mode connect as DB_APP_USER directly, even when it differs from
-    # the target schema. Other modes use proxy authentication for that case.
-    if [[ ${PROJECT_MODE:-} != "SINGLE" && ${DB_APP_USER} != "${dbschema}" ]]; then
-      echo "${DB_APP_USER}[${dbschema}]/${DB_APP_PWD}@${DB_TNS}"
+  if [[ ${PROJECT_MODE:-} == "SINGLE" ]]; then
+    # SINGLE: the schema folder is only a label. Connect as DB_APP_USER and
+    # use the schema password only when DB_APP_USER is empty (docs/adr/0007).
+    if [[ -z ${DB_APP_USER:-} && -n ${schema_pwd} ]]; then
+      echo "${dbschema}/${schema_pwd}@${DB_TNS}"
     else
       echo "${DB_APP_USER}/${DB_APP_PWD}@${DB_TNS}"
     fi
+  elif [[ -n ${schema_pwd} ]]; then
+    # MULTI/FLEX: a schema password connects directly as that schema
+    echo "${dbschema}/${schema_pwd}@${DB_TNS}"
+  elif [[ ${DB_APP_USER} != "${dbschema}" ]]; then
+    # MULTI/FLEX: proxy authentication when the schema differs from DB_APP_USER
+    echo "${DB_APP_USER}[${dbschema}]/${DB_APP_PWD}@${DB_TNS}"
+  else
+    echo "${DB_APP_USER}/${DB_APP_PWD}@${DB_TNS}"
+  fi
+}
+
+# Preflight for SINGLE over SQLNET (see docs/adr/0007): the schema folder is
+# only a label. When it differs from DB_APP_USER and DB_APP_USER may still
+# connect through to a user of that name (user_proxies), this is a leftover
+# 3.3.x proxy setup, which would now deploy into DB_APP_USER's own schema.
+# Stop with exit 2 in that case. A user of that name without a proxy grant
+# (e.g. the schema of another checkout) does not stop the run.
+#########################################
+function check_single_folder_is_label() {
+  local dbfolder=$1
+
+  if [[ ${PROJECT_MODE:-} != "SINGLE" || ${CONN_MODE:-SQLNET} != "SQLNET" ]]; then
+    return 0
+  fi
+
+  local upper_schema
+  upper_schema=$(toUpperCase "$(get_schema_from_folder_name "${dbfolder}")")
+  local upper_app_user
+  upper_app_user=$(toUpperCase "${DB_APP_USER:-}")
+
+  if [[ -z ${upper_schema} || -z ${upper_app_user} || ${upper_schema} == "${upper_app_user}" ]]; then
+    return 0
+  fi
+
+  # escape single quotes for the SQL string literal
+  local q="'"
+  local sql_schema=${upper_schema//${q}/${q}${q}}
+
+  local sql_output
+  local sql_rc=0
+  sql_output=$(${SQLCLI} -S -L "$(get_connect_string "${dbfolder}")" <<EOF
+set heading off feedback off pagesize 0
+select 'DBFLOW_PROXY_COUNT:'||count(*) from user_proxies where client = '${sql_schema}';
+exit
+EOF
+) || sql_rc=$?
+
+  if [[ ${sql_rc} -ne 0 || ${sql_output} != *"DBFLOW_PROXY_COUNT:"* ]]; then
+    echo_fatal "Error to connect as ${DB_APP_USER} on ${DB_TNS} (needed to check user_proxies for ${upper_schema})"
+    echo_error "${sql_output}"
+    exit 2
+  fi
+
+  if [[ ${sql_output} != *"DBFLOW_PROXY_COUNT:0"* ]]; then
+    echo_fatal "PROJECT_MODE=SINGLE: schema folder '${dbfolder}' differs from DB_APP_USER '${DB_APP_USER}', and ${DB_APP_USER} may still connect through to ${upper_schema} (3.3.x proxy setup)."
+    echo_error "dbFlow connects as DB_APP_USER in SINGLE mode and would deploy into ${DB_APP_USER}, not into ${upper_schema}."
+    echo_error "Set DB_APP_USER to the schema owner (${upper_schema}), switch to PROJECT_MODE=MULTI to keep proxy authentication, or revoke the grant (alter user ${upper_schema} revoke connect through ${DB_APP_USER})."
+    exit 2
   fi
 }
 
 function toLowerCase() {
   echo "${1}" | tr '[:upper:]' '[:lower:]'
+}
+
+function toUpperCase() {
+  echo "${1}" | tr '[:lower:]' '[:upper:]'
 }
 
 #some env settings SQLCL needs

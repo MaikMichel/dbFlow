@@ -1489,8 +1489,10 @@ function validate_connections() {
   for schema in "${SCHEMAS[@]}"
   do
     check_connection "${schema}"
+    # SINGLE over SQLNET: stop before any step when the folder names a
+    # user DB_APP_USER may still proxy to (leftover proxy setup, ADR 0007)
+    check_single_folder_is_label "${schema}"
   done
-
 }
 
 function install_db_schemas() {
