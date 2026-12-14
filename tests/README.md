@@ -32,10 +32,23 @@ The three are only used as a set, under the one tag `TEST_IMAGES_TAG`.
   `versions.env`, a Dockerfile or an image script changes on `develop`.
 
 To change a version, edit `tests/versions.env` and bump `TEST_IMAGES_TAG`. If an
-image changes without a version changing, bump the `-rN` suffix of the tag, so
-a published tag is never overwritten.
+image changes without a version changing, bump the `-rN` suffix of the tag. A
+published tag is never overwritten: the workflow fails if `TEST_IMAGES_TAG`
+already exists on GHCR, unless it is run by hand with the `force` input.
 
-The GHCR packages are public, so the harness and CI pull them without logging in.
+The ORDS image expects the DB at `db:1521/FREEPDB1`: the harness's
+`compose.yml` (#70) will read `versions.env` and must name its DB service `db`.
+
+#### Making the packages public (one-time, manual)
+
+The harness and CI pull the images without logging in, so the three GHCR
+packages must be public. The workflow's `GITHUB_TOKEN` can push them but cannot
+change their visibility, and a new package starts private. After the first
+successful run, a repository owner opens each of `dbflow-test-db`,
+`dbflow-test-ords` and `dbflow-test-runner` under the owner's GitHub
+**Packages**, goes to **Package settings → Danger Zone → Change visibility**
+and sets it to **Public**. This is needed once per package; later pushes keep
+the visibility.
 
 ### Passwords
 

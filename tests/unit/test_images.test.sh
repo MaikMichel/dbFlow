@@ -260,6 +260,14 @@ fi
 assert_true "README: Oracle Free Use Terms notice" file_has "${README}" 'Oracle Free Use Terms'
 assert_true "README: points to /licenses/" file_has "${README}" '/licenses/'
 assert_true "README: passwords are fixed, non-secret test values" file_has "${README}" '[Nn]ot (a )?secret'
+# GITHUB_TOKEN cannot make a package public: that is a one-time manual step.
+assert_true "README: making the GHCR packages public is a manual step" file_has "${README}" 'Change visibility'
+assert_true "README: does not claim the packages are simply public" file_lacks "${README}" 'packages are public, so'
+assert_true "README: explains the overwrite guard and force" file_has "${README}" '`force`'
+
+# tests/compose.yml arrives with #70: nothing may claim it already reads versions.env.
+assert_true "no file claims tests/compose.yml exists yet" \
+  bash -c "! grep -h 'compose\\.yml' '${VERSIONS}' '${README}' '${IMAGES_DIR}'/*/Dockerfile | grep -v '#70' | grep -q ."
 
 echo
 echo "${passes} passed, ${failures} failed"
