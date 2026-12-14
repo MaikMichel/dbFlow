@@ -65,15 +65,18 @@ sqlplus_in() {
   docker exec -i "${RUNNER}" sqlplus -s -L "$1"
 }
 
-# single value of a query, as SYS in FREEPDB1
-sys_value() {
-  sqlplus_in "sys/${DB_SYS_PWD}@${PDB_URL} as sysdba" <<SQL | tr -d '[:space:]'
+# single value of a query in FREEPDB1: query_value <connect string> <query>
+query_value() {
+  sqlplus_in "$1" <<SQL | tr -d '[:space:]'
 set heading off feedback off pagesize 0
 whenever sqlerror exit failure
-$1
+$2
 exit
 SQL
 }
+sys_value() { query_value "sys/${DB_SYS_PWD}@${PDB_URL} as sysdba" "$1"; }
+# for invoker-rights code such as ut3.ut: SYS grants no INHERIT PRIVILEGES
+system_value() { query_value "system/${DB_SYS_PWD}@${PDB_URL}" "$1"; }
 
 #########################################
 log "Starting ${DB_IMAGE}, ${ORDS_IMAGE} and ${RUNNER_IMAGE}"
@@ -115,7 +118,7 @@ else
   fail "ORDS_METADATA is at ORDS ${ORDS_VERSION}" "ords_metadata.ords_version: ${ords_schema}"
 fi
 
-utplsql="$(sys_value "select ut3.ut.version() from dual;" || true)"
+utplsql="$(system_value "select ut3.ut.version() from dual;" || true)"
 if [[ "${utplsql#v}" == "${UTPLSQL_VERSION#v}"* ]]; then
   pass "utPLSQL is at ${UTPLSQL_VERSION} (${utplsql})"
 else

@@ -166,6 +166,12 @@ assert_true "db install.sh: fails the build unless APEX_PUBLIC_USER is the PL/SQ
   file_has "${INSTALL}" "ords_metadata\\.plsql_gateway_config"
 assert_true "db install.sh: fails the build unless utPLSQL reports UTPLSQL_VERSION" \
   bash -c "grep -q 'ut3.ut.version()' '${INSTALL}' && grep -q \"like '\\\${UTPLSQL_VERSION\" '${INSTALL}'"
+# ut3.ut is invoker rights and SYS grants no INHERIT PRIVILEGES (ORA-06598):
+# its version is read as SYSTEM.
+assert_true "db install.sh: reads the utPLSQL version as SYSTEM, not SYS" \
+  bash -c "grep -B12 'ut3.ut.version()' '${INSTALL}' | grep -q '^system_pdb <<' && ! grep -B12 'ut3.ut.version()' '${INSTALL}' | grep -q '^sys_pdb <<'"
+assert_true "smoke.sh: reads the utPLSQL version as SYSTEM, not SYS" \
+  bash -c "grep 'ut3.ut.version()' '${IMAGES_DIR}/smoke.sh' | grep -q 'system_value'"
 assert_true "db install.sh: fails the build if spfile/orapw are not under oradata" \
   bash -c "grep -q 'readlink -f' '${INSTALL}' && grep -q 'ORACLE_HOME}/dbs' '${INSTALL}'"
 assert_true "db Dockerfile: hands ORDS_VERSION to install.sh" file_has "${IMAGES_DIR}/db/Dockerfile" 'ORDS_VERSION="\$\{ORDS_VERSION\}"'

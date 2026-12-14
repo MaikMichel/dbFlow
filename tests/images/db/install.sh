@@ -27,6 +27,12 @@ sys_pdb() {
   sqlplus -s -L "sys/${ORACLE_PWD}@//localhost:1521/${PDB} as sysdba"
 }
 
+# SYSTEM shares the SYS password in database/free. Needed for invoker-rights
+# code such as ut3.ut: SYS grants no INHERIT PRIVILEGES (ORA-06598).
+system_pdb() {
+  sqlplus -s -L "system/${ORACLE_PWD}@//localhost:1521/${PDB}"
+}
+
 # FREEPDB1 open READ WRITE and registered with the listener, at most 10 minutes
 wait_for_pdb() {
   local mode
@@ -150,17 +156,27 @@ begin
     raise_application_error(-20000, 'APEX_PUBLIC_USER is not the PL/SQL gateway user of ORDS_PUBLIC_USER');
   end if;
 
-  l_value := ltrim(ut3.ut.version(), 'v');
-  if l_value not like '${UTPLSQL_VERSION#v}%' then
-    raise_application_error(-20000, 'utPLSQL version is '||l_value||', expected ${UTPLSQL_VERSION}');
-  end if;
-
   select count(*) into l_count from dba_objects
    where owner in ('ORDS_METADATA', 'UT3') and status != 'VALID';
   if l_count > 0 then
     raise_application_error(-20000, l_count||' invalid objects in ORDS_METADATA and UT3');
   end if;
-  dbms_output.put_line('APEX, ORDS schema and utPLSQL are valid');
+  dbms_output.put_line('APEX, the ORDS schema and the UT3 objects are valid');
+end;
+/
+SQL
+
+system_pdb <<SQL
+whenever sqlerror exit failure
+set serveroutput on
+declare
+  l_value   varchar2(4000);
+begin
+  l_value := ltrim(ut3.ut.version(), 'v');
+  if l_value not like '${UTPLSQL_VERSION#v}%' then
+    raise_application_error(-20000, 'utPLSQL version is '||l_value||', expected ${UTPLSQL_VERSION}');
+  end if;
+  dbms_output.put_line('utPLSQL is '||l_value);
 end;
 /
 SQL
