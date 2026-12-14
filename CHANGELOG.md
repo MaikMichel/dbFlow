@@ -1,5 +1,8 @@
 # Changelog
 
+## [4.0.0 - unreleased]
+- Fix: Tables tracked by a flashback archive are dropped during schema clearing; without the FLASHBACK ARCHIVE ADMINISTER privilege clearing fails with ORA-20000 naming it #34
+
 ## [3.3.2 - 2025-06-22]
 - Fix: Looking for folder changes after extracting the tarball #30
 
