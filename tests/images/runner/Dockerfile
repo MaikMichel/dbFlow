@@ -8,7 +8,6 @@ FROM debian:${RUNNER_BASE_TAG}
 ARG INSTANTCLIENT_VERSION
 ARG INSTANTCLIENT_DIR
 ARG SQLCL_VERSION
-ARG TARGETARCH
 
 LABEL org.opencontainers.image.title="dbFlow test runner" \
       org.opencontainers.image.source="https://github.com/MaikMichel/dbFlow" \
@@ -25,19 +24,21 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && ln -s "$(find /usr/lib -name 'libaio.so.1t64' | head -n 1)" /usr/lib/libaio.so.1
 
-RUN case "${TARGETARCH}" in \
+RUN arch="$(dpkg --print-architecture)" \
+ && case "${arch}" in \
       amd64) ic_arch=x64 ;; \
       arm64) ic_arch=arm64 ;; \
-      *) echo "unsupported TARGETARCH ${TARGETARCH}" >&2; exit 1 ;; \
+      *) echo "unsupported architecture ${arch}" >&2; exit 1 ;; \
     esac \
  && base="https://download.oracle.com/otn_software/linux/instantclient/${INSTANTCLIENT_DIR}" \
  && mkdir -p /opt/oracle /tmp/dl \
  && for pkg in basic sqlplus; do \
-      curl -fsSL -o "/tmp/dl/${pkg}.zip" "${base}/instantclient-${pkg}-linux.${ic_arch}-${INSTANTCLIENT_VERSION}.zip" \
-      && unzip -qo "/tmp/dl/${pkg}.zip" -d /opt/oracle; \
+      curl -fsSL --retry 5 --retry-all-errors -o "/tmp/dl/${pkg}.zip" "${base}/instantclient-${pkg}-linux.${ic_arch}-${INSTANTCLIENT_VERSION}.zip" \
+      && unzip -qo "/tmp/dl/${pkg}.zip" -d /opt/oracle \
+      || exit 1; \
     done \
  && mv /opt/oracle/instantclient_* /opt/oracle/instantclient \
- && curl -fsSL -o /tmp/dl/sqlcl.zip "https://download.oracle.com/otn_software/java/sqldeveloper/sqlcl-${SQLCL_VERSION}.zip" \
+ && curl -fsSL --retry 5 --retry-all-errors -o /tmp/dl/sqlcl.zip "https://download.oracle.com/otn_software/java/sqldeveloper/sqlcl-${SQLCL_VERSION}.zip" \
  && unzip -qo /tmp/dl/sqlcl.zip -d /opt/oracle \
  && rm -rf /tmp/dl \
  && echo /opt/oracle/instantclient > /etc/ld.so.conf.d/oracle-instantclient.conf \

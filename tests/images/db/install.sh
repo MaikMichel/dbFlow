@@ -28,7 +28,7 @@ log "Starting the prebuilt database"
 
 #########################################
 log "Installing APEX ${APEX_VERSION}"
-curl -fsSL -o "${WORK}/apex.zip" "https://download.oracle.com/otn_software/apex/apex_${APEX_VERSION}.zip"
+curl -fsSL --retry 5 --retry-all-errors -o "${WORK}/apex.zip" "https://download.oracle.com/otn_software/apex/apex_${APEX_VERSION}.zip"
 unzip -q "${WORK}/apex.zip" -d "${WORK}"
 rm -f "${WORK}/apex.zip"
 # images are served by the ORDS image, the DB only needs the install scripts
@@ -83,7 +83,7 @@ rm -rf "${WORK}/ords-config" "${WORK}/ords-logs"
 
 #########################################
 log "Installing utPLSQL ${UTPLSQL_VERSION}"
-curl -fsSL -o "${WORK}/utPLSQL.zip" \
+curl -fsSL --retry 5 --retry-all-errors -o "${WORK}/utPLSQL.zip" \
   "https://github.com/utPLSQL/utPLSQL/releases/download/${UTPLSQL_VERSION}/utPLSQL.zip"
 unzip -q "${WORK}/utPLSQL.zip" -d "${WORK}"
 rm -f "${WORK}/utPLSQL.zip"

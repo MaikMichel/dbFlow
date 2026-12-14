@@ -9,10 +9,12 @@
 
 ARG DB_VERSION
 ARG ORDS_VERSION
+ARG TEMURIN_TAG
 
 # Only borrowed to install the ORDS schema with the very ORDS release the ORDS
 # image runs.
 FROM container-registry.oracle.com/database/ords:${ORDS_VERSION} AS ords
+FROM eclipse-temurin:${TEMURIN_TAG} AS java
 
 FROM container-registry.oracle.com/database/free:${DB_VERSION} AS install
 
@@ -22,7 +24,7 @@ ARG DB_SYS_PWD
 ARG ORDS_PUBLIC_USER_PWD
 ARG APEX_ADMIN_PWD
 
-COPY --from=ords /opt/graalvm/ /tmp/ords-java/
+COPY --from=java /opt/java/openjdk/ /tmp/ords-java/
 COPY --from=ords /opt/oracle/ords/ /tmp/ords/
 COPY db/install.sh /tmp/dbflow-install.sh
 

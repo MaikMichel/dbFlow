@@ -118,8 +118,7 @@ assert_true "the licence text is in the build context" test -s "${IMAGES_DIR}/li
 #########################################
 
 # Each pinned value may appear only in versions.env (and docs).
-for key in DB_VERSION APEX_VERSION ORDS_VERSION UTPLSQL_VERSION INSTANTCLIENT_VERSION INSTANTCLIENT_DIR \
-           SQLCL_VERSION RUNNER_BASE_TAG TEST_IMAGES_TAG DB_SYS_PWD ORDS_PUBLIC_USER_PWD APEX_ADMIN_PWD; do
+for key in $(sed -n 's/^\([A-Z_]*\)=.*/\1/p' "${VERSIONS}" 2>/dev/null); do
   value="$(pinned "${key}")"
   [[ -z "${value}" ]] && continue
   hits=""

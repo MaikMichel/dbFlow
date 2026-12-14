@@ -15,7 +15,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # hadolint ignore=DL3008
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl unzip \
- && curl -fsSL -o /tmp/apex.zip "https://download.oracle.com/otn_software/apex/apex_${APEX_VERSION}.zip" \
+ && curl -fsSL --retry 5 --retry-all-errors -o /tmp/apex.zip "https://download.oracle.com/otn_software/apex/apex_${APEX_VERSION}.zip" \
  && unzip -q /tmp/apex.zip 'apex/images/*' -d /opt \
  && rm -f /tmp/apex.zip
 
