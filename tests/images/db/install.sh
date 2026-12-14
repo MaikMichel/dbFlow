@@ -5,12 +5,13 @@
 # image. Versions and passwords arrive as build args from tests/versions.env.
 #
 # Expects: APEX_VERSION, UTPLSQL_VERSION, ORACLE_PWD (SYS), ORDS_PUBLIC_USER_PWD,
-#          APEX_ADMIN_PWD, ORDS_HOME (ords distribution), ORDS_JAVA (java binary)
+#          APEX_ADMIN_PWD, ORDS_HOME (ords distribution), ORDS_JAVA (java binary),
+#          LICENSES_DIR (where third-party licence texts go)
 
 set -o errexit -o nounset -o pipefail
 
 : "${APEX_VERSION:?}" "${UTPLSQL_VERSION:?}" "${ORACLE_PWD:?}" "${ORDS_PUBLIC_USER_PWD:?}" "${APEX_ADMIN_PWD:?}"
-: "${ORDS_HOME:?}" "${ORDS_JAVA:?}"
+: "${ORDS_HOME:?}" "${ORDS_JAVA:?}" "${LICENSES_DIR:?}"
 
 PDB=FREEPDB1
 WORK=/tmp/dbflow-install
@@ -91,8 +92,8 @@ rm -f "${WORK}/utPLSQL.zip"
 whenever sqlerror exit failure
 @install_headless.sql
 SQL
-mkdir -p /licenses/utPLSQL
-cp "${WORK}/utPLSQL/LICENSE" /licenses/utPLSQL/LICENSE
+mkdir -p "${LICENSES_DIR}/utPLSQL"
+cp "${WORK}/utPLSQL/LICENSE" "${LICENSES_DIR}/utPLSQL/LICENSE"
 rm -rf "${WORK}/utPLSQL"
 
 #########################################
