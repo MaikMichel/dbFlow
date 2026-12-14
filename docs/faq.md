@@ -17,16 +17,16 @@ In `MULTI` and `FLEX` mode, **dbFlow** uses proxy authentication when the databa
 
 In `SINGLE` mode, the folder under `db/` is only a label. **dbFlow** always connects directly as `DB_APP_USER`, without a proxy user, even when the folder has a different name (e.g. `db/app` with `DB_APP_USER=APP_DEV`). `DBFLOW_<SCHEMA>_PWD` is ignored in `SINGLE`; it is used only when `DB_APP_USER` is empty. dbFlux follows the same rule.
 
-### SINGLE: "schema folder differs from DB_APP_USER, and a database user exists"
+### SINGLE: "schema folder differs from DB_APP_USER, and DB_APP_USER may still connect through to it"
 
-Up to 3.3.x, `SINGLE` used a proxy connection (`DB_APP_USER[folder]`) when the folder name differed from `DB_APP_USER`. Such a setup would now deploy into `DB_APP_USER`'s own schema. To catch it, `apply.sh` and `exec-sql.sh` (over SQLNET) check `all_users` before any step: when the folder name differs from `DB_APP_USER` (case-insensitive) and a user of that name exists, they stop with exit code 2. If no such user exists, the folder is treated as a label and the run goes on. `CONN_MODE=REST` skips the check.
+Up to 3.3.x, `SINGLE` used a proxy connection (`DB_APP_USER[folder]`) when the folder name differed from `DB_APP_USER`. Such a setup would now deploy into `DB_APP_USER`'s own schema. To catch it, `apply.sh` and `exec-sql.sh` (over SQLNET) check `user_proxies` before any step: when the folder name differs from `DB_APP_USER` (case-insensitive) and `DB_APP_USER` may still connect through to a user of that name (`alter user <folder> grant connect through <DB_APP_USER>`), they stop with exit code 2. Otherwise the folder is treated as a label and the run goes on, even when a user named like the folder exists, for example the schema of a second checkout of the same project with another `DB_APP_USER`. `CONN_MODE=REST` skips the check.
 
 To fix it, either
 
 - set `DB_APP_USER` in `apply.env` to the schema owner (the user named like the folder) and use its password, or
-- switch the project to `PROJECT_MODE=MULTI` to keep proxy authentication.
+- switch the project to `PROJECT_MODE=MULTI` to keep proxy authentication, or
+- revoke the proxy grant (`alter user <folder> revoke connect through <DB_APP_USER>`) if `DB_APP_USER` really is the schema to deploy into.
 
 A `DBFLOW_<SCHEMA>_PWD` variable no longer helps in `SINGLE`.
 
-The check only works if `DB_APP_USER` can see the old schema in `all_users`. If it cannot, a leftover proxy setup is not caught, so check `DB_APP_USER` when you upgrade from 3.3.x.
 

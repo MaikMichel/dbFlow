@@ -68,8 +68,9 @@ assert_eq "FLEX still prefers a schema password" \
 # Preflight: leftover proxy setup in SINGLE
 #########################################
 
-# Stub sqlplus: answers the all_users lookup from STUB_EXISTING_USERS
-# (space separated, upper case) and records every other script it runs.
+# Stub sqlplus: answers the user_proxies lookup from STUB_PROXY_CLIENTS
+# (space separated, upper case: the users DB_APP_USER may connect through to)
+# and records every other script it runs.
 # STUB_CONNECT_FAIL=1 makes the login fail the way sqlplus -L does.
 STUB_BIN="${WORK}/bin"
 mkdir -p "${STUB_BIN}"
@@ -80,16 +81,16 @@ if [[ -n "${STUB_CONNECT_FAIL:-}" ]]; then
   echo "ORA-01017: invalid username/password; logon denied"
   exit 1
 fi
-if [[ "${input}" == *all_users* ]]; then
-  # read the string literal after "username =" the way Oracle would
-  literal="$(echo "${input}" | sed -nE "s/.*username = '(([^']|'')*)'.*/\1/p")"
+if [[ "${input}" == *user_proxies* ]]; then
+  # read the string literal after "client =" the way Oracle would
+  literal="$(echo "${input}" | sed -nE "s/.*client = '(([^']|'')*)'.*/\1/p")"
   q="'"
   literal="${literal//${q}${q}/${q}}"
   count=0
-  for u in ${STUB_EXISTING_USERS:-}; do
+  for u in ${STUB_PROXY_CLIENTS:-}; do
     [[ "${literal}" == "${u}" ]] && count=1
   done
-  echo "DBFLOW_USER_COUNT:${count}"
+  echo "DBFLOW_PROXY_COUNT:${count}"
 else
   echo "EXECUTED as ${*: -1}" >> "${STUB_LOG}"
 fi
@@ -114,12 +115,12 @@ CONN_MODE=${conn_mode}
 ENV
 }
 
-# Runs exec-sql.sh in project $1 with existing users $2; prints "<exit code>|<output>".
+# Runs exec-sql.sh in project $1 with proxy clients $2; prints "<exit code>|<output>".
 run_exec_sql() {
   local dir=$1 users=$2 folder=$3
   local out rc
   : > "${WORK}/stub.log"
-  out="$(cd "${dir}" && PATH="${STUB_BIN}:${PATH}" STUB_EXISTING_USERS="${users}" STUB_LOG="${WORK}/stub.log" STUB_CONNECT_FAIL="${4:-}" \
+  out="$(cd "${dir}" && PATH="${STUB_BIN}:${PATH}" STUB_PROXY_CLIENTS="${users}" STUB_LOG="${WORK}/stub.log" STUB_CONNECT_FAIL="${4:-}" \
     ./.dbFlow/exec-sql.sh "${folder}" "select 1 from dual;" 2>&1)"
   rc=$?
   echo "${rc}|${out}"
@@ -127,15 +128,15 @@ run_exec_sql() {
 
 project="${WORK}/single_label"
 make_single_project "${project}" app APP_DEV
-result="$(run_exec_sql "${project}" "APP_DEV" app)"
-assert_eq "exec-sql.sh: SINGLE label folder (no user of that name) runs as DB_APP_USER" \
+result="$(run_exec_sql "${project}" "" app)"
+assert_eq "exec-sql.sh: SINGLE label folder (no proxy grant to it) runs as DB_APP_USER" \
   "0|EXECUTED as APP_DEV/secret@db:1521/pdb" \
   "${result%%|*}|$(cat "${WORK}/stub.log")"
 
 project="${WORK}/single_leftover"
 make_single_project "${project}" app APP_DEV
-result="$(run_exec_sql "${project}" "APP_DEV APP" app)"
-assert_eq "exec-sql.sh: SINGLE with a user named after the folder stops with exit 2" \
+result="$(run_exec_sql "${project}" "APP" app)"
+assert_eq "exec-sql.sh: SINGLE where DB_APP_USER may proxy to the folder user stops with exit 2" \
   "2|" \
   "${result%%|*}|$(cat "${WORK}/stub.log")"
 if [[ "${result}" == *"app"* && "${result}" == *"APP_DEV"* && "${result}" == *MULTI* ]]; then
@@ -153,7 +154,7 @@ assert_eq "exec-sql.sh: folder equal to DB_APP_USER (case-insensitive) skips the
 
 project="${WORK}/single_no_connection"
 make_single_project "${project}" app APP_DEV
-result="$(run_exec_sql "${project}" "APP_DEV" app 1)"
+result="$(run_exec_sql "${project}" "" app 1)"
 if [[ "${result%%|*}" == 2 && "${result}" == *"onnect"* && "${result}" == *ORA-01017* && "${result}" != *"look up"* ]]; then
   pass "exec-sql.sh: a failing login is reported as a connection error"
 else
@@ -162,21 +163,25 @@ fi
 
 # The same check, as apply.sh calls it from lib.sh.
 preflight() {
-  # $1: env assignments, $2: existing users, $3: folder (default app)
-  in_lib "export PATH='${STUB_BIN}':\$PATH STUB_EXISTING_USERS=\"$2\" STUB_LOG='${WORK}/stub.log'; SQLCLI=sqlplus; \
+  # $1: env assignments, $2: proxy clients of DB_APP_USER, $3: folder (default app)
+  in_lib "export PATH='${STUB_BIN}':\$PATH STUB_PROXY_CLIENTS=\"$2\" STUB_LOG='${WORK}/stub.log'; SQLCLI=sqlplus; \
 DB_TNS=db:1521/pdb; DB_APP_PWD=secret; $1; (check_single_folder_is_label \"${3:-app}\"); echo \"rc=\$?\"" | tail -1
 }
 
 assert_eq "lib preflight: SINGLE/SQLNET label folder goes on" \
-  "rc=0" "$(preflight 'PROJECT_MODE=SINGLE; CONN_MODE=SQLNET; DB_APP_USER=APP_DEV' 'APP_DEV')"
+  "rc=0" "$(preflight 'PROJECT_MODE=SINGLE; CONN_MODE=SQLNET; DB_APP_USER=APP_DEV' '')"
+# Two checkouts on one database: folder db/demo, one uses DB_APP_USER=DEMO,
+# the other DEMO_TEST. DEMO exists, but DEMO_TEST has no proxy grant to it.
+assert_eq "lib preflight: a user named after the folder without a proxy grant goes on" \
+  "rc=0" "$(preflight 'PROJECT_MODE=SINGLE; CONN_MODE=SQLNET; DB_APP_USER=DEMO_TEST' 'OTHER' demo)"
 assert_eq "lib preflight: SINGLE/SQLNET leftover proxy setup exits 2" \
-  "rc=2" "$(preflight 'PROJECT_MODE=SINGLE; CONN_MODE=SQLNET; DB_APP_USER=APP_DEV' 'APP_DEV APP')"
+  "rc=2" "$(preflight 'PROJECT_MODE=SINGLE; CONN_MODE=SQLNET; DB_APP_USER=APP_DEV' 'APP')"
 assert_eq "lib preflight: REST mode skips the check" \
-  "rc=0" "$(preflight 'PROJECT_MODE=SINGLE; CONN_MODE=REST; DB_APP_USER=APP_DEV' 'APP_DEV APP')"
+  "rc=0" "$(preflight 'PROJECT_MODE=SINGLE; CONN_MODE=REST; DB_APP_USER=APP_DEV' 'APP')"
 assert_eq "lib preflight: MULTI skips the check" \
-  "rc=0" "$(preflight 'PROJECT_MODE=MULTI; CONN_MODE=SQLNET; DB_APP_USER=APP_DEV' 'APP_DEV APP')"
+  "rc=0" "$(preflight 'PROJECT_MODE=MULTI; CONN_MODE=SQLNET; DB_APP_USER=APP_DEV' 'APP')"
 assert_eq "lib preflight: a quote in the folder name is escaped in the lookup" \
-  "rc=2" "$(preflight 'PROJECT_MODE=SINGLE; CONN_MODE=SQLNET; DB_APP_USER=APP_DEV' "APP_DEV O'NEIL" "o'neil")"
+  "rc=2" "$(preflight 'PROJECT_MODE=SINGLE; CONN_MODE=SQLNET; DB_APP_USER=APP_DEV' "O'NEIL" "o'neil")"
 
 #########################################
 # setup.sh --generate in SINGLE

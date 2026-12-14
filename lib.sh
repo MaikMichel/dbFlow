@@ -223,9 +223,11 @@ function get_connect_string() {
 }
 
 # Preflight for SINGLE over SQLNET (see docs/adr/0007): the schema folder is
-# only a label. When it differs from DB_APP_USER and a database user of that
-# name exists, this is most likely a leftover 3.3.x proxy setup, which would
-# now deploy into DB_APP_USER's own schema. Stop with exit 2 in that case.
+# only a label. When it differs from DB_APP_USER and DB_APP_USER may still
+# connect through to a user of that name (user_proxies), this is a leftover
+# 3.3.x proxy setup, which would now deploy into DB_APP_USER's own schema.
+# Stop with exit 2 in that case. A user of that name without a proxy grant
+# (e.g. the schema of another checkout) does not stop the run.
 #########################################
 function check_single_folder_is_label() {
   local dbfolder=$1
@@ -251,21 +253,21 @@ function check_single_folder_is_label() {
   local sql_rc=0
   sql_output=$(${SQLCLI} -S -L "$(get_connect_string "${dbfolder}")" <<EOF
 set heading off feedback off pagesize 0
-select 'DBFLOW_USER_COUNT:'||count(*) from all_users where username = '${sql_schema}';
+select 'DBFLOW_PROXY_COUNT:'||count(*) from user_proxies where client = '${sql_schema}';
 exit
 EOF
 ) || sql_rc=$?
 
-  if [[ ${sql_rc} -ne 0 || ${sql_output} != *"DBFLOW_USER_COUNT:"* ]]; then
-    echo_fatal "Error to connect as ${DB_APP_USER} on ${DB_TNS} (needed to check all_users for ${upper_schema})"
+  if [[ ${sql_rc} -ne 0 || ${sql_output} != *"DBFLOW_PROXY_COUNT:"* ]]; then
+    echo_fatal "Error to connect as ${DB_APP_USER} on ${DB_TNS} (needed to check user_proxies for ${upper_schema})"
     echo_error "${sql_output}"
     exit 2
   fi
 
-  if [[ ${sql_output} != *"DBFLOW_USER_COUNT:0"* ]]; then
-    echo_fatal "PROJECT_MODE=SINGLE: schema folder '${dbfolder}' differs from DB_APP_USER '${DB_APP_USER}', and a database user ${upper_schema} exists."
+  if [[ ${sql_output} != *"DBFLOW_PROXY_COUNT:0"* ]]; then
+    echo_fatal "PROJECT_MODE=SINGLE: schema folder '${dbfolder}' differs from DB_APP_USER '${DB_APP_USER}', and ${DB_APP_USER} may still connect through to ${upper_schema} (3.3.x proxy setup)."
     echo_error "dbFlow connects as DB_APP_USER in SINGLE mode and would deploy into ${DB_APP_USER}, not into ${upper_schema}."
-    echo_error "Set DB_APP_USER to the schema owner (${upper_schema}), or switch to PROJECT_MODE=MULTI to keep proxy authentication."
+    echo_error "Set DB_APP_USER to the schema owner (${upper_schema}), switch to PROJECT_MODE=MULTI to keep proxy authentication, or revoke the grant (alter user ${upper_schema} revoke connect through ${DB_APP_USER})."
     exit 2
   fi
 }
