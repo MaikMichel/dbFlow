@@ -202,8 +202,54 @@ if [[ -x "${BUILD_SCRIPT}" ]]; then
 fi
 
 #########################################
+# tests/images/smoke.sh: the images run together and meet the acceptance criteria
+#########################################
+
+SMOKE="${IMAGES_DIR}/smoke.sh"
+assert_true "smoke.sh exists and is executable" test -x "${SMOKE}"
+assert_true "smoke.sh: bash shebang and strict mode" \
+  bash -c "head -n 1 '${SMOKE}' | grep -qx '#!/usr/bin/env bash' && grep -q 'set -o errexit -o nounset -o pipefail' '${SMOKE}'"
+assert_true "smoke.sh: reads versions and image names through build.sh" file_has "${SMOKE}" 'source .*build\.sh'
+assert_true "smoke.sh: defaults to the image refs build.sh tags" file_has "${SMOKE}" 'image_ref (db|ords|runner)'
+assert_true "smoke.sh: removes its containers and network on exit" \
+  bash -c "grep -q 'trap .* EXIT' '${SMOKE}' && grep -q 'docker rm -f' '${SMOKE}' && grep -q 'docker network rm' '${SMOKE}'"
+assert_true "smoke.sh: the DB answers to the hostname db" file_has "${SMOKE}" '--network-alias db'
+assert_true "smoke.sh: waits for the DB health check" file_has "${SMOKE}" '\.State\.Health\.Status'
+assert_true "smoke.sh: the waits are bounded" file_has "${SMOKE}" 'for .* in \$\(seq '
+assert_true "smoke.sh: checks APEX is VALID at APEX_VERSION" \
+  bash -c "grep -q \"comp_id = 'APEX'\" '${SMOKE}' && grep -q 'APEX_VERSION' '${SMOKE}'"
+assert_true "smoke.sh: checks the ORDS schema is at ORDS_VERSION" \
+  bash -c "grep -q 'ords_metadata.ords_version' '${SMOKE}' && grep -q 'ORDS_VERSION' '${SMOKE}'"
+assert_true "smoke.sh: checks utPLSQL is at UTPLSQL_VERSION" \
+  bash -c "grep -q 'ut3.ut.version()' '${SMOKE}' && grep -q 'UTPLSQL_VERSION' '${SMOKE}'"
+assert_true "smoke.sh: ORDS serves APEX to the runner" bash -c "grep -q 'curl .*-L' '${SMOKE}' && grep -q 'ords:8080/ords/' '${SMOKE}'"
+assert_true "smoke.sh: connects to FREEPDB1 at the host db" file_has "${SMOKE}" '^PDB_URL="//db:1521/FREEPDB1"$'
+assert_true "smoke.sh: sqlplus connects from the runner" file_has "${SMOKE}" 'sqlplus.* "system/.*@\$\{PDB_URL\}"'
+assert_true "smoke.sh: SQLcl connects from the runner" file_has "${SMOKE}" ' sql -S -L "system/.*@\$\{PDB_URL\}"'
+assert_true "smoke.sh: checks /licenses/ in each image" file_has "${SMOKE}" 'ls -A /licenses/'
+assert_true "smoke.sh: checks the licence label of each image" file_has "${SMOKE}" 'org\.opencontainers\.image\.licenses'
+assert_true "smoke.sh: exits non-zero on any failed check" file_has "${SMOKE}" 'failures'
+
+#########################################
 # .github/workflows/test-images.yml
 #########################################
+
+# Each arch builds locally, smoke-tests the set and only then pushes it.
+assert_true "build.sh --push pushes the built images" \
+  bash -c "DRY_RUN=1 '${BUILD_SCRIPT}' --push all | grep -q '^docker push .*dbflow-test-db:'"
+assert_true "workflow: builds without pushing" bash -c "! grep -q 'PUSH: ' '${WORKFLOW}'"
+assert_true "workflow: smoke-tests each arch" file_has "${WORKFLOW}" 'tests/images/smoke\.sh'
+if [[ -f "${WORKFLOW}" ]]; then
+  build_all_line=$(grep -n 'tests/images/build\.sh all' "${WORKFLOW}" | head -n 1 | cut -d: -f1)
+  smoke_line=$(grep -n 'tests/images/smoke\.sh' "${WORKFLOW}" | head -n 1 | cut -d: -f1)
+  push_line=$(grep -n 'tests/images/build\.sh --push' "${WORKFLOW}" | head -n 1 | cut -d: -f1)
+  if [[ -n "${build_all_line}" && -n "${smoke_line}" && -n "${push_line}" \
+        && "${build_all_line}" -lt "${smoke_line}" && "${smoke_line}" -lt "${push_line}" ]]; then
+    pass "workflow: build, then smoke, then push"
+  else
+    fail "workflow: build, then smoke, then push" "build ${build_all_line:-?}, smoke ${smoke_line:-?}, push ${push_line:-?}"
+  fi
+fi
 
 assert_true "workflow exists" test -f "${WORKFLOW}"
 assert_true "workflow: workflow_dispatch trigger" file_has "${WORKFLOW}" '^  workflow_dispatch:'
