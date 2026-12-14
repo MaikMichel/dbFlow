@@ -11,5 +11,22 @@ If something like this happens, then you have to merge the error correction from
 
 ## ProxyUser - connection problems
 
-Sometimes it can happen that **dbFlow** or *SQLplus* or *SQLcl* cannot connect to the database. The error: ``ORA-01017: invalid username/password; logon denied`` is displayed. Please check the credentials and the notation in `apply.env`. In `MULTI` and `FLEX` mode, **dbFlow** uses proxy authentication when the database folder schema differs from `DB_APP_USER` (`DB_APP_USER[schema_name]@database:port`). In `SINGLE` mode, **dbFlow** connects directly as `DB_APP_USER` without a proxy user, even when the folder schema has a different name.
+Sometimes it can happen that **dbFlow** or *SQLplus* or *SQLcl* cannot connect to the database. The error: ``ORA-01017: invalid username/password; logon denied`` is displayed. Please check the credentials and the notation in `apply.env`.
+
+In `MULTI` and `FLEX` mode, **dbFlow** uses proxy authentication when the database folder schema differs from `DB_APP_USER` (`DB_APP_USER[schema_name]@database:port`). A `DBFLOW_<SCHEMA>_PWD` variable makes **dbFlow** connect directly as that schema instead.
+
+In `SINGLE` mode, the folder under `db/` is only a label. **dbFlow** always connects directly as `DB_APP_USER`, without a proxy user, even when the folder has a different name (e.g. `db/app` with `DB_APP_USER=APP_DEV`). `DBFLOW_<SCHEMA>_PWD` is ignored in `SINGLE`; it is used only when `DB_APP_USER` is empty. dbFlux follows the same rule.
+
+### SINGLE: "schema folder differs from DB_APP_USER, and a database user exists"
+
+Up to 3.3.x, `SINGLE` used a proxy connection (`DB_APP_USER[folder]`) when the folder name differed from `DB_APP_USER`. Such a setup would now deploy into `DB_APP_USER`'s own schema. To catch it, `apply.sh` and `exec-sql.sh` (over SQLNET) check `all_users` before any step: when the folder name differs from `DB_APP_USER` (case-insensitive) and a user of that name exists, they stop with exit code 2. If no such user exists, the folder is treated as a label and the run goes on. `CONN_MODE=REST` skips the check.
+
+To fix it, either
+
+- set `DB_APP_USER` in `apply.env` to the schema owner (the user named like the folder) and use its password, or
+- switch the project to `PROJECT_MODE=MULTI` to keep proxy authentication.
+
+A `DBFLOW_<SCHEMA>_PWD` variable no longer helps in `SINGLE`.
+
+The check only works if `DB_APP_USER` can see the old schema in `all_users`. If it cannot, a leftover proxy setup is not caught, so check `DB_APP_USER` when you upgrade from 3.3.x.
 
