@@ -117,6 +117,13 @@ fi
 
 # ut.version() of ut3.ut is invoker rights and SYS grants no INHERIT PRIVILEGES
 # (ORA-06598); the definer-rights ut_utils holds the same version.
+ords_user="$(sys_value "select account_status||':'||nvl(to_char(expiry_date, 'YYYY-MM-DD'), 'never') from dba_users where username = 'ORDS_PUBLIC_USER';" || true)"
+if [[ "${ords_user}" == "OPEN:never" ]]; then
+  pass "ORDS_PUBLIC_USER is open and its password never expires"
+else
+  fail "ORDS_PUBLIC_USER is open and its password never expires" "account_status:expiry_date ${ords_user}"
+fi
+
 utplsql="$(sys_value "$(printf '%s\n' 'begin dbms_output.put_line(ut3.ut_utils.gc_version); end;' '/')" || true)"
 if [[ "${utplsql#v}" == "${UTPLSQL_VERSION#v}"* ]]; then
   pass "utPLSQL is at ${UTPLSQL_VERSION} (${utplsql})"
@@ -127,10 +134,9 @@ fi
 #########################################
 log "Runner: sqlplus and SQLcl connect to the DB"
 
-# shellcheck disable=SC2016
-connected_sql='set heading off feedback off pagesize 0
-select '\''CONNECTED AS ''||user from dual;
-exit'
+connected_sql="set heading off feedback off pagesize 0
+select 'CONNECTED AS '||user from dual;
+exit"
 
 out="$(sqlplus_in "system/${DB_SYS_PWD}@${PDB_URL}" <<< "${connected_sql}" 2>&1 || true)"
 if grep -q 'CONNECTED AS SYSTEM' <<< "${out}"; then pass "sqlplus in the runner connects to FREEPDB1"; else fail "sqlplus in the runner connects to FREEPDB1" "${out}"; fi

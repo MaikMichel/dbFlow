@@ -109,6 +109,16 @@ printf '%s\n%s\n' "${ORACLE_PWD}" "${ORDS_PUBLIC_USER_PWD}" | \
     --password-stdin
 rm -rf "${WORK}/ords-config" "${WORK}/ords-logs"
 
+# The installer does not leave ORDS_PUBLIC_USER on the password the ORDS
+# image is configured with, and the DEFAULT profile would expire it 180 days
+# after the build. Set it here and let it never expire.
+sys_pdb <<SQL
+whenever sqlerror exit failure
+create profile dbflow_test_ords limit password_life_time unlimited;
+alter user ords_public_user profile dbflow_test_ords;
+alter user ords_public_user identified by "${ORDS_PUBLIC_USER_PWD}" account unlock;
+SQL
+
 #########################################
 log "Installing utPLSQL ${UTPLSQL_VERSION}"
 curl -fsSL --retry 5 --retry-all-errors -o "${WORK}/utPLSQL.zip" \
@@ -157,6 +167,12 @@ begin
     raise_application_error(-20000, 'utPLSQL version is '||l_value||', expected ${UTPLSQL_VERSION}');
   end if;
 
+  select count(*) into l_count from dba_users
+   where username = 'ORDS_PUBLIC_USER' and account_status = 'OPEN' and expiry_date is null;
+  if l_count = 0 then
+    raise_application_error(-20000, 'ORDS_PUBLIC_USER is not OPEN or its password expires');
+  end if;
+
   select count(*) into l_count from dba_objects
    where owner in ('ORDS_METADATA', 'UT3') and status != 'VALID';
   if l_count > 0 then
@@ -166,6 +182,11 @@ begin
 end;
 /
 SQL
+
+echo "select 'ORDS_PUBLIC_USER LOGIN OK' from dual;" \
+  | sqlplus -s -L "ords_public_user/${ORDS_PUBLIC_USER_PWD}@//localhost:1521/${PDB}" \
+  | grep -q 'ORDS_PUBLIC_USER LOGIN OK' \
+  || die "ORDS_PUBLIC_USER cannot log in with ORDS_PUBLIC_USER_PWD"
 
 #########################################
 log "Shutting the database down"

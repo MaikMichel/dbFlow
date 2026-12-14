@@ -173,6 +173,16 @@ for script in "${INSTALL}" "${IMAGES_DIR}/smoke.sh"; do
 done
 assert_true "db install.sh: fails the build if spfile/orapw are not under oradata" \
   bash -c "grep -q 'readlink -f' '${INSTALL}' && grep -q 'ORACLE_HOME}/dbs' '${INSTALL}'"
+# ords install --password-stdin does not leave ORDS_PUBLIC_USER on
+# ORDS_PUBLIC_USER_PWD, and the DEFAULT profile would expire it 180 days
+# after the build: the ORDS image could no longer log in.
+assert_true "db install.sh: sets the ORDS_PUBLIC_USER password the ORDS image uses" \
+  file_has "${INSTALL}" 'alter user ords_public_user identified by "\$\{ORDS_PUBLIC_USER_PWD\}"'
+assert_true "db install.sh: the ORDS_PUBLIC_USER password never expires" file_has "${INSTALL}" 'password_life_time unlimited'
+assert_true "db install.sh: fails the build unless ORDS_PUBLIC_USER logs in with its password" \
+  file_has "${INSTALL}" 'sqlplus .*ords_public_user/\$\{ORDS_PUBLIC_USER_PWD\}@'
+assert_true "smoke.sh: checks the ORDS_PUBLIC_USER password never expires" \
+  bash -c "grep -q \"username = 'ORDS_PUBLIC_USER'\" '${IMAGES_DIR}/smoke.sh' && grep -q 'expiry_date' '${IMAGES_DIR}/smoke.sh'"
 assert_true "db Dockerfile: hands ORDS_VERSION to install.sh" file_has "${IMAGES_DIR}/db/Dockerfile" 'ORDS_VERSION="\$\{ORDS_VERSION\}"'
 assert_true "runner: not Alpine" file_lacks "${IMAGES_DIR}/runner/Dockerfile" '(alpine|apk add)'
 assert_true "the licence text is in the build context" test -s "${IMAGES_DIR}/licenses/oracle-free-use-terms.txt"
