@@ -8,7 +8,10 @@
 # and the install media never end up in it. The base image declares no VOLUME,
 # so RUN writes to oradata persist with the classic builder and BuildKit alike;
 # it links $ORACLE_HOME/dbs (spfile, orapw) and network/admin into
-# oradata/dbconfig, which install.sh checks before it starts.
+# oradata/dbconfig, which install.sh checks. The base ships oradata as
+# prebuilt-oradata.tar.gz that startPrebuilt.sh expands on an empty oradata;
+# the final image's oradata is not empty, so it starts the installed DB as is
+# (the unused tarball stays in the base layer).
 
 ARG DB_VERSION
 ARG ORDS_VERSION

@@ -27,15 +27,6 @@ sys_pdb() {
   sqlplus -s -L "sys/${ORACLE_PWD}@//localhost:1521/${PDB} as sysdba"
 }
 
-# The final image keeps only ${ORADATA}. That is enough only while the base
-# image links its spfile, orapw and network config into it.
-for config in "${ORACLE_HOME}/dbs" "${ORACLE_HOME}/network/admin/listener.ora"; do
-  case "$(readlink -f "${config}")" in
-    "${ORADATA}"/*) ;;
-    *) die "${config} is not linked into ${ORADATA}, the final image would lose it" ;;
-  esac
-done
-
 # FREEPDB1 open READ WRITE and registered with the listener, at most 10 minutes
 wait_for_pdb() {
   local mode
@@ -54,9 +45,22 @@ SQL
   die "${PDB} did not open and register with the listener within 10 minutes"
 }
 
+# The base image ships the prebuilt database as prebuilt-oradata.tar.gz;
+# startPrebuilt.sh (its CMD) expands it into ${ORADATA} while that is empty,
+# then hands over to runOracle.sh. The final image takes the expanded
+# ${ORADATA}, so its own start skips the expansion.
 log "Starting the prebuilt database"
-"${ORACLE_BASE}/${RUN_FILE}" --nowait
+"${ORACLE_BASE}/startPrebuilt.sh" --nowait
 wait_for_pdb
+
+# The final image keeps only ${ORADATA}. That is enough only while the base
+# image links its spfile, orapw and network config into it.
+for config in "${ORACLE_HOME}/dbs" "${ORACLE_HOME}/network/admin/listener.ora"; do
+  case "$(readlink -f "${config}")" in
+    "${ORADATA}"/*) ;;
+    *) die "${config} is not linked into ${ORADATA}, the final image would lose it" ;;
+  esac
+done
 
 #########################################
 log "Installing APEX ${APEX_VERSION}"

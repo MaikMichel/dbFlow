@@ -144,6 +144,18 @@ assert_true "db: installs the ORDS schema with the same ORDS_VERSION" \
   file_has "${IMAGES_DIR}/db/Dockerfile" '^FROM container-registry\.oracle\.com/database/ords:\$\{ORDS_VERSION\}'
 INSTALL="${IMAGES_DIR}/db/install.sh"
 assert_true "db install.sh: portable bash shebang" bash -c "head -n 1 '${INSTALL}' | grep -qx '#!/usr/bin/env bash'"
+# database/free ships the prebuilt DB as prebuilt-oradata.tar.gz, which only
+# startPrebuilt.sh expands into oradata; runOracle.sh alone finds no database.
+assert_true "db install.sh: starts the DB through startPrebuilt.sh" file_has "${INSTALL}" '/startPrebuilt\.sh" --nowait'
+if [[ -f "${INSTALL}" ]]; then
+  start_line=$(grep -n 'startPrebuilt\.sh" --nowait' "${INSTALL}" | head -n 1 | cut -d: -f1)
+  link_line=$(grep -n 'readlink -f' "${INSTALL}" | head -n 1 | cut -d: -f1)
+  if [[ -n "${start_line}" && -n "${link_line}" && "${start_line}" -lt "${link_line}" ]]; then
+    pass "db install.sh: checks the oradata links after the prebuilt DB is expanded"
+  else
+    fail "db install.sh: checks the oradata links after the prebuilt DB is expanded" "start ${start_line:-?}, readlink ${link_line:-?}"
+  fi
+fi
 assert_true "db install.sh: waits for FREEPDB1 to open READ WRITE" file_has "${INSTALL}" 'v\\?[$]pdbs'
 assert_true "db install.sh: waits for FREEPDB1 at the listener" file_has "${INSTALL}" 'lsnrctl status'
 assert_true "db install.sh: the wait is bounded" file_has "${INSTALL}" 'for .* in \$\(seq [0-9]+\)'
