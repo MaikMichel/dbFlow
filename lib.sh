@@ -199,6 +199,13 @@ function get_connect_string() {
     dbschema=${dbfolder/$firstpart"_"/""}
   fi
 
+  # In SINGLE mode the schema folder is only a label: always connect as
+  # DB_APP_USER and ignore DBFLOW_<schema>_PWD (see docs/adr/0007).
+  if [[ ${PROJECT_MODE:-} == "SINGLE" && -n ${DB_APP_USER:-} ]]; then
+    echo "${DB_APP_USER}/${DB_APP_PWD}@${DB_TNS}"
+    return
+  fi
+
   # if a var with naming DBFLOW_dbschema_PWD exists, then use this
   local dyn_schema_pwd="DBFLOW_${dbschema}_PWD"
 
@@ -206,8 +213,8 @@ function get_connect_string() {
   if eval '[ ! -z "${'"$dyn_schema_pwd"'}" ]'; then
     echo "${dbschema}/${!dyn_schema_pwd}@${DB_TNS}"
   else
-    # In SINGLE mode connect as DB_APP_USER directly, even when it differs from
-    # the target schema. Other modes use proxy authentication for that case.
+    # MULTI and FLEX use proxy authentication when the target schema differs
+    # from DB_APP_USER.
     if [[ ${PROJECT_MODE:-} != "SINGLE" && ${DB_APP_USER} != "${dbschema}" ]]; then
       echo "${DB_APP_USER}[${dbschema}]/${DB_APP_PWD}@${DB_TNS}"
     else
