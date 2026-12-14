@@ -3,7 +3,9 @@
 # from tests/versions.env. Every ARG a Dockerfile declares is passed from the
 # key of the same name in versions.env, so no version lives anywhere else.
 #
-#   tests/images/build.sh [all|db|ords|runner ...]   build (and push) images
+#   tests/images/build.sh [all|db|ords|runner ...]   build images
+#   tests/images/build.sh --push [all|db|ords|runner ...]
+#                                                    push images built before
 #   tests/images/build.sh --tag                      print TEST_IMAGES_TAG
 #   tests/images/build.sh --images                   print the image names
 #
@@ -13,7 +15,6 @@
 # Environment:
 #   IMAGE_PREFIX  name prefix, default "dbflow-test-" (CI: ghcr.io/<owner>/dbflow-test-)
 #   TAG_SUFFIX    appended to TEST_IMAGES_TAG, e.g. "-amd64" for a per-arch push
-#   PUSH=1        push each image after building it
 #   DRY_RUN=1     only print the docker commands
 
 IMAGES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -62,24 +63,27 @@ build_image() {
   cmd+=("tests/images")
 
   (cd "${REPO_DIR}" && run "${cmd[@]}")
-  if [[ -n "${PUSH:-}" ]]; then
-    run docker push "$(image_ref "${image}")"
-  fi
+}
+
+push_image() {
+  run docker push "$(image_ref "$1")"
 }
 
 main() {
-  local -a targets=("$@")
+  local action=build_image
   local image
 
-  case "${targets[0]:-all}" in
+  case "${1:-all}" in
     --tag)    pinned TEST_IMAGES_TAG; return ;;
     --images) printf '%s\n' "${IMAGES[@]}"; return ;;
-    all)      targets=("${IMAGES[@]}") ;;
+    --push)   action=push_image; shift ;;
   esac
+  local -a targets=("${@:-all}")
+  [[ "${targets[0]}" == all ]] && targets=("${IMAGES[@]}")
 
   for image in "${targets[@]}"; do
     case " ${IMAGES[*]} " in
-      *" ${image} "*) build_image "${image}" ;;
+      *" ${image} "*) "${action}" "${image}" ;;
       *) echo "build.sh: unknown image '${image}' (${IMAGES[*]} or all)" >&2; return 1 ;;
     esac
   done

@@ -89,13 +89,22 @@ jobs:
       - name: Log in to GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
 
-      - name: Build and push the ${{ matrix.arch }} images
-        env:
-          TAG_SUFFIX: -${{ matrix.arch }}
-          PUSH: "1"
+      - name: Image names for ${{ matrix.arch }}
         run: |
-          export IMAGE_PREFIX="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dbflow-test-"
-          tests/images/build.sh all
+          echo "IMAGE_PREFIX=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dbflow-test-" >> "${GITHUB_ENV}"
+          echo "TAG_SUFFIX=-${{ matrix.arch }}" >> "${GITHUB_ENV}"
+
+      - name: Build the ${{ matrix.arch }} images
+        run: tests/images/build.sh all
+
+      # Nothing is pushed unless the three images run together: APEX, the ORDS
+      # schema and utPLSQL in the DB, ORDS serving APEX, sqlplus and SQLcl in
+      # the runner connecting, /licenses/ and the licence label.
+      - name: Smoke-test the ${{ matrix.arch }} images
+        run: tests/images/smoke.sh
+
+      - name: Push the ${{ matrix.arch }} images
+        run: tests/images/build.sh --push all
 
   publish:
     name: publish multi-arch tags
