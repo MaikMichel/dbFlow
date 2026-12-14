@@ -223,6 +223,51 @@ function get_connect_string() {
   fi
 }
 
+# Preflight for SINGLE over SQLNET (see docs/adr/0007): the schema folder is
+# only a label. When it differs from DB_APP_USER and a database user of that
+# name exists, this is most likely a leftover 3.3.x proxy setup, which would
+# now deploy into DB_APP_USER's own schema. Stop with exit 2 in that case.
+#########################################
+function check_single_folder_is_label() {
+  local dbfolder=$1
+
+  if [[ ${PROJECT_MODE:-} != "SINGLE" || ${CONN_MODE:-SQLNET} != "SQLNET" ]]; then
+    return 0
+  fi
+
+  local dbschema
+  dbschema=$(get_schema_from_folder_name "${dbfolder}")
+  local upper_schema
+  upper_schema=$(echo "${dbschema}" | tr '[:lower:]' '[:upper:]')
+  local upper_app_user
+  upper_app_user=$(echo "${DB_APP_USER:-}" | tr '[:lower:]' '[:upper:]')
+
+  if [[ -z ${upper_app_user} || ${upper_schema} == "${upper_app_user}" ]]; then
+    return 0
+  fi
+
+  local sql_output
+  sql_output=$("${SQLCLI:-sqlplus}" -S -L "$(get_connect_string "${dbfolder}")" <<EOF
+set heading off feedback off pagesize 0
+select 'DBFLOW_USER_COUNT:'||count(*) from all_users where username = '${upper_schema}';
+exit
+EOF
+) || true
+
+  if [[ ${sql_output} != *"DBFLOW_USER_COUNT:"* ]]; then
+    echo_fatal "Preflight: could not look up user ${upper_schema} in all_users as ${DB_APP_USER}"
+    echo_error "${sql_output}"
+    exit 2
+  fi
+
+  if [[ ${sql_output} != *"DBFLOW_USER_COUNT:0"* ]]; then
+    echo_fatal "PROJECT_MODE=SINGLE: schema folder '${dbfolder}' differs from DB_APP_USER '${DB_APP_USER}', and a database user ${upper_schema} exists."
+    echo_error "dbFlow connects as DB_APP_USER in SINGLE mode and would deploy into ${DB_APP_USER}, not into ${upper_schema}."
+    echo_error "Set DB_APP_USER to the schema owner (${upper_schema}), or switch to PROJECT_MODE=MULTI to keep proxy authentication."
+    exit 2
+  fi
+}
+
 function toLowerCase() {
   echo "${1}" | tr '[:upper:]' '[:lower:]'
 }
