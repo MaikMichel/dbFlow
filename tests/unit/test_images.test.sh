@@ -263,7 +263,7 @@ assert_true "README: passwords are fixed, non-secret test values" file_has "${RE
 # GITHUB_TOKEN cannot make a package public: that is a one-time manual step.
 assert_true "README: making the GHCR packages public is a manual step" file_has "${README}" 'Change visibility'
 assert_true "README: does not claim the packages are simply public" file_lacks "${README}" 'packages are public, so'
-assert_true "README: explains the overwrite guard and force" file_has "${README}" '`force`'
+assert_true "README: explains the overwrite guard and force" file_has "${README}" 'the .force. input'
 
 # tests/compose.yml arrives with #70: nothing may claim it already reads versions.env.
 assert_true "no file claims tests/compose.yml exists yet" \
