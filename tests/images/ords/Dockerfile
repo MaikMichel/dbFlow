@@ -6,10 +6,10 @@
 # The DB is expected at db:1521/FREEPDB1 (the service name in tests/compose.yml).
 
 ARG ORDS_VERSION
-ARG RUNNER_BASE_TAG
+ARG DEBIAN_TAG
 
 # APEX static files (images) of the release installed in the DB image
-FROM debian:${RUNNER_BASE_TAG} AS apex-images
+FROM debian:${DEBIAN_TAG} AS apex-images
 ARG APEX_VERSION
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # hadolint ignore=DL3008

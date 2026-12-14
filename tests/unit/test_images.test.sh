@@ -12,7 +12,6 @@ IMAGES_DIR="${DBFLOW_DIR}/tests/images"
 WORKFLOW="${DBFLOW_DIR}/.github/workflows/test-images.yml"
 BUILD_SCRIPT="${IMAGES_DIR}/build.sh"
 README="${DBFLOW_DIR}/tests/README.md"
-IMAGES="db ords runner"
 
 failures=0
 passes=0
@@ -28,21 +27,41 @@ assert_true() {
 file_has() { [[ -f "$1" ]] && grep -Eq -- "$2" "$1"; }
 file_lacks() { [[ -f "$1" ]] && ! grep -Eq -- "$2" "$1"; }
 
-# value of KEY in versions.env (plain KEY=value lines, no quoting)
-pinned() { [[ -f "${VERSIONS}" ]] && sed -n "s/^$1=//p" "${VERSIONS}" | head -n 1; }
+# build.sh is the one parser of versions.env and the Dockerfile ARGs: sourcing
+# it gives pinned (value of a key), dockerfile_args (non-builtin ARGs of a
+# Dockerfile) and IMAGES, without building anything.
+# DRY_RUN guards against a build.sh that builds when sourced.
+export DRY_RUN=1
+# shellcheck source=SCRIPTDIR/../images/build.sh
+if ! source "${BUILD_SCRIPT}" >/dev/null 2>&1 || ! declare -F pinned dockerfile_args >/dev/null; then
+  echo "FAIL - tests/images/build.sh can be sourced for pinned and dockerfile_args"
+  exit 1
+fi
+set +o errexit +o nounset +o pipefail
+
+#########################################
+# tests/images/build.sh helpers
+#########################################
+
+assert_true "build.sh --images lists db, ords and runner" \
+  test "$("${BUILD_SCRIPT}" --images | tr '\n' ' ' | xargs -n1 | sort | xargs)" == "db ords runner"
+assert_true "build.sh --tag prints TEST_IMAGES_TAG" \
+  test "$("${BUILD_SCRIPT}" --tag)" == "$(sed -n 's/^TEST_IMAGES_TAG=//p' "${VERSIONS}")"
+assert_true "dockerfile_args skips the builtin platform ARGs" \
+  bash -c "! grep -qw TARGETARCH <<< \"$(dockerfile_args "${IMAGES_DIR}/db/Dockerfile")\""
 
 #########################################
 # tests/versions.env
 #########################################
 
 REQUIRED_KEYS="DB_VERSION APEX_VERSION ORDS_VERSION UTPLSQL_VERSION
-INSTANTCLIENT_VERSION INSTANTCLIENT_DIR SQLCL_VERSION RUNNER_BASE_TAG
+INSTANTCLIENT_VERSION INSTANTCLIENT_DIR SQLCL_VERSION DEBIAN_TAG TEMURIN_TAG
 TEST_IMAGES_TAG DB_SYS_PWD ORDS_PUBLIC_USER_PWD APEX_ADMIN_PWD"
 
 assert_true "tests/versions.env exists" test -f "${VERSIONS}"
 
 for key in ${REQUIRED_KEYS}; do
-  value="$(pinned "${key}")"
+  value="$(pinned "${key}" 2>/dev/null)"
   if [[ -n "${value}" ]]; then pass "versions.env pins ${key}"; else fail "versions.env pins ${key}" "missing or empty"; fi
   if [[ "${value}" == *latest* ]]; then fail "${key} is not a floating 'latest'" "${value}"; fi
 done
@@ -57,7 +76,7 @@ assert_true "versions.env pins an exact 23ai Free release (four-part, no -lite)"
 
 tag="$(pinned TEST_IMAGES_TAG)"
 for key in DB_VERSION APEX_VERSION ORDS_VERSION; do
-  value="$(pinned "${key}")"
+  value="$(pinned "${key}" 2>/dev/null)"
   if [[ -n "${value}" && "${tag}" == *"${value}"* ]]; then
     pass "TEST_IMAGES_TAG names ${key}"
   else
@@ -67,14 +86,16 @@ done
 utplsql="$(pinned UTPLSQL_VERSION)"
 if [[ -n "${utplsql}" && "${tag}" == *"${utplsql#v}"* ]]; then pass "TEST_IMAGES_TAG names UTPLSQL_VERSION"; else fail "TEST_IMAGES_TAG names UTPLSQL_VERSION" "tag '${tag}'"; fi
 
-runner_base="$(pinned RUNNER_BASE_TAG)"
-if [[ -n "${runner_base}" && "${runner_base}" != *alpine* ]]; then pass "runner base tag is glibc (not Alpine)"; else fail "runner base tag is glibc (not Alpine)" "${runner_base}"; fi
+debian_tag="$(pinned DEBIAN_TAG)"
+if [[ -n "${debian_tag}" && "${debian_tag}" != *alpine* ]]; then pass "Debian base tag is glibc (not Alpine)"; else fail "Debian base tag is glibc (not Alpine)" "${debian_tag}"; fi
+assert_true "the old RUNNER_BASE_TAG name is gone" \
+  bash -c "! grep -rq RUNNER_BASE_TAG '${VERSIONS}' '${IMAGES_DIR}' '${WORKFLOW}'"
 
 #########################################
 # Dockerfiles
 #########################################
 
-for image in ${IMAGES}; do
+for image in "${IMAGES[@]}"; do
   df="${IMAGES_DIR}/${image}/Dockerfile"
   assert_true "${image}: Dockerfile exists" test -f "${df}"
 
@@ -91,8 +112,7 @@ for image in ${IMAGES}; do
   # Every non-builtin ARG is a key of versions.env.
   missing=""
   if [[ -f "${df}" ]]; then
-    for arg in $(sed -n 's/^ARG \([A-Z_]*\).*/\1/p' "${df}" | sort -u); do
-      case "${arg}" in TARGETARCH|TARGETPLATFORM|TARGETOS|BUILDPLATFORM) continue ;; esac
+    for arg in $(dockerfile_args "${df}"); do
       grep -q "^${arg}=" "${VERSIONS}" 2>/dev/null || missing="${missing} ${arg}"
     done
   fi
@@ -118,8 +138,8 @@ assert_true "the licence text is in the build context" test -s "${IMAGES_DIR}/li
 #########################################
 
 # Each pinned value may appear only in versions.env (and docs).
-for key in $(sed -n 's/^\([A-Z_]*\)=.*/\1/p' "${VERSIONS}" 2>/dev/null); do
-  value="$(pinned "${key}")"
+while read -r key; do
+  value="$(pinned "${key}" 2>/dev/null)"
   [[ -z "${value}" ]] && continue
   hits=""
   for f in "${IMAGES_DIR}"/*/Dockerfile "${IMAGES_DIR}"/*/*.sh "${IMAGES_DIR}"/*/*.sql "${BUILD_SCRIPT}" "${WORKFLOW}" "${DBFLOW_DIR}/tests/compose.yml"; do
@@ -127,7 +147,7 @@ for key in $(sed -n 's/^\([A-Z_]*\)=.*/\1/p' "${VERSIONS}" 2>/dev/null); do
     grep -Fq -- "${value}" "${f}" && hits="${hits} ${f#"${DBFLOW_DIR}"/}"
   done
   if [[ -z "${hits}" ]]; then pass "${key} is not hard-coded outside versions.env"; else fail "${key} is not hard-coded outside versions.env" "found in:${hits}"; fi
-done
+done < <(sed -n 's/^\([A-Z_]*\)=.*/\1/p' "${VERSIONS}" 2>/dev/null)
 
 #########################################
 # tests/images/build.sh: the one place that turns versions.env into build args
@@ -139,13 +159,12 @@ assert_true "build.sh reads tests/versions.env" file_has "${BUILD_SCRIPT}" 'vers
 # Dry run: prints the docker build commands it would run, with every ARG filled.
 if [[ -x "${BUILD_SCRIPT}" ]]; then
   dry="$(DRY_RUN=1 "${BUILD_SCRIPT}" all 2>&1)"
-  for image in ${IMAGES}; do
+  for image in "${IMAGES[@]}"; do
     if grep -q "tests/images/${image}/Dockerfile" <<< "${dry}"; then pass "build.sh dry run builds ${image}"; else fail "build.sh dry run builds ${image}" "${dry}"; fi
     if grep -q -- "dbflow-test-${image}:$(pinned TEST_IMAGES_TAG)" <<< "${dry}"; then pass "build.sh tags ${image} with TEST_IMAGES_TAG"; else fail "build.sh tags ${image} with TEST_IMAGES_TAG"; fi
     df="${IMAGES_DIR}/${image}/Dockerfile"
     [[ -f "${df}" ]] || continue
-    for arg in $(sed -n 's/^ARG \([A-Z_]*\).*/\1/p' "${df}" | sort -u); do
-      case "${arg}" in TARGETARCH|TARGETPLATFORM|TARGETOS|BUILDPLATFORM) continue ;; esac
+    for arg in $(dockerfile_args "${df}"); do
       if grep "tests/images/${image}/Dockerfile" <<< "${dry}" | grep -Fq -- "--build-arg ${arg}=$(pinned "${arg}")"; then
         pass "build.sh passes ${arg} from versions.env to ${image}"
       else

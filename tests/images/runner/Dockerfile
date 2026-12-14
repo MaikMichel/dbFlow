@@ -2,8 +2,8 @@
 # glibc (Debian), bash >= 4, git, curl, jq, zip, sqlplus (Instant Client) and SQLcl (sql).
 # Build with tests/images/build.sh; every ARG comes from tests/versions.env.
 
-ARG RUNNER_BASE_TAG
-FROM debian:${RUNNER_BASE_TAG}
+ARG DEBIAN_TAG
+FROM debian:${DEBIAN_TAG}
 
 ARG INSTANTCLIENT_VERSION
 ARG INSTANTCLIENT_DIR

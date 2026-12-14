@@ -3,7 +3,12 @@
 # from tests/versions.env. Every ARG a Dockerfile declares is passed from the
 # key of the same name in versions.env, so no version lives anywhere else.
 #
-#   tests/images/build.sh [all|db|ords|runner ...]
+#   tests/images/build.sh [all|db|ords|runner ...]   build (and push) images
+#   tests/images/build.sh --tag                      print TEST_IMAGES_TAG
+#   tests/images/build.sh --images                   print the image names
+#
+# Sourcing it only defines IMAGES, pinned and dockerfile_args (used by
+# tests/unit/test_images.test.sh); it builds nothing.
 #
 # Environment:
 #   IMAGE_PREFIX  name prefix, default "dbflow-test-" (CI: ghcr.io/<owner>/dbflow-test-)
@@ -11,17 +16,14 @@
 #   PUSH=1        push each image after building it
 #   DRY_RUN=1     only print the docker commands
 
-set -o errexit -o nounset -o pipefail
-
 IMAGES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${IMAGES_DIR}/../.." && pwd)"
 VERSIONS="${REPO_DIR}/tests/versions.env"
 
-IMAGE_PREFIX="${IMAGE_PREFIX:-dbflow-test-}"
-TAG_SUFFIX="${TAG_SUFFIX:-}"
-PUSH="${PUSH:-}"
-DRY_RUN="${DRY_RUN:-}"
+# the paired set, in build order
+IMAGES=(runner ords db)
 
+# value of KEY in versions.env (plain KEY=value lines, no quoting)
 pinned() {
   local value
   value="$(sed -n "s/^$1=//p" "${VERSIONS}" | head -n 1)"
@@ -32,13 +34,20 @@ pinned() {
   echo "${value}"
 }
 
+# build args a Dockerfile declares, without Docker's builtin platform ARGs
+dockerfile_args() {
+  sed -n 's/^ARG \([A-Z_]*\).*/\1/p' "$1" \
+    | grep -Ev '^(TARGETARCH|TARGETPLATFORM|TARGETOS|TARGETVARIANT|BUILDPLATFORM|BUILDOS|BUILDARCH)$' \
+    | sort -u
+}
+
 run() {
   echo "$*"
-  [[ -n "${DRY_RUN}" ]] || "$@"
+  [[ -n "${DRY_RUN:-}" ]] || "$@"
 }
 
 image_ref() {
-  echo "${IMAGE_PREFIX}$1:$(pinned TEST_IMAGES_TAG)${TAG_SUFFIX}"
+  echo "${IMAGE_PREFIX:-dbflow-test-}$1:$(pinned TEST_IMAGES_TAG)${TAG_SUFFIX:-}"
 }
 
 build_image() {
@@ -47,26 +56,36 @@ build_image() {
   local -a cmd=(docker build --file "${dockerfile}" --tag "$(image_ref "${image}")")
   local arg
 
-  for arg in $(sed -n 's/^ARG \([A-Z_]*\)$/\1/p' "${REPO_DIR}/${dockerfile}" | sort -u); do
-    case "${arg}" in TARGETARCH|TARGETPLATFORM|TARGETOS|BUILDPLATFORM) continue ;; esac
+  for arg in $(dockerfile_args "${REPO_DIR}/${dockerfile}"); do
     cmd+=(--build-arg "${arg}=$(pinned "${arg}")")
   done
   cmd+=("tests/images")
 
   (cd "${REPO_DIR}" && run "${cmd[@]}")
-  if [[ -n "${PUSH}" ]]; then
+  if [[ -n "${PUSH:-}" ]]; then
     run docker push "$(image_ref "${image}")"
   fi
 }
 
-targets=("$@")
-if [[ ${#targets[@]} -eq 0 || "${targets[0]}" == "all" ]]; then
-  targets=(runner ords db)
-fi
+main() {
+  local -a targets=("$@")
+  local image
 
-for image in "${targets[@]}"; do
-  case "${image}" in
-    db|ords|runner) build_image "${image}" ;;
-    *) echo "build.sh: unknown image '${image}' (db, ords, runner or all)" >&2; exit 1 ;;
+  case "${targets[0]:-all}" in
+    --tag)    pinned TEST_IMAGES_TAG; return ;;
+    --images) printf '%s\n' "${IMAGES[@]}"; return ;;
+    all)      targets=("${IMAGES[@]}") ;;
   esac
-done
+
+  for image in "${targets[@]}"; do
+    case " ${IMAGES[*]} " in
+      *" ${image} "*) build_image "${image}" ;;
+      *) echo "build.sh: unknown image '${image}' (${IMAGES[*]} or all)" >&2; return 1 ;;
+    esac
+  done
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  set -o errexit -o nounset -o pipefail
+  main "$@"
+fi
