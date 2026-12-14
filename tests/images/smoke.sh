@@ -65,18 +65,15 @@ sqlplus_in() {
   docker exec -i "${RUNNER}" sqlplus -s -L "$1"
 }
 
-# single value of a query in FREEPDB1: query_value <connect string> <query>
-query_value() {
-  sqlplus_in "$1" <<SQL | tr -d '[:space:]'
-set heading off feedback off pagesize 0
+# single value of a query or of a block's dbms_output, as SYS in FREEPDB1
+sys_value() {
+  sqlplus_in "sys/${DB_SYS_PWD}@${PDB_URL} as sysdba" <<SQL | tr -d '[:space:]'
+set heading off feedback off pagesize 0 serveroutput on
 whenever sqlerror exit failure
-$2
+$1
 exit
 SQL
 }
-sys_value() { query_value "sys/${DB_SYS_PWD}@${PDB_URL} as sysdba" "$1"; }
-# for invoker-rights code such as ut3.ut: SYS grants no INHERIT PRIVILEGES
-system_value() { query_value "system/${DB_SYS_PWD}@${PDB_URL}" "$1"; }
 
 #########################################
 log "Starting ${DB_IMAGE}, ${ORDS_IMAGE} and ${RUNNER_IMAGE}"
@@ -118,11 +115,13 @@ else
   fail "ORDS_METADATA is at ORDS ${ORDS_VERSION}" "ords_metadata.ords_version: ${ords_schema}"
 fi
 
-utplsql="$(system_value "select ut3.ut.version() from dual;" || true)"
+# ut.version() of ut3.ut is invoker rights and SYS grants no INHERIT PRIVILEGES
+# (ORA-06598); the definer-rights ut_utils holds the same version.
+utplsql="$(sys_value "$(printf '%s\n' 'begin dbms_output.put_line(ut3.ut_utils.gc_version); end;' '/')" || true)"
 if [[ "${utplsql#v}" == "${UTPLSQL_VERSION#v}"* ]]; then
   pass "utPLSQL is at ${UTPLSQL_VERSION} (${utplsql})"
 else
-  fail "utPLSQL is at ${UTPLSQL_VERSION}" "ut3.ut.version(): ${utplsql}"
+  fail "utPLSQL is at ${UTPLSQL_VERSION}" "ut3.ut_utils.gc_version: ${utplsql}"
 fi
 
 #########################################

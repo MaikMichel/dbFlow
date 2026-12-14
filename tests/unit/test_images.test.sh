@@ -165,13 +165,12 @@ assert_true "db install.sh: fails the build unless the ORDS schema is the ORDS_V
 assert_true "db install.sh: fails the build unless APEX_PUBLIC_USER is the PL/SQL gateway user" \
   file_has "${INSTALL}" "ords_metadata\\.plsql_gateway_config"
 assert_true "db install.sh: fails the build unless utPLSQL reports UTPLSQL_VERSION" \
-  bash -c "grep -q 'ut3.ut.version()' '${INSTALL}' && grep -q \"like '\\\${UTPLSQL_VERSION\" '${INSTALL}'"
-# ut3.ut is invoker rights and SYS grants no INHERIT PRIVILEGES (ORA-06598):
-# its version is read as SYSTEM.
-assert_true "db install.sh: reads the utPLSQL version as SYSTEM, not SYS" \
-  bash -c "grep -B12 'ut3.ut.version()' '${INSTALL}' | grep -q '^system_pdb <<' && ! grep -B12 'ut3.ut.version()' '${INSTALL}' | grep -q '^sys_pdb <<'"
-assert_true "smoke.sh: reads the utPLSQL version as SYSTEM, not SYS" \
-  bash -c "grep 'ut3.ut.version()' '${IMAGES_DIR}/smoke.sh' | grep -q 'system_value'"
+  bash -c "grep -q 'ut3.ut_utils.gc_version' '${INSTALL}' && grep -q \"like '\\\${UTPLSQL_VERSION\" '${INSTALL}'"
+# ut3.ut is invoker rights and neither SYS nor SYSTEM grants INHERIT
+# PRIVILEGES (ORA-06598): the version comes from the definer-rights ut_utils.
+for script in "${INSTALL}" "${IMAGES_DIR}/smoke.sh"; do
+  assert_true "${script##*/}: reads the utPLSQL version without invoker-rights ut3.ut" file_lacks "${script}" 'ut3\.ut\.version'
+done
 assert_true "db install.sh: fails the build if spfile/orapw are not under oradata" \
   bash -c "grep -q 'readlink -f' '${INSTALL}' && grep -q 'ORACLE_HOME}/dbs' '${INSTALL}'"
 assert_true "db Dockerfile: hands ORDS_VERSION to install.sh" file_has "${IMAGES_DIR}/db/Dockerfile" 'ORDS_VERSION="\$\{ORDS_VERSION\}"'
@@ -239,7 +238,7 @@ assert_true "smoke.sh: checks APEX is VALID at APEX_VERSION" \
 assert_true "smoke.sh: checks the ORDS schema is at ORDS_VERSION" \
   bash -c "grep -q 'ords_metadata.ords_version' '${SMOKE}' && grep -q 'ORDS_VERSION' '${SMOKE}'"
 assert_true "smoke.sh: checks utPLSQL is at UTPLSQL_VERSION" \
-  bash -c "grep -q 'ut3.ut.version()' '${SMOKE}' && grep -q 'UTPLSQL_VERSION' '${SMOKE}'"
+  bash -c "grep -q 'ut3.ut_utils.gc_version' '${SMOKE}' && grep -q 'UTPLSQL_VERSION' '${SMOKE}'"
 assert_true "smoke.sh: ORDS serves APEX to the runner" bash -c "grep -q 'curl .*-L' '${SMOKE}' && grep -q 'ords:8080/ords/' '${SMOKE}'"
 assert_true "smoke.sh: connects to FREEPDB1 at the host db" file_has "${SMOKE}" '^PDB_URL="//db:1521/FREEPDB1"$'
 assert_true "smoke.sh: sqlplus connects from the runner" file_has "${SMOKE}" 'sqlplus.* "system/.*@\$\{PDB_URL\}"'
