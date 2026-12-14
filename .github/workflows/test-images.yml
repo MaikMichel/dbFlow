@@ -1,0 +1,83 @@
+# Builds the paired test images (DB+APEX, ORDS, runner) for amd64 and arm64 and
+# publishes them to GHCR under one tag plus latest.
+# See docs/adr/0006-prebuilt-paired-test-images.md. Every version, tag and
+# password comes from tests/versions.env, through tests/images/build.sh.
+name: test-images
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - develop
+    paths:
+      - tests/versions.env
+      - tests/images/**/Dockerfile
+      - tests/images/**/*.sh
+      - .github/workflows/test-images.yml
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: test-images
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build (${{ matrix.arch }})
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          # native arm64 runner: the APEX install under emulation takes far too long
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift
+          docker system prune --all --force
+          df -h /
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+
+      - name: Build and push the ${{ matrix.arch }} images
+        env:
+          TAG_SUFFIX: -${{ matrix.arch }}
+          PUSH: "1"
+        run: |
+          export IMAGE_PREFIX="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dbflow-test-"
+          tests/images/build.sh all
+
+  publish:
+    name: publish multi-arch tags
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+
+      - name: Merge amd64 and arm64 into one tag plus latest
+        run: |
+          tag="$(sed -n 's/^TEST_IMAGES_TAG=//p' tests/versions.env)"
+          prefix="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dbflow-test-"
+          for image in db ords runner; do
+            docker buildx imagetools create \
+              --tag "${prefix}${image}:${tag}" \
+              --tag "${prefix}${image}:latest" \
+              "${prefix}${image}:${tag}-amd64" \
+              "${prefix}${image}:${tag}-arm64"
+          done
+          echo "Published TEST_IMAGES_TAG ${tag}" >> "${GITHUB_STEP_SUMMARY}"
