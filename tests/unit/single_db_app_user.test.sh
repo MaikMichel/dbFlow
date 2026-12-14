@@ -70,15 +70,24 @@ assert_eq "FLEX still prefers a schema password" \
 
 # Stub sqlplus: answers the all_users lookup from STUB_EXISTING_USERS
 # (space separated, upper case) and records every other script it runs.
+# STUB_CONNECT_FAIL=1 makes the login fail the way sqlplus -L does.
 STUB_BIN="${WORK}/bin"
 mkdir -p "${STUB_BIN}"
 cat > "${STUB_BIN}/sqlplus" <<'STUB'
 #!/usr/bin/env bash
 input="$(cat)"
+if [[ -n "${STUB_CONNECT_FAIL:-}" ]]; then
+  echo "ORA-01017: invalid username/password; logon denied"
+  exit 1
+fi
 if [[ "${input}" == *all_users* ]]; then
+  # read the string literal after "username =" the way Oracle would
+  literal="$(echo "${input}" | sed -nE "s/.*username = '(([^']|'')*)'.*/\1/p")"
+  q="'"
+  literal="${literal//${q}${q}/${q}}"
   count=0
   for u in ${STUB_EXISTING_USERS:-}; do
-    [[ "${input}" == *"'${u}'"* ]] && count=1
+    [[ "${literal}" == "${u}" ]] && count=1
   done
   echo "DBFLOW_USER_COUNT:${count}"
 else
@@ -110,7 +119,7 @@ run_exec_sql() {
   local dir=$1 users=$2 folder=$3
   local out rc
   : > "${WORK}/stub.log"
-  out="$(cd "${dir}" && PATH="${STUB_BIN}:${PATH}" STUB_EXISTING_USERS="${users}" STUB_LOG="${WORK}/stub.log" \
+  out="$(cd "${dir}" && PATH="${STUB_BIN}:${PATH}" STUB_EXISTING_USERS="${users}" STUB_LOG="${WORK}/stub.log" STUB_CONNECT_FAIL="${4:-}" \
     ./.dbFlow/exec-sql.sh "${folder}" "select 1 from dual;" 2>&1)"
   rc=$?
   echo "${rc}|${out}"
@@ -142,11 +151,20 @@ assert_eq "exec-sql.sh: folder equal to DB_APP_USER (case-insensitive) skips the
   "0|EXECUTED as APP_DEV/secret@db:1521/pdb" \
   "${result%%|*}|$(cat "${WORK}/stub.log")"
 
+project="${WORK}/single_no_connection"
+make_single_project "${project}" app APP_DEV
+result="$(run_exec_sql "${project}" "APP_DEV" app 1)"
+if [[ "${result%%|*}" == 2 && "${result}" == *"onnect"* && "${result}" == *ORA-01017* && "${result}" != *"look up"* ]]; then
+  pass "exec-sql.sh: a failing login is reported as a connection error"
+else
+  fail "exec-sql.sh: a failing login is reported as a connection error" "${result}"
+fi
+
 # The same check, as apply.sh calls it from lib.sh.
 preflight() {
-  # $1: env assignments, $2: existing users
-  in_lib "export PATH='${STUB_BIN}':\$PATH STUB_EXISTING_USERS='$2' STUB_LOG='${WORK}/stub.log'; SQLCLI=sqlplus; \
-DB_TNS=db:1521/pdb; DB_APP_PWD=secret; $1; (check_single_folder_is_label app); echo \"rc=\$?\"" | tail -1
+  # $1: env assignments, $2: existing users, $3: folder (default app)
+  in_lib "export PATH='${STUB_BIN}':\$PATH STUB_EXISTING_USERS=\"$2\" STUB_LOG='${WORK}/stub.log'; SQLCLI=sqlplus; \
+DB_TNS=db:1521/pdb; DB_APP_PWD=secret; $1; (check_single_folder_is_label \"${3:-app}\"); echo \"rc=\$?\"" | tail -1
 }
 
 assert_eq "lib preflight: SINGLE/SQLNET label folder goes on" \
@@ -157,6 +175,8 @@ assert_eq "lib preflight: REST mode skips the check" \
   "rc=0" "$(preflight 'PROJECT_MODE=SINGLE; CONN_MODE=REST; DB_APP_USER=APP_DEV' 'APP_DEV APP')"
 assert_eq "lib preflight: MULTI skips the check" \
   "rc=0" "$(preflight 'PROJECT_MODE=MULTI; CONN_MODE=SQLNET; DB_APP_USER=APP_DEV' 'APP_DEV APP')"
+assert_eq "lib preflight: a quote in the folder name is escaped in the lookup" \
+  "rc=2" "$(preflight 'PROJECT_MODE=SINGLE; CONN_MODE=SQLNET; DB_APP_USER=APP_DEV' "APP_DEV O'NEIL" "o'neil")"
 
 echo
 echo "${passes} passed, ${failures} failed"

@@ -1489,12 +1489,8 @@ function validate_connections() {
   for schema in "${SCHEMAS[@]}"
   do
     check_connection "${schema}"
-  done
-
-  # SINGLE over SQLNET: stop before any step when the folder names an
-  # existing user other than DB_APP_USER (leftover proxy setup, see ADR 0007)
-  for schema in "${SCHEMAS[@]}"
-  do
+    # SINGLE over SQLNET: stop before any step when the folder names an
+    # existing user other than DB_APP_USER (leftover proxy setup, ADR 0007)
     check_single_folder_is_label "${schema}"
   done
 }

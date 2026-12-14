@@ -199,27 +199,26 @@ function get_connect_string() {
     dbschema=${dbfolder/$firstpart"_"/""}
   fi
 
-  # In SINGLE mode the schema folder is only a label: always connect as
-  # DB_APP_USER and ignore DBFLOW_<schema>_PWD (see docs/adr/0007).
-  if [[ ${PROJECT_MODE:-} == "SINGLE" && -n ${DB_APP_USER:-} ]]; then
-    echo "${DB_APP_USER}/${DB_APP_PWD}@${DB_TNS}"
-    return
-  fi
-
-  # if a var with naming DBFLOW_dbschema_PWD exists, then use this
+  # optional schema password: DBFLOW_<dbschema>_PWD
   local dyn_schema_pwd="DBFLOW_${dbschema}_PWD"
+  local schema_pwd="${!dyn_schema_pwd:-}"
 
-  # Überprüfen, ob die Variable existiert
-  if eval '[ ! -z "${'"$dyn_schema_pwd"'}" ]'; then
-    echo "${dbschema}/${!dyn_schema_pwd}@${DB_TNS}"
-  else
-    # MULTI and FLEX use proxy authentication when the target schema differs
-    # from DB_APP_USER.
-    if [[ ${PROJECT_MODE:-} != "SINGLE" && ${DB_APP_USER} != "${dbschema}" ]]; then
-      echo "${DB_APP_USER}[${dbschema}]/${DB_APP_PWD}@${DB_TNS}"
+  if [[ ${PROJECT_MODE:-} == "SINGLE" ]]; then
+    # SINGLE: the schema folder is only a label. Connect as DB_APP_USER and
+    # use the schema password only when DB_APP_USER is empty (docs/adr/0007).
+    if [[ -z ${DB_APP_USER:-} && -n ${schema_pwd} ]]; then
+      echo "${dbschema}/${schema_pwd}@${DB_TNS}"
     else
       echo "${DB_APP_USER}/${DB_APP_PWD}@${DB_TNS}"
     fi
+  elif [[ -n ${schema_pwd} ]]; then
+    # MULTI/FLEX: a schema password connects directly as that schema
+    echo "${dbschema}/${schema_pwd}@${DB_TNS}"
+  elif [[ ${DB_APP_USER} != "${dbschema}" ]]; then
+    # MULTI/FLEX: proxy authentication when the schema differs from DB_APP_USER
+    echo "${DB_APP_USER}[${dbschema}]/${DB_APP_PWD}@${DB_TNS}"
+  else
+    echo "${DB_APP_USER}/${DB_APP_PWD}@${DB_TNS}"
   fi
 }
 
@@ -235,27 +234,30 @@ function check_single_folder_is_label() {
     return 0
   fi
 
-  local dbschema
-  dbschema=$(get_schema_from_folder_name "${dbfolder}")
   local upper_schema
-  upper_schema=$(echo "${dbschema}" | tr '[:lower:]' '[:upper:]')
+  upper_schema=$(toUpperCase "$(get_schema_from_folder_name "${dbfolder}")")
   local upper_app_user
-  upper_app_user=$(echo "${DB_APP_USER:-}" | tr '[:lower:]' '[:upper:]')
+  upper_app_user=$(toUpperCase "${DB_APP_USER:-}")
 
-  if [[ -z ${upper_app_user} || ${upper_schema} == "${upper_app_user}" ]]; then
+  if [[ -z ${upper_schema} || -z ${upper_app_user} || ${upper_schema} == "${upper_app_user}" ]]; then
     return 0
   fi
 
+  # escape single quotes for the SQL string literal
+  local q="'"
+  local sql_schema=${upper_schema//${q}/${q}${q}}
+
   local sql_output
-  sql_output=$("${SQLCLI:-sqlplus}" -S -L "$(get_connect_string "${dbfolder}")" <<EOF
+  local sql_rc=0
+  sql_output=$(${SQLCLI} -S -L "$(get_connect_string "${dbfolder}")" <<EOF
 set heading off feedback off pagesize 0
-select 'DBFLOW_USER_COUNT:'||count(*) from all_users where username = '${upper_schema}';
+select 'DBFLOW_USER_COUNT:'||count(*) from all_users where username = '${sql_schema}';
 exit
 EOF
-) || true
+) || sql_rc=$?
 
-  if [[ ${sql_output} != *"DBFLOW_USER_COUNT:"* ]]; then
-    echo_fatal "Preflight: could not look up user ${upper_schema} in all_users as ${DB_APP_USER}"
+  if [[ ${sql_rc} -ne 0 || ${sql_output} != *"DBFLOW_USER_COUNT:"* ]]; then
+    echo_fatal "Error to connect as ${DB_APP_USER} on ${DB_TNS} (needed to check all_users for ${upper_schema})"
     echo_error "${sql_output}"
     exit 2
   fi
@@ -270,6 +272,10 @@ EOF
 
 function toLowerCase() {
   echo "${1}" | tr '[:upper:]' '[:lower:]'
+}
+
+function toUpperCase() {
+  echo "${1}" | tr '[:lower:]' '[:upper:]'
 }
 
 #some env settings SQLCL needs
