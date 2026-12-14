@@ -178,6 +178,37 @@ assert_eq "lib preflight: MULTI skips the check" \
 assert_eq "lib preflight: a quote in the folder name is escaped in the lookup" \
   "rc=2" "$(preflight 'PROJECT_MODE=SINGLE; CONN_MODE=SQLNET; DB_APP_USER=APP_DEV' "APP_DEV O'NEIL" "o'neil")"
 
+#########################################
+# setup.sh --generate in SINGLE
+#########################################
+
+# The generated setup scripts must refer to DB_APP_USER through the
+# ^db_app_user define that --install writes into env.sql from apply.env,
+# never to a user named after the project/folder.
+project="${WORK}/generated"
+mkdir -p "${project}"
+ln -s "${DBFLOW_DIR}" "${project}/.dbFlow"
+(cd "${project}" && env_only=NO wiz_project_name=demo wiz_project_mode=s wiz_db_app_user=APP_DEV \
+  wiz_db_tns=db wiz_db_admin_user=sys wiz_conn_mode=SQLNET wiz_build_branch=build \
+  wiz_create_changelogs=n wiz_apex_ids=1000 wiz_rest_modules=api wiz_depot_path=_depot \
+  wiz_stage=develop wiz_with_tools=n wiz_sqlcli=sqlplus wiz_logpath=_log wiz_clear_schema_on_init=NO \
+  bash .dbFlow/setup.sh --generate demo --wizard > "${WORK}/generate.log" 2>&1 < /dev/null)
+
+users_sql="$(cat "${project}"/db/_setup/users/*.sql 2>/dev/null)"
+if [[ -n "${users_sql}" && "${users_sql}" == *"grant create table to ^db_app_user;"* \
+      && "${users_sql}" != *APP_DEV* && "${users_sql}" != *demo* ]]; then
+  pass "setup.sh: SINGLE users script creates and grants ^db_app_user only"
+else
+  fail "setup.sh: SINGLE users script creates and grants ^db_app_user only" "$(ls "${project}"/db/_setup/users 2>&1)"
+fi
+
+ws_sql="$(cat "${project}"/db/_setup/workspaces/demo/*.sql 2>/dev/null)"
+if [[ "${ws_sql}" == *"p_primary_schema => upper('^db_app_user')"* && "${ws_sql}" == *"p_default_schema                => upper('^db_app_user')"* ]]; then
+  pass "setup.sh: SINGLE workspace scripts use ^db_app_user as schema"
+else
+  fail "setup.sh: SINGLE workspace scripts use ^db_app_user as schema" "$(grep -h "_schema" "${project}"/db/_setup/workspaces/demo/*.sql 2>&1)"
+fi
+
 echo
 echo "${passes} passed, ${failures} failed"
 [[ ${failures} -eq 0 ]]
