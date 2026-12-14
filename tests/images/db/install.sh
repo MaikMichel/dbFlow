@@ -1,30 +1,62 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Runs once at image build time (tests/images/db/Dockerfile): opens the
 # prebuilt FREE database, installs APEX, the ORDS schema and utPLSQL into
-# FREEPDB1, and shuts the database down cleanly so the datafiles land in the
-# image. Versions and passwords arrive as build args from tests/versions.env.
+# FREEPDB1, checks all three, and shuts the database down cleanly so the
+# datafiles land in the image. Versions and passwords arrive as build args
+# from tests/versions.env.
 #
-# Expects: APEX_VERSION, UTPLSQL_VERSION, ORACLE_PWD (SYS), ORDS_PUBLIC_USER_PWD,
-#          APEX_ADMIN_PWD, ORDS_HOME (ords distribution), ORDS_JAVA_HOME (Java 17+ for ORDS),
-#          LICENSES_DIR (where third-party licence texts go)
+# Expects: APEX_VERSION, ORDS_VERSION, UTPLSQL_VERSION, ORACLE_PWD (SYS),
+#          ORDS_PUBLIC_USER_PWD, APEX_ADMIN_PWD, ORDS_HOME (ords distribution),
+#          ORDS_JAVA_HOME (Java 17+ for ORDS), LICENSES_DIR (where third-party
+#          licence texts go)
 
 set -o errexit -o nounset -o pipefail
 
-: "${APEX_VERSION:?}" "${UTPLSQL_VERSION:?}" "${ORACLE_PWD:?}" "${ORDS_PUBLIC_USER_PWD:?}" "${APEX_ADMIN_PWD:?}"
+: "${APEX_VERSION:?}" "${ORDS_VERSION:?}" "${UTPLSQL_VERSION:?}" "${ORACLE_PWD:?}" "${ORDS_PUBLIC_USER_PWD:?}" "${APEX_ADMIN_PWD:?}"
 : "${ORDS_HOME:?}" "${ORDS_JAVA_HOME:?}" "${LICENSES_DIR:?}"
 
 PDB=FREEPDB1
+ORADATA="${ORACLE_BASE}/oradata"
 WORK=/tmp/dbflow-install
 mkdir -p "${WORK}"
 
 log() { echo "### $(date +%H:%M:%S) $*"; }
+die() { echo "install.sh: $*" >&2; exit 1; }
 
 sys_pdb() {
   sqlplus -s -L "sys/${ORACLE_PWD}@//localhost:1521/${PDB} as sysdba"
 }
 
+# The final image keeps only ${ORADATA}. That is enough only while the base
+# image links its spfile, orapw and network config into it.
+for config in "${ORACLE_HOME}/dbs" "${ORACLE_HOME}/network/admin/listener.ora"; do
+  case "$(readlink -f "${config}")" in
+    "${ORADATA}"/*) ;;
+    *) die "${config} is not linked into ${ORADATA}, the final image would lose it" ;;
+  esac
+done
+
+# FREEPDB1 open READ WRITE and registered with the listener, at most 10 minutes
+wait_for_pdb() {
+  local mode
+  for _ in $(seq 120); do
+    mode="$(sqlplus -s -L / as sysdba <<SQL || true
+set heading off feedback off pagesize 0
+select open_mode from v\$pdbs where name = '${PDB}';
+SQL
+)"
+    if [[ "${mode}" == *"READ WRITE"* ]] && lsnrctl status 2>/dev/null | grep -qi "service \"${PDB}\""; then
+      log "${PDB} is open and registered with the listener"
+      return 0
+    fi
+    sleep 5
+  done
+  die "${PDB} did not open and register with the listener within 10 minutes"
+}
+
 log "Starting the prebuilt database"
 "${ORACLE_BASE}/${RUN_FILE}" --nowait
+wait_for_pdb
 
 #########################################
 log "Installing APEX ${APEX_VERSION}"
@@ -54,23 +86,15 @@ begin
   commit;
 end;
 /
--- installation sanity check, fails the build if APEX is not valid
-declare
-  l_status dba_registry.status%type;
-begin
-  select status into l_status from dba_registry where comp_id = 'APEX';
-  if l_status != 'VALID' then
-    raise_application_error(-20000, 'APEX registry status is '||l_status);
-  end if;
-end;
-/
 SQL
 rm -rf "${WORK}/apex"
 
 #########################################
-log "Installing the ORDS schema"
+log "Installing the ORDS ${ORDS_VERSION} schema"
 # The same ORDS release as the ORDS image; its config is thrown away, the
-# ORDS image configures itself against the DB container.
+# ORDS image configures itself against the DB container. In proxied gateway
+# mode ORDS reads the gateway user (APEX_PUBLIC_USER) from the DB, so this
+# --gateway-user is the one place it is set.
 printf '%s\n%s\n' "${ORACLE_PWD}" "${ORDS_PUBLIC_USER_PWD}" | \
   JAVA_HOME="${ORDS_JAVA_HOME}" PATH="${ORDS_JAVA_HOME}/bin:${PATH}" "${ORDS_HOME}/bin/ords" --config "${WORK}/ords-config" install \
     --admin-user SYS \
@@ -95,6 +119,47 @@ SQL
 mkdir -p "${LICENSES_DIR}/utPLSQL"
 cp "${WORK}/utPLSQL/LICENSE" "${LICENSES_DIR}/utPLSQL/LICENSE"
 rm -rf "${WORK}/utPLSQL"
+
+#########################################
+log "Checking APEX, the ORDS schema and utPLSQL"
+# fails the build unless all three are installed, valid and the pinned release
+sys_pdb <<SQL
+whenever sqlerror exit failure
+set serveroutput on
+declare
+  l_value   varchar2(4000);
+  l_count   pls_integer;
+begin
+  select status into l_value from dba_registry where comp_id = 'APEX';
+  if l_value != 'VALID' then
+    raise_application_error(-20000, 'APEX registry status is '||l_value);
+  end if;
+
+  select version into l_value from ords_metadata.ords_version;
+  if l_value not like '${ORDS_VERSION}%' then
+    raise_application_error(-20000, 'ORDS schema version is '||l_value||', expected ${ORDS_VERSION}');
+  end if;
+
+  select count(*) into l_count from ords_metadata.plsql_gateway_config
+   where runtime_user = 'ORDS_PUBLIC_USER' and plsql_gateway_user = 'APEX_PUBLIC_USER';
+  if l_count = 0 then
+    raise_application_error(-20000, 'APEX_PUBLIC_USER is not the PL/SQL gateway user of ORDS_PUBLIC_USER');
+  end if;
+
+  l_value := ltrim(ut3.ut.version(), 'v');
+  if l_value not like '${UTPLSQL_VERSION#v}%' then
+    raise_application_error(-20000, 'utPLSQL version is '||l_value||', expected ${UTPLSQL_VERSION}');
+  end if;
+
+  select count(*) into l_count from dba_objects
+   where owner in ('ORDS_METADATA', 'UT3') and status != 'VALID';
+  if l_count > 0 then
+    raise_application_error(-20000, l_count||' invalid objects in ORDS_METADATA and UT3');
+  end if;
+  dbms_output.put_line('APEX, ORDS schema and utPLSQL are valid');
+end;
+/
+SQL
 
 #########################################
 log "Shutting the database down"

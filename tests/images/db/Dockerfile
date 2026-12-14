@@ -5,7 +5,10 @@
 # The base is the full database/free image: lite has no XML DB, which APEX needs.
 # The install runs in a throwaway stage; the final image takes only the
 # resulting /opt/oracle/oradata (datafiles, spfile, network config), so ORDS
-# and the install media never end up in it.
+# and the install media never end up in it. The base image declares no VOLUME,
+# so RUN writes to oradata persist with the classic builder and BuildKit alike;
+# it links $ORACLE_HOME/dbs (spfile, orapw) and network/admin into
+# oradata/dbconfig, which install.sh checks before it starts.
 
 ARG DB_VERSION
 ARG ORDS_VERSION
@@ -19,6 +22,7 @@ FROM eclipse-temurin:${TEMURIN_TAG} AS java
 FROM container-registry.oracle.com/database/free:${DB_VERSION} AS install
 
 ARG APEX_VERSION
+ARG ORDS_VERSION
 ARG UTPLSQL_VERSION
 ARG DB_SYS_PWD
 ARG ORDS_PUBLIC_USER_PWD
@@ -29,6 +33,7 @@ COPY --from=ords /opt/oracle/ords/ /tmp/ords/
 COPY db/install.sh /tmp/dbflow-install.sh
 
 RUN APEX_VERSION="${APEX_VERSION}" \
+    ORDS_VERSION="${ORDS_VERSION}" \
     UTPLSQL_VERSION="${UTPLSQL_VERSION}" \
     ORACLE_PWD="${DB_SYS_PWD}" \
     ORDS_PUBLIC_USER_PWD="${ORDS_PUBLIC_USER_PWD}" \

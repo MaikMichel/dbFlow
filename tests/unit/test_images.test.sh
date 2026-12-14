@@ -130,6 +130,21 @@ assert_true "ords: built from database/ords at ORDS_VERSION" \
   file_has "${IMAGES_DIR}/ords/Dockerfile" '^FROM container-registry\.oracle\.com/database/ords:\$\{ORDS_VERSION\}'
 assert_true "db: installs the ORDS schema with the same ORDS_VERSION" \
   file_has "${IMAGES_DIR}/db/Dockerfile" '^FROM container-registry\.oracle\.com/database/ords:\$\{ORDS_VERSION\}'
+INSTALL="${IMAGES_DIR}/db/install.sh"
+assert_true "db install.sh: portable bash shebang" bash -c "head -n 1 '${INSTALL}' | grep -qx '#!/usr/bin/env bash'"
+assert_true "db install.sh: waits for FREEPDB1 to open READ WRITE" file_has "${INSTALL}" 'v\\?[$]pdbs'
+assert_true "db install.sh: waits for FREEPDB1 at the listener" file_has "${INSTALL}" 'lsnrctl status'
+assert_true "db install.sh: the wait is bounded" file_has "${INSTALL}" 'for .* in \$\(seq [0-9]+\)'
+assert_true "db install.sh: fails the build unless APEX is VALID" file_has "${INSTALL}" "comp_id = 'APEX'"
+assert_true "db install.sh: fails the build unless the ORDS schema is the ORDS_VERSION release" \
+  bash -c "grep -q 'from ords_metadata.ords_version' '${INSTALL}' && grep -q \"like '\\\${ORDS_VERSION}\" '${INSTALL}'"
+assert_true "db install.sh: fails the build unless APEX_PUBLIC_USER is the PL/SQL gateway user" \
+  file_has "${INSTALL}" "ords_metadata\\.plsql_gateway_config"
+assert_true "db install.sh: fails the build unless utPLSQL reports UTPLSQL_VERSION" \
+  bash -c "grep -q 'ut3.ut.version()' '${INSTALL}' && grep -q \"like '\\\${UTPLSQL_VERSION\" '${INSTALL}'"
+assert_true "db install.sh: fails the build if spfile/orapw are not under oradata" \
+  bash -c "grep -q 'readlink -f' '${INSTALL}' && grep -q 'ORACLE_HOME}/dbs' '${INSTALL}'"
+assert_true "db Dockerfile: hands ORDS_VERSION to install.sh" file_has "${IMAGES_DIR}/db/Dockerfile" 'ORDS_VERSION="\$\{ORDS_VERSION\}"'
 assert_true "runner: not Alpine" file_lacks "${IMAGES_DIR}/runner/Dockerfile" '(alpine|apk add)'
 assert_true "the licence text is in the build context" test -s "${IMAGES_DIR}/licenses/oracle-free-use-terms.txt"
 
