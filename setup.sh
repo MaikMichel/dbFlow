@@ -1272,6 +1272,19 @@ EOF
 
 }
 
+# check_name <kind> <name>: exits 4 unless <name> is a valid schema name: a
+# letter, then letters, digits or _. Names become folder names and go into sed
+# replacements (rewrite_file), so /, & or \ must not get through (#98).
+function check_name() {
+  local kind=$1
+  local name=$2
+
+  if [[ ! "${name}" =~ ^[a-zA-Z][a-zA-Z0-9_]*$ ]]; then
+    printf "${RED}Invalid %s name '%s'! Use only letters, digits and _, starting with a letter.${NC}\n" "${kind}" "${name}" 1>&2
+    exit 4
+  fi
+}
+
 function add_workspace () {
   local workspace_name=${1}
 
@@ -1302,6 +1315,10 @@ function add_workspace () {
     done
   fi
 
+  # the folder name is the schema that replaces ^app_schema
+  schema_name=$(basename "${chosen_folder}")
+  check_name "schema" "${schema_name}"
+
   # add workspace folder to chosen folder
   mkdir -p "${chosen_folder}/${workspace_name}"
 
@@ -1313,7 +1330,6 @@ function add_workspace () {
   printf "see folder: ${BORANGE}${targetpath}/workspaces/${workspace_name}${NC}\n"
   ls -la "${targetpath}/workspaces/${workspace_name}"
 
-  schema_name=$(basename "${chosen_folder}")
   # loop through files and replace placeholders
   for file in "${targetpath}/workspaces/${workspace_name}"/*; do
     if [[ -f "${file}" ]]; then
@@ -1458,40 +1474,28 @@ function check_params_and_run_command() {
 
     ####
   if [[ ${gen_project_option} == "YES" ]] && [[ ${#pname_argument} -gt 2 ]]; then
-    if [[ "${pname_argument}" =~ ^[a-zA-Z][a-zA-Z0-9_]*$ ]]; then
-      # Default: use wizard
-      if [[ ${wizard_option} != "YES" ]]; then
-        wizard ${pname_argument} ${envonly_option} "NO"
-      fi
-      # the arguments win over the environment (wiz_project_name, env_only)
-      wiz_project_name="${pname_argument}"
-      env_only="${envonly_option}"
-      generate
-      exit 0
-    else
-      printf "${RED}Invalid project name! Project name must be a valid schema name.${NC}\n" 1>&2
-      exit 4
+    check_name "project" "${pname_argument}"
+    # Default: use wizard
+    if [[ ${wizard_option} != "YES" ]]; then
+      wizard ${pname_argument} ${envonly_option} "NO"
     fi
+    # the arguments win over the environment (wiz_project_name, env_only)
+    wiz_project_name="${pname_argument}"
+    env_only="${envonly_option}"
+    generate
+    exit 0
   fi
 
   if [[ ${add_workspace_option} == "YES" ]] && [[ ${#pname_argument} -gt 2 ]]; then
-    if [[ "${pname_argument}" =~ ^[a-zA-Z][a-zA-Z0-9_]*$ ]]; then
-      add_workspace ${pname_argument}
-      exit 0
-    else
-      printf "${RED}Invalid workspace name!${NC}\n" 1>&2
-      exit 4
-    fi
+    check_name "workspace" "${pname_argument}"
+    add_workspace ${pname_argument}
+    exit 0
   fi
 
   if [[ ${add_schema_option} == "YES" ]] && [[ ${#pname_argument} -gt 2 ]]; then
-    if [[ "${pname_argument}" =~ ^[a-zA-Z][a-zA-Z0-9_]*$ ]]; then
-      add_schema ${pname_argument}
-      exit 0
-    else
-      printf "${RED}Invalid schema name!${NC}\n" 1>&2
-      exit 4
-    fi
+    check_name "schema" "${pname_argument}"
+    add_schema ${pname_argument}
+    exit 0
   fi
 
   if [[ ${copy_config_option} == "YES" ]] && [[ ${#folder_argument} -gt 2 ]]; then
