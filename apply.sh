@@ -767,6 +767,17 @@ EOF
   return ${rc}
 }
 
+# Runs a SQL block like run_sql_block ($2..), on failure logs the failure
+# line $1 and stops the deployment as failure (manage_result exits).
+function run_sql_block_or_abort() {
+  local failure_line=$1
+  shift
+  if ! run_sql_block "$@"; then
+    timelog "${failure_line}" "${failure}"
+    manage_result "failure"
+  fi
+}
+
 function dbflow_debug_enabled() {
   case "${DBFLOW_DEBUG:-}" in
     1|TRUE|true|YES|yes)
@@ -1465,10 +1476,8 @@ Prompt calling file ${runfile}
 @${runfile}
 EOF
 )
-          if ! run_sql_block "${targetschema}" "${sql_block}" false "${runfile}"; then
-            timelog "ERROR when executing ${runfile}" "${failure}"
-            manage_result "failure"
-          fi
+          run_sql_block_or_abort "ERROR when executing ${runfile}" \
+            "${targetschema}" "${sql_block}" false "${runfile}"
 
         else
           timelog "no schema found to execute hook file ${runfile} target schema has to be a part of filename" "${warning}"
@@ -1637,10 +1646,11 @@ EOF
 )
 
         # A failure stops the deployment, also when publishing at its end (#89).
-        if ! run_sql_block "${appschema}" "${sql_block}"; then
-          timelog "ERROR when setting REST publish state ${publish} for schema ${appschema}" "${failure}"
-          manage_result "failure"
+        local failure_line="ERROR when setting REST publish state ${publish} for schema ${appschema}"
+        if [[ "${publish}" == "PUBLISHED" ]]; then
+          failure_line+=": the deployment itself was installed, only publishing the REST modules failed (publish them manually or redeploy)"
         fi
+        run_sql_block_or_abort "${failure_line}" "${appschema}" "${sql_block}"
       fi
     done
   else
@@ -1741,10 +1751,7 @@ End;
 EOF
 )
       # Deploying while the app is still available is not safe: stop (#89).
-      if ! run_sql_block "${l_connection}" "${sql_block}"; then
-        timelog "ERROR when setting APEX-App ${l_app_id} unavailable" "${failure}"
-        manage_result "failure"
-      fi
+      run_sql_block_or_abort "ERROR when setting APEX-App ${l_app_id} unavailable" "${l_connection}" "${sql_block}"
 
     done
   else

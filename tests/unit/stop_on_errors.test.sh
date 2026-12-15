@@ -38,7 +38,9 @@ mkdir -p "${STUB_BIN}"
 # other script (a file given as @file, or a block on stdin) is logged as
 # "RUN <script> ARGS <args>" to STUB_LOG and "runs" like SQL*Plus: when its
 # text or the name of a file it includes with @/@@ matches STUB_SQL_FAIL, a
-# SQL error is raised. SQL*Plus then only exits non-zero if the script set
+# SQL error is raised (text and STUB_SQL_FAIL are compared with every run of
+# whitespace squeezed to one blank, so markers don't depend on alignment).
+# SQL*Plus then only exits non-zero if the script set
 # WHENEVER SQLERROR EXIT: with SQL.SQLCODE the exit code is the ORA number
 # modulo 256 (STUB_SQLCODE, default 942 -> 174), otherwise FAILURE (1).
 cat > "${STUB_BIN}/sqlplus" <<'STUB'
@@ -64,7 +66,9 @@ else
   text="$(cat "${script}")"
   echo "RUN ${script} ARGS ${args[*]}" >> "${STUB_LOG}"
 fi
-if [[ -n "${STUB_SQL_FAIL:-}" && ( "${script}" == *"${STUB_SQL_FAIL}"* || "${text}" == *"${STUB_SQL_FAIL}"* ) ]]; then
+squeeze() { printf '%s' "$1" | tr -s '[:space:]' ' '; }
+if [[ -n "${STUB_SQL_FAIL:-}" && ( "${script}" == *"${STUB_SQL_FAIL}"* ||
+      "$(squeeze "${text}")" == *"$(squeeze "${STUB_SQL_FAIL}")"* ) ]]; then
   echo "ORA-$(printf '%05d' "${STUB_SQLCODE:-942}"): stub error"
   lower="$(echo "${text}" | tr '[:upper:]' '[:lower:]')"
   if [[ "${lower}" == *"whenever sqlerror exit sql.sqlcode"* ]]; then
@@ -81,7 +85,8 @@ chmod +x "${STUB_BIN}/sqlplus"
 # answers success:true. A POST to /compile logs "POST <file_name>" and
 # answers STUB_REST_RESPONSE when file_name matches STUB_REST_MATCH, else
 # success:true. It also answers STUB_REST_RESPONSE when the SQL in the
-# uploaded ZIP contains STUB_REST_CONTENT_MATCH. A POST to /impapp logs
+# uploaded ZIP contains STUB_REST_CONTENT_MATCH (whitespace squeezed on both
+# sides, as in the sqlplus stub). A POST to /impapp logs
 # "POST impapp" and answers STUB_IMPAPP_RESPONSE (default success:true).
 cat > "${STUB_BIN}/curl" <<'STUB'
 #!/usr/bin/env bash
@@ -105,10 +110,11 @@ if [[ "${url}" == */impapp ]]; then
 fi
 content=""
 if [[ -n "${STUB_REST_CONTENT_MATCH:-}" && -f "${payload}" ]]; then
-  content="$(unzip -p "${payload}" 2>/dev/null)"
+  content="$(unzip -p "${payload}" 2>/dev/null | tr -s '[:space:]' ' ')"
 fi
+content_match="$(printf '%s' "${STUB_REST_CONTENT_MATCH:-}" | tr -s '[:space:]' ' ')"
 if [[ -n "${STUB_REST_MATCH:-}" && "${file_name}" == *"${STUB_REST_MATCH}"* ]] ||
-   [[ -n "${STUB_REST_CONTENT_MATCH:-}" && "${content}" == *"${STUB_REST_CONTENT_MATCH}"* ]]; then
+   [[ -n "${STUB_REST_CONTENT_MATCH:-}" && "${content}" == *"${content_match}"* ]]; then
   echo "${STUB_REST_RESPONSE}"
 else
   echo '{"success":true,"log_results":[]}'
@@ -166,7 +172,7 @@ ENV
   fi
   # an app that is not part of this deployment: it is set unavailable at the
   # start and available again at the end
-  if [[ -n "${WITH_IDLE_APP:-}" ]]; then
+  if [[ -n "${WITH_UNDEPLOYED_APP:-}" ]]; then
     mkdir -p "${dir}/stage/apex/f2000"
     echo "-- not deployed" > "${dir}/stage/apex/f2000/README"
     touch "${dir}/stage/apex_files_1.0.0.lst"
@@ -317,69 +323,70 @@ assert_eq "REST: success:true from /impapp goes on with the deployment" "0" "${r
 # Setting APEX apps and REST modules offline / online (#89)
 #########################################
 
-# Markers that only occur in the SQL block of the respective step.
+# Markers that only occur in the SQL block of the respective step. The stubs
+# squeeze whitespace, so the alignment in apply.sh doesn't matter.
 UNAVAILABLE_MARKER="p_application_status => 'UNAVAILABLE'"
 AVAILABLE_MARKER="p_application_status => 'AVAILABLE_W_EDIT_LINK'"
-NOT_PUBLISHED_MARKER="p_status       => 'NOT_PUBLISHED'"
-PUBLISHED_MARKER="p_status       => 'PUBLISHED'"
+NOT_PUBLISHED_MARKER="p_status => 'NOT_PUBLISHED'"
+PUBLISHED_MARKER="p_status => 'PUBLISHED'"
+
+# Runs apply.sh in project $2 (connection mode $1) with the SQL block
+# containing $3 failing.
+run_failing_step() {
+  local conn_mode=$1 dir=$2 marker=$3
+  if [[ ${conn_mode} == SQLNET ]]; then
+    STUB_SQL_FAIL="${marker}" run_apply "${dir}"
+  else
+    STUB_REST_CONTENT_MATCH="${marker}" STUB_REST_RESPONSE="${REST_ERROR_RESPONSE}" run_apply "${dir}"
+  fi
+}
+
+# The install file as the stub logs it: SQLNET runs the install file itself,
+# REST sends each file it calls.
+install_file_in_stub_log() {
+  if [[ $1 == SQLNET ]]; then echo "init_app_1.0.0.sql"; else echo "tables/t1.sql"; fi
+}
+
+# Builds a project with the make_project switches in $7 (e.g. "WITH_REST_MODULE"),
+# lets the step $2 fail via marker $3 in connection mode $1 and asserts the
+# failure line $4, the exit code $5 and the record $6 in version.md. Leaves
+# project and result set for further asserts.
+assert_failing_step() {
+  local conn_mode=$1 step=$2 marker=$3 failure_line=$4 rc=$5 record=$6 switches=$7
+  local switch
+  for switch in ${switches}; do local "${switch}=1"; done
+  project="${WORK}/${conn_mode}_${step// /_}_fails"
+  make_project "${project}" "${conn_mode}" t1
+  result="$(run_failing_step "${conn_mode}" "${project}" "${marker}")"
+  assert_eq "${conn_mode}: a failing ${step} ends the deployment with exit ${rc}" "${rc}" "${result%%|*}"
+  assert_contains "${conn_mode}: a failing ${step} logs a failure line" "${failure_line}" "${result}"
+  assert_contains "${conn_mode}: a failing ${step} records the deployment as ${record}" \
+    "${record}" "$(cat "${project}/version.md" 2>/dev/null)"
+}
 
 for conn_mode in SQLNET REST; do
-  # Runs apply.sh in project $1 with the SQL block containing $2 failing.
-  run_failing_step() {
-    if [[ ${conn_mode} == SQLNET ]]; then
-      STUB_SQL_FAIL="$2" run_apply "$1"
-    else
-      STUB_REST_CONTENT_MATCH="$2" STUB_REST_RESPONSE="${REST_ERROR_RESPONSE}" run_apply "$1"
-    fi
-  }
-
-  project="${WORK}/${conn_mode}_unavailable_fails"
-  WITH_IDLE_APP=1 make_project "${project}" ${conn_mode} t1
-  result="$(run_failing_step "${project}" "${UNAVAILABLE_MARKER}")"
-  assert_eq "${conn_mode}: a failing set_apps_unavailable aborts the deployment with exit 1" "1" "${result%%|*}"
-  assert_contains "${conn_mode}: a failing set_apps_unavailable logs a failure line" \
-    "ERROR when setting APEX-App 2000 unavailable" "${result}"
+  assert_failing_step "${conn_mode}" "set_apps_unavailable" "${UNAVAILABLE_MARKER}" \
+    "ERROR when setting APEX-App 2000 unavailable" 1 failure WITH_UNDEPLOYED_APP
   assert_not_contains "${conn_mode}: a failing set_apps_unavailable runs no install file" \
-    "t1.sql" "$(cat "${WORK}/stub.log")"
-  assert_contains "${conn_mode}: a failing set_apps_unavailable records the deployment as failure" \
-    "failure" "$(cat "${project}/version.md" 2>/dev/null)"
+    "$(install_file_in_stub_log "${conn_mode}")" "$(cat "${WORK}/stub.log")"
 
-  project="${WORK}/${conn_mode}_not_published_fails"
-  WITH_REST_MODULE=1 make_project "${project}" ${conn_mode} t1
-  result="$(run_failing_step "${project}" "${NOT_PUBLISHED_MARKER}")"
-  assert_eq "${conn_mode}: a failing set_rest_publish_state NOT_PUBLISHED aborts the deployment with exit 1" \
-    "1" "${result%%|*}"
-  assert_contains "${conn_mode}: a failing set_rest_publish_state NOT_PUBLISHED logs a failure line" \
-    "ERROR when setting REST publish state NOT_PUBLISHED" "${result}"
+  assert_failing_step "${conn_mode}" "set_rest_publish_state NOT_PUBLISHED" "${NOT_PUBLISHED_MARKER}" \
+    "ERROR when setting REST publish state NOT_PUBLISHED" 1 failure WITH_REST_MODULE
   assert_not_contains "${conn_mode}: a failing set_rest_publish_state NOT_PUBLISHED runs no install file" \
-    "t1.sql" "$(cat "${WORK}/stub.log")"
-  assert_contains "${conn_mode}: a failing set_rest_publish_state NOT_PUBLISHED records the deployment as failure" \
-    "failure" "$(cat "${project}/version.md" 2>/dev/null)"
+    "$(install_file_in_stub_log "${conn_mode}")" "$(cat "${WORK}/stub.log")"
 
-  project="${WORK}/${conn_mode}_published_fails"
-  WITH_REST_MODULE=1 make_project "${project}" ${conn_mode} t1
-  result="$(run_failing_step "${project}" "${PUBLISHED_MARKER}")"
-  assert_eq "${conn_mode}: a failing set_rest_publish_state PUBLISHED fails the deployment with exit 1" \
-    "1" "${result%%|*}"
-  assert_contains "${conn_mode}: a failing set_rest_publish_state PUBLISHED logs a failure line" \
-    "ERROR when setting REST publish state PUBLISHED" "${result}"
-  assert_contains "${conn_mode}: a failing set_rest_publish_state PUBLISHED records the deployment as failure" \
-    "failure" "$(cat "${project}/version.md" 2>/dev/null)"
+  assert_failing_step "${conn_mode}" "set_rest_publish_state PUBLISHED" "${PUBLISHED_MARKER}" \
+    "ERROR when setting REST publish state PUBLISHED" 1 failure WITH_REST_MODULE
+  assert_contains "${conn_mode}: a failing set_rest_publish_state PUBLISHED says the deployment itself was installed" \
+    "the deployment itself was installed, only publishing the REST modules failed" "${result}"
 
-  project="${WORK}/${conn_mode}_available_fails"
-  WITH_IDLE_APP=1 WITH_REST_MODULE=1 make_project "${project}" ${conn_mode} t1
-  result="$(run_failing_step "${project}" "${AVAILABLE_MARKER}")"
-  assert_eq "${conn_mode}: a failing set_apps_available lets the deployment finish with exit 0" "0" "${result%%|*}"
-  assert_contains "${conn_mode}: a failing set_apps_available logs a failure line" \
-    "ERROR when setting APEX-App 2000 available" "${result}"
+  assert_failing_step "${conn_mode}" "set_apps_available" "${AVAILABLE_MARKER}" \
+    "ERROR when setting APEX-App 2000 available" 0 success "WITH_UNDEPLOYED_APP WITH_REST_MODULE"
   assert_contains "${conn_mode}: a failing set_apps_available still publishes the REST modules" \
     "Setting REST publish state PUBLISHED for module m1" "${result}"
-  assert_contains "${conn_mode}: a failing set_apps_available records the deployment as success" \
-    "success" "$(cat "${project}/version.md" 2>/dev/null)"
 
-  # Every step succeeds; a no_data_found inside a block is no error either.
   project="${WORK}/${conn_mode}_offline_online_ok"
-  WITH_IDLE_APP=1 WITH_REST_MODULE=1 make_project "${project}" ${conn_mode} t1
+  WITH_UNDEPLOYED_APP=1 WITH_REST_MODULE=1 make_project "${project}" "${conn_mode}" t1
   result="$(run_apply "${project}")"
   assert_eq "${conn_mode}: setting apps and REST modules offline and online goes on with the deployment" \
     "0" "${result%%|*}"
