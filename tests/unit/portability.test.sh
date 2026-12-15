@@ -56,6 +56,8 @@ chmod +x "${GNU_LIKE}/base64"
 
 # 100 characters
 LONG_PWD="$(printf 'Abcdefghij%.0s' 1 2 3 4 5 6 7 8 9 10)"
+# its `echo | base64`, a known-good value computed independently of lib.sh
+unwrapped_long="QWJjZGVmZ2hpakFiY2RlZmdoaWpBYmNkZWZnaGlqQWJjZGVmZ2hpakFiY2RlZmdoaWpBYmNkZWZnaGlqQWJjZGVmZ2hpakFiY2RlZmdoaWpBYmNkZWZnaGlqQWJjZGVmZ2hpago="
 
 #########################################
 # write-back of long passwords
@@ -84,6 +86,30 @@ project="$(make_project 'DB_APP_PWD=???')"
 (unset DB_APP_PWD; in_lib "${project}" 'source_apply_env; validate_passes' >/dev/null)
 assert_eq "a password whose base64 contains / is written back encoded" \
   'DB_APP_PWD="!Pz8/Cg=="' "$(cat "${project}/apply.env")"
+
+#########################################
+# encode_pwd
+#########################################
+
+project="$(make_project 'DB_TNS=file_tns')"
+for flavour in real gnu_like; do
+  path="${PATH}"
+  [[ ${flavour} == gnu_like ]] && path="${GNU_LIKE}:${PATH}"
+  # known-good literals from `echo <value> | base64` (BSD and GNU agree)
+  assert_eq "${flavour} base64: encode_pwd of an ordinary value matches echo | base64" \
+    "c2VjcmV0Cg==" "$(PATH="${path}" in_lib "${project}" 'encode_pwd secret')"
+  assert_eq "${flavour} base64: encode_pwd of a 100 character password is one line, same bytes as echo | base64" \
+    "${unwrapped_long}" "$(PATH="${path}" in_lib "${project}" "encode_pwd '${LONG_PWD}'")"
+done
+
+# values echo would mangle: an option-like start and backslashes
+for value in '-n' '-neverhood' '-e\\tx' 'a\\nb'; do
+  project="$(make_project "DB_APP_PWD=placeholder")"
+  enc="$(in_lib "${project}" "encode_pwd '${value}'")"
+  printf 'DB_APP_PWD="!%s"\n' "${enc}" > "${project}/apply.env"
+  out="$(unset DB_APP_PWD; in_lib "${project}" 'source_apply_env; validate_passes; printf "app=[%s]" "${DB_APP_PWD}"')"
+  assert_contains "encode_pwd round-trips '${value}'" "app=[${value}]" "${out}"
+done
 
 #########################################
 # values written by older versions
@@ -133,12 +159,19 @@ assert_contains "without LANG: LANG defaults to C.UTF-8, LC_COLLATE is C" "lang=
 out="$(unset LC_ALL; LANG=en_US.UTF-8 LC_COLLATE=de_DE.UTF-8 in_lib "${project}" "${show_locale}")"
 assert_contains "a LANG set by the user is kept, a user LC_COLLATE is replaced by C" "lang=[en_US.UTF-8] collate=[C] all=[]" "${out}"
 
-# LC_ALL would override LC_COLLATE: its value moves to LANG
+# LC_ALL would override LC_COLLATE: it is unset, a set LANG wins over it
 out="$(LANG=de_DE.UTF-8 LC_ALL=en_US.UTF-8 in_lib "${project}" "${show_locale}")"
-assert_contains "a user LC_ALL does not override LC_COLLATE, it becomes LANG" "lang=[en_US.UTF-8] collate=[C] all=[]" "${out}"
+assert_contains "with LANG and LC_ALL set: LANG is kept, LC_ALL is unset" "lang=[de_DE.UTF-8] collate=[C] all=[]" "${out}"
+
+out="$(unset LANG; LC_ALL=en_US.UTF-8 in_lib "${project}" "${show_locale}")"
+assert_contains "without LANG: a user LC_ALL becomes LANG and is unset" "lang=[en_US.UTF-8] collate=[C] all=[]" "${out}"
 
 out="$(LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 in_lib "${project}" "printf 'b\nB\na\nA\n_\n' | sort | paste -sd ' ' -")"
 assert_contains "sort uses byte order whatever the user's locale" "A B _ a b" "${out}"
+
+# schema and REST folders use sort -f: case is folded to uppercase, so _ comes after all letters
+out="$(LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 in_lib "${project}" "printf 'b\nB\na\nA\n_\n' | sort -f | paste -sd ' ' -")"
+assert_contains "sort -f ignores case and puts _ after letters whatever the user's locale" "A a B b _" "${out}"
 
 #########################################
 echo

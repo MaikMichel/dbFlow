@@ -461,11 +461,12 @@ export NLS_LANG="GERMAN_GERMANY.AL32UTF8"
 export NLS_DATE_FORMAT="DD.MM.YYYY HH24:MI:SS"
 export JAVA_TOOL_OPTIONS="-Duser.language=en -Duser.region=US -Dfile.encoding=UTF-8"
 # byte-order collation, so sort gives the same file order on every machine
-# (docs/adr/0003); LC_ALL would override it, so its value becomes LANG
-if [[ -n "${LC_ALL:-}" ]]; then
-  export LANG="${LC_ALL}"
-  unset LC_ALL
+# (docs/adr/0003). LC_ALL would override LC_COLLATE, so it is unset; a set
+# LANG is kept, otherwise LC_ALL's value becomes LANG, otherwise C.UTF-8
+if [[ -z "${LANG:-}" && -n "${LC_ALL:-}" ]]; then
+  LANG="${LC_ALL}"
 fi
+unset LC_ALL
 export LANG="${LANG:-C.UTF-8}"
 export LC_COLLATE=C
 case $(uname | tr '[:upper:]' '[:lower:]') in
@@ -822,6 +823,15 @@ exists_in_list() {
 }
 
 
+# encode_pwd <value>: prints value as base64 on one line, without a trailing
+# newline. The encoded text is the value plus a newline, as older versions
+# wrote it with `echo <value> | base64`; printf keeps a value like -n or one
+# with backslashes intact. tr removes the line breaks GNU base64 inserts after
+# 76 characters (BSD base64 does not wrap) and the final one.
+function encode_pwd() {
+  printf '%s\n' "$1" | base64 | tr -d '\n'
+}
+
 # decode_or_write_back_pwd <name>: a value starting with ! is base64 encoded
 # and gets decoded; any other non-empty value is written back to ./apply.env
 # encoded, unless it came from the environment.
@@ -833,9 +843,10 @@ function decode_or_write_back_pwd() {
   if [[ $var_content == !* ]]; then
     printf -v "${var}" '%s' "$(echo "${var_content:1}" | base64 --decode)"
   elif [[ -n $var_content ]] && ! is_from_environment "${var}"; then
-    # one line on GNU (wraps after 76 chars) and BSD; | is not in the base64 alphabet, / is
-    pwd_enc=$(echo "${var_content}" | base64 | tr -d '\n')
+    pwd_enc=$(encode_pwd "${var_content}")
 
+    # sed delimiter |: the base64 alphabet contains / but not |, so the
+    # encoded value can not end the s command early
     sed "/^$var=/s|=.*|=\"\!$pwd_enc\"|" "./apply.env" > "apply.env.tmp" && mv "apply.env.tmp" "apply.env"
   fi
 }
