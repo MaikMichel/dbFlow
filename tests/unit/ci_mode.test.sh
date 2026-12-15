@@ -53,6 +53,13 @@ in_lib() {
   (cd "${project}" && bash -c "source '${DBFLOW_DIR}/lib.sh'; set +o errexit; $1" 2>&1)
 }
 
+# Same, but errexit stays on, as lib.sh sets it for every dbFlow script.
+in_lib_strict() {
+  local project="${WORK}/lib_project"
+  mkdir -p "${project}"
+  (cd "${project}" && bash -c "source '${DBFLOW_DIR}/lib.sh'; $1" 2>&1)
+}
+
 # Same, but with stdin on a terminal (script(1) allocates a pty).
 # $2 is fed to the terminal as keyboard input.
 in_lib_tty() {
@@ -93,18 +100,21 @@ assert_contains "is_ci_mode is off on a terminal without DBFLOW_JENKINS" \
 # ask4pwd
 #########################################
 
-out="$(run_bounded 5 in_lib 'ask4pwd "Password: " DB_APP_PWD; echo "AFTER rc=$? pass=${pass}"' </dev/null)"
-assert_contains "ask4pwd without a terminal stops the run" "rc=1" "${out}"
-assert_not_contains "ask4pwd without a terminal does not return to the caller" "AFTER" "${out}"
+out="$(run_bounded 5 in_lib_strict 'ask4pwd "Password: " DB_APP_PWD; echo "AFTER rc=$? pass=${pass}"' </dev/null)"
+assert_contains "ask4pwd without a terminal stops a caller running under errexit" "rc=1" "${out}"
+assert_not_contains "ask4pwd without a terminal: the errexit caller does not go on" "AFTER" "${out}"
 assert_contains "ask4pwd without a terminal names the variable to set" "DB_APP_PWD" "${out}"
 assert_not_contains "ask4pwd without a terminal does not call stty" "stty" "${out}"
+
+out="$(run_bounded 5 in_lib 'ask4pwd "Password: " DB_APP_PWD; echo "AFTER rc=$? pass=${pass}"' </dev/null)"
+assert_contains "ask4pwd without a terminal returns non-zero instead of exiting the shell" "AFTER rc=1 pass=" "${out}"
 
 out="$(printf 'secret\n' | run_bounded 5 in_lib 'ask4pwd "Password: " DB_ADMIN_PWD; echo "AFTER pass=${pass}"')"
 assert_not_contains "ask4pwd never reads a password from piped stdin" "pass=secret" "${out}"
 assert_contains "ask4pwd with piped stdin names the variable to set" "DB_ADMIN_PWD" "${out}"
 
 out="$(run_bounded 10 in_lib_tty 'DBFLOW_JENKINS=1; ask4pwd "Password: " DB_APP_PWD; echo "AFTER pass=${pass}"' 'secret\n')"
-assert_not_contains "ask4pwd with DBFLOW_JENKINS does not read from the terminal" "AFTER" "${out}"
+assert_not_contains "ask4pwd with DBFLOW_JENKINS does not read from the terminal" "pass=secret" "${out}"
 assert_contains "ask4pwd with DBFLOW_JENKINS names the variable to set" "DB_APP_PWD" "${out}"
 
 out="$(run_bounded 10 in_lib_tty 'unset DBFLOW_JENKINS; ask4pwd "Password: " DB_APP_PWD; echo "AFTER pass=${pass}"' 'secret\n')"
@@ -114,8 +124,13 @@ assert_contains "ask4pwd on a terminal still reads the password" "AFTER pass=sec
 # ask4admin_user
 #########################################
 
-out="$(run_bounded 5 in_lib 'unset DB_ADMIN_USER; ask4admin_user; echo "AFTER user=${DB_ADMIN_USER}"' </dev/null)"
+out="$(run_bounded 5 in_lib_strict 'unset DB_ADMIN_USER; ask4admin_user; echo "AFTER user=${DB_ADMIN_USER}"' </dev/null)"
 assert_contains "ask4admin_user without a terminal names DB_ADMIN_USER" "DB_ADMIN_USER" "${out}"
+assert_contains "ask4admin_user without a terminal stops a caller running under errexit" "rc=1" "${out}"
+assert_not_contains "ask4admin_user without a terminal: the errexit caller does not go on" "AFTER" "${out}"
+
+out="$(run_bounded 5 in_lib 'unset DB_ADMIN_USER; ask4admin_user; echo "AFTER rc=$? user=${DB_ADMIN_USER}"' </dev/null)"
+assert_contains "ask4admin_user without a terminal returns non-zero instead of exiting the shell" "AFTER rc=1 user=" "${out}"
 assert_not_contains "ask4admin_user without a terminal does not fall back to sys" "user=sys" "${out}"
 
 out="$(run_bounded 5 in_lib 'DB_ADMIN_USER=admin; ask4admin_user; echo "AFTER user=${DB_ADMIN_USER}"' </dev/null)"
@@ -206,6 +221,7 @@ assert_not_contains "setup.sh --install in CI mode never calls stty" "stty" "${o
 
 out="$(run_bounded 10 run_setup -u DB_APP_PWD DB_ADMIN_USER=sys DB_ADMIN_PWD=x DB_APP_USER=app DB_TNS=db:1521/pdb </dev/null)"
 assert_contains "setup.sh --install without DB_APP_PWD in CI mode names the variable" "DB_APP_PWD" "${out}"
+assert_not_contains "setup.sh --install without DB_APP_PWD in CI mode exits non-zero" "rc=0" "${out}"
 
 #########################################
 # setup.sh --generate: the wizard's password questions
