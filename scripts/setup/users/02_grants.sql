@@ -23,6 +23,15 @@ grant execute on sys.utl_file to ^schema_name;
 grant execute on sys.utl_http to ^schema_name;
 grant execute on sys.dbms_rls to ^schema_name;
 
+-- Optional: flashback data archive. Schema clearing (lib/drop_all.sql, init
+-- with CLEAR_SCHEMA_ON_INIT=YES) has to disable the archive of a tracked
+-- table before it can drop it, and that needs this system privilege. Without
+-- it the init deployment stops with ORA-20000 naming the table and this
+-- privilege. It is a powerful privilege, so it is not granted by default:
+-- uncomment it only for schemas with flashback-archived tables, or let a DBA
+-- run ALTER TABLE ... NO FLASHBACK ARCHIVE before the init.
+-- grant flashback archive administer to ^schema_name;
+
 
 prompt **********************************************************************
 prompt

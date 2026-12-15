@@ -700,7 +700,7 @@ function write_install_schemas(){
           echo "set concat on"
           echo "set concat ."
           echo "set verify off"
-          echo "WHENEVER SQLERROR EXIT SQL.SQLCODE"
+          echo "WHENEVER SQLERROR EXIT FAILURE"
 
           echo ""
 
@@ -883,7 +883,7 @@ function write_install_schemas(){
 
                 if [[ "${path}" == "ddl/patch/pre" ]] || [[ "${path}" == "ddl/patch/pre_*" ]] || [[ "${path}" == "views" ]]
                 then
-                  echo "WHENEVER SQLERROR EXIT SQL.SQLCODE"
+                  echo "WHENEVER SQLERROR EXIT FAILURE"
                   echo ""
                 fi
               fi

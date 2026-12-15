@@ -1,6 +1,6 @@
 -- Auto-generated install script
 -- Source definition: .dbFlow/scripts/setup/rest_compile/install.def
--- Generated at: 2026-09-28 16:39:30 +0200
+-- Generated at: 2026-12-15 12:38:07 +0100
 
 set define off
 
@@ -129,6 +129,14 @@ create or replace package body rest_compile is
     g_logs        t_array;
     g_log_entries json_array_t := json_array_t();
 
+    -- statements of the current run that were created with compilation errors
+    g_warning_count pls_integer := 0;
+
+    -- ORA-24344: success with compilation error. SQL*Plus treats it as a
+    -- warning, and so does rest_compile (docs/adr/0004).
+    e_compiled_with_errors exception;
+    pragma exception_init(e_compiled_with_errors, -24344);
+
     -- client security token of the current request, set by each ORDS handler
     -- from the bound x-dbflow-token header (see set_request_token)
     g_request_token varchar2(64);
@@ -159,6 +167,7 @@ create or replace package body rest_compile is
     begin
         g_logs.delete;
         g_log_entries := json_array_t();
+        g_warning_count := 0;
     end reset_logs;
 
     procedure set_request_token(p_token in varchar2) is
@@ -1093,6 +1102,16 @@ create or replace package body rest_compile is
                    p_stmt => null,
                    p_duration_ms => (dbms_utility.get_time - l_start) * 10); 
     exception
+        when e_compiled_with_errors then
+            -- the object exists but has compile errors: a warning, like in
+            -- SQL*Plus. Log the problems and go on with the next statement.
+            g_warning_count := g_warning_count + 1;
+            log_result(p_type => p_stmt.stmt_type,
+                       p_status => 'WARNING',
+                       p_msg => sqlerrm,
+                       p_stmt => p_stmt.stmt_text,
+                       p_user_errors => get_user_errors(p_file_name => p_fname),
+                       p_duration_ms => (dbms_utility.get_time - l_start) * 10);
         when others then
             log_result(p_type => p_stmt.stmt_type,
                        p_status => 'ERROR',
@@ -1110,6 +1129,7 @@ create or replace package body rest_compile is
     begin
         l_obj.put('total_statements', p_total);
         l_obj.put('executed_count', p_executed);
+        l_obj.put('warning_count', g_warning_count);
         l_obj.put('duration_ms', p_duration_ms);
         return l_obj;
     end build_response_info;
@@ -3608,7 +3628,7 @@ begin
       p_name            => C_CLIENT_NAME,
       p_grant_type      => 'client_credentials',      
       p_description     => 'Internal API client to use with dbFlow',
-      p_support_email   => 'maik.michel@oracle.com',       
+      p_support_email   => v('APP_USER'),        
       p_privilege_names => 'DBFLOW_REST_COMPILE_API_PRIV'
     );
 

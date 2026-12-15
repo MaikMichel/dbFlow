@@ -8,6 +8,7 @@ Plain bash, no database needed:
 bash tests/unit/ci_mode.test.sh
 bash tests/unit/single_db_app_user.test.sh
 bash tests/unit/test_images.test.sh
+bash tests/unit/stop_on_errors.test.sh
 ```
 
 ## Test images
