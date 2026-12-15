@@ -80,15 +80,17 @@ chmod +x "${STUB_BIN}/sqlplus"
 # Stub curl for the rest_compile endpoints. GET /compile (connection check)
 # answers success:true. A POST to /compile logs "POST <file_name>" and
 # answers STUB_REST_RESPONSE when file_name matches STUB_REST_MATCH, else
-# success:true. A POST to /impapp logs "POST impapp" and answers
-# STUB_IMPAPP_RESPONSE (default success:true).
+# success:true. It also answers STUB_REST_RESPONSE when the SQL in the
+# uploaded ZIP contains STUB_REST_CONTENT_MATCH. A POST to /impapp logs
+# "POST impapp" and answers STUB_IMPAPP_RESPONSE (default success:true).
 cat > "${STUB_BIN}/curl" <<'STUB'
 #!/usr/bin/env bash
-method=GET file_name="" prev=""
+method=GET file_name="" payload="" prev=""
 ok_response='{"success":true}'
 for a in "$@"; do
   [[ "${prev}" == "-X" ]] && method="${a}"
   [[ "${prev}" == "--header" && "${a}" == file_name:* ]] && file_name="${a#file_name:}"
+  [[ "${prev}" == "--data-binary" ]] && payload="${a#@}"
   prev="${a}"
 done
 url="${*: -1}"
@@ -101,7 +103,12 @@ if [[ "${url}" == */impapp ]]; then
   echo "${STUB_IMPAPP_RESPONSE:-${ok_response}}"
   exit 0
 fi
-if [[ -n "${STUB_REST_MATCH:-}" && "${file_name}" == *"${STUB_REST_MATCH}"* ]]; then
+content=""
+if [[ -n "${STUB_REST_CONTENT_MATCH:-}" && -f "${payload}" ]]; then
+  content="$(unzip -p "${payload}" 2>/dev/null)"
+fi
+if [[ -n "${STUB_REST_MATCH:-}" && "${file_name}" == *"${STUB_REST_MATCH}"* ]] ||
+   [[ -n "${STUB_REST_CONTENT_MATCH:-}" && "${content}" == *"${STUB_REST_CONTENT_MATCH}"* ]]; then
   echo "${STUB_REST_RESPONSE}"
 else
   echo '{"success":true,"log_results":[]}'
@@ -156,6 +163,17 @@ ENV
     echo "apex/f1000" > "${dir}/stage/apex_files_1.0.0.lst"
     echo "@@application/set_environment.sql" > "${dir}/stage/apex/f1000/install.sql"
     echo "p_default_application_id=>1000" > "${dir}/stage/apex/f1000/application/set_environment.sql"
+  fi
+  # an app that is not part of this deployment: it is set unavailable at the
+  # start and available again at the end
+  if [[ -n "${WITH_IDLE_APP:-}" ]]; then
+    mkdir -p "${dir}/stage/apex/f2000"
+    echo "-- not deployed" > "${dir}/stage/apex/f2000/README"
+    touch "${dir}/stage/apex_files_1.0.0.lst"
+  fi
+  if [[ -n "${WITH_REST_MODULE:-}" ]]; then
+    mkdir -p "${dir}/stage/rest/modules/m1"
+    echo "-- module m1" > "${dir}/stage/rest/modules/m1/m1.module.sql"
   fi
   (cd "${dir}/stage" && tar -czf "${dir}/_depot/develop/init_1.0.0.tar.gz" .)
   rm -rf "${dir}/stage"
@@ -294,6 +312,80 @@ project="${WORK}/rest_impapp_ok"
 WITH_APP=1 make_project "${project}" REST t1
 result="$(run_apply "${project}")"
 assert_eq "REST: success:true from /impapp goes on with the deployment" "0" "${result%%|*}"
+
+#########################################
+# Setting APEX apps and REST modules offline / online (#89)
+#########################################
+
+# Markers that only occur in the SQL block of the respective step.
+UNAVAILABLE_MARKER="p_application_status => 'UNAVAILABLE'"
+AVAILABLE_MARKER="p_application_status => 'AVAILABLE_W_EDIT_LINK'"
+NOT_PUBLISHED_MARKER="p_status       => 'NOT_PUBLISHED'"
+PUBLISHED_MARKER="p_status       => 'PUBLISHED'"
+
+for conn_mode in SQLNET REST; do
+  # Runs apply.sh in project $1 with the SQL block containing $2 failing.
+  run_failing_step() {
+    if [[ ${conn_mode} == SQLNET ]]; then
+      STUB_SQL_FAIL="$2" run_apply "$1"
+    else
+      STUB_REST_CONTENT_MATCH="$2" STUB_REST_RESPONSE="${REST_ERROR_RESPONSE}" run_apply "$1"
+    fi
+  }
+
+  project="${WORK}/${conn_mode}_unavailable_fails"
+  WITH_IDLE_APP=1 make_project "${project}" ${conn_mode} t1
+  result="$(run_failing_step "${project}" "${UNAVAILABLE_MARKER}")"
+  assert_eq "${conn_mode}: a failing set_apps_unavailable aborts the deployment with exit 1" "1" "${result%%|*}"
+  assert_contains "${conn_mode}: a failing set_apps_unavailable logs a failure line" \
+    "ERROR when setting APEX-App 2000 unavailable" "${result}"
+  assert_not_contains "${conn_mode}: a failing set_apps_unavailable runs no install file" \
+    "t1.sql" "$(cat "${WORK}/stub.log")"
+  assert_contains "${conn_mode}: a failing set_apps_unavailable records the deployment as failure" \
+    "failure" "$(cat "${project}/version.md" 2>/dev/null)"
+
+  project="${WORK}/${conn_mode}_not_published_fails"
+  WITH_REST_MODULE=1 make_project "${project}" ${conn_mode} t1
+  result="$(run_failing_step "${project}" "${NOT_PUBLISHED_MARKER}")"
+  assert_eq "${conn_mode}: a failing set_rest_publish_state NOT_PUBLISHED aborts the deployment with exit 1" \
+    "1" "${result%%|*}"
+  assert_contains "${conn_mode}: a failing set_rest_publish_state NOT_PUBLISHED logs a failure line" \
+    "ERROR when setting REST publish state NOT_PUBLISHED" "${result}"
+  assert_not_contains "${conn_mode}: a failing set_rest_publish_state NOT_PUBLISHED runs no install file" \
+    "t1.sql" "$(cat "${WORK}/stub.log")"
+  assert_contains "${conn_mode}: a failing set_rest_publish_state NOT_PUBLISHED records the deployment as failure" \
+    "failure" "$(cat "${project}/version.md" 2>/dev/null)"
+
+  project="${WORK}/${conn_mode}_published_fails"
+  WITH_REST_MODULE=1 make_project "${project}" ${conn_mode} t1
+  result="$(run_failing_step "${project}" "${PUBLISHED_MARKER}")"
+  assert_eq "${conn_mode}: a failing set_rest_publish_state PUBLISHED fails the deployment with exit 1" \
+    "1" "${result%%|*}"
+  assert_contains "${conn_mode}: a failing set_rest_publish_state PUBLISHED logs a failure line" \
+    "ERROR when setting REST publish state PUBLISHED" "${result}"
+  assert_contains "${conn_mode}: a failing set_rest_publish_state PUBLISHED records the deployment as failure" \
+    "failure" "$(cat "${project}/version.md" 2>/dev/null)"
+
+  project="${WORK}/${conn_mode}_available_fails"
+  WITH_IDLE_APP=1 WITH_REST_MODULE=1 make_project "${project}" ${conn_mode} t1
+  result="$(run_failing_step "${project}" "${AVAILABLE_MARKER}")"
+  assert_eq "${conn_mode}: a failing set_apps_available lets the deployment finish with exit 0" "0" "${result%%|*}"
+  assert_contains "${conn_mode}: a failing set_apps_available logs a failure line" \
+    "ERROR when setting APEX-App 2000 available" "${result}"
+  assert_contains "${conn_mode}: a failing set_apps_available still publishes the REST modules" \
+    "Setting REST publish state PUBLISHED for module m1" "${result}"
+  assert_contains "${conn_mode}: a failing set_apps_available records the deployment as success" \
+    "success" "$(cat "${project}/version.md" 2>/dev/null)"
+
+  # Every step succeeds; a no_data_found inside a block is no error either.
+  project="${WORK}/${conn_mode}_offline_online_ok"
+  WITH_IDLE_APP=1 WITH_REST_MODULE=1 make_project "${project}" ${conn_mode} t1
+  result="$(run_apply "${project}")"
+  assert_eq "${conn_mode}: setting apps and REST modules offline and online goes on with the deployment" \
+    "0" "${result%%|*}"
+  assert_not_contains "${conn_mode}: setting apps and REST modules offline and online logs no failure line" \
+    "ERROR when setting" "${result}"
+done
 
 echo
 echo "${passes} passed, ${failures} failed"

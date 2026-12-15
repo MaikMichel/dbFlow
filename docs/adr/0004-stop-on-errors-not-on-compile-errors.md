@@ -11,4 +11,5 @@ Until now a failing schema clearing, a failing install file or a failing REST ca
 ## Consequences
 
 - Pipelines that used to go green despite errors now go red: a breaking change for 4.0.0. Typical causes are a missing FLASHBACK ARCHIVE ADMINISTER privilege for flashback-archived tables, and AQ queue tables, which schema clearing can't drop yet.
+- Taking APEX apps and REST modules offline before the deployment, and publishing the REST modules after it, follow the same rule: a SQL error stops the deployment (#89). Setting the apps available again is cleanup at the very end: an error there is logged as a failure line and the deployment goes on. A missing workspace, app or REST module (no_data_found) is still only reported.
 - The rest_compile response contract changes (compile problems arrive with `success:true`), which is covered by the `api_level` 4 minimum.

@@ -1610,6 +1610,7 @@ function set_rest_publish_state() {
 
         local sql_block
         sql_block=$(cat <<EOF
+          whenever sqlerror exit failure
           set define off;
           set serveroutput on;
           $(
@@ -1635,7 +1636,11 @@ function set_rest_publish_state() {
 EOF
 )
 
-        run_sql_block "${appschema}" "${sql_block}"
+        # A failure stops the deployment, also when publishing at its end (#89).
+        if ! run_sql_block "${appschema}" "${sql_block}"; then
+          timelog "ERROR when setting REST publish state ${publish} for schema ${appschema}" "${failure}"
+          manage_result "failure"
+        fi
       fi
     done
   else
@@ -1680,6 +1685,7 @@ function set_apps_unavailable() {
 
       local sql_block
       sql_block=$(cat <<EOF
+      whenever sqlerror exit failure
       set serveroutput on;
       set define off;
       Declare
@@ -1734,7 +1740,11 @@ End;
 
 EOF
 )
-      run_sql_block "${l_connection}" "${sql_block}"
+      # Deploying while the app is still available is not safe: stop (#89).
+      if ! run_sql_block "${l_connection}" "${sql_block}"; then
+        timelog "ERROR when setting APEX-App ${l_app_id} unavailable" "${failure}"
+        manage_result "failure"
+      fi
 
     done
   else
@@ -1780,6 +1790,7 @@ function set_apps_available() {
         timelog "enabling APEX-App ${l_app_id} in workspace ${l_workspace} for schema ${l_appschema}..."
         local sql_block
         sql_block=$(cat <<EOF
+whenever sqlerror exit failure
 set serveroutput on;
 set define off;
 
@@ -1845,7 +1856,10 @@ End;
 /
 EOF
 )
-        run_sql_block "${l_connection}" "${sql_block}"
+        # Cleanup at the end of the deployment: report and carry on (#89).
+        if ! run_sql_block "${l_connection}" "${sql_block}"; then
+          timelog "ERROR when setting APEX-App ${l_app_id} available" "${failure}"
+        fi
       fi # grep
     done
 
