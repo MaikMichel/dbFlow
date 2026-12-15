@@ -134,13 +134,58 @@ After answering all the questions, your project structure is created with some S
 
 #### Without wizard
 
-Sometimes you want to have this questions and answers filled directly from the environment. In this case it is enough to specify the --wizard flag.
+Sometimes you want to have this questions and answers filled directly from the environment. In this case it is enough to specify the `--wizard` (`-w`) flag: it does **not** start the wizard, every answer is read from the `wiz_*` environment variables below.
 
 ```bash
 $ .dbFlow/setup.sh --generate <project_name> --wizard
+$ .dbFlow/setup.sh --generate <project_name> --wizard --envonly   # only build.env and apply.env
 ```
 
 This is especially useful if you want to build such a project scripted via a CI/CD.
+
+- The project name is always the one given with `--generate`. A `wiz_project_name` in the environment is ignored.
+- `--envonly` (`-e`) decides whether only the environment files are written. An `env_only` variable in the environment is ignored.
+- All variables and modes are checked before the first file is written. A missing required variable (the error names it) or an unknown mode exits with `1` and writes nothing. Set but empty counts as set.
+
+The `wiz_*` variables are the public interface for generating a project non-interactively:
+
+| Variable | Meaning | Default | Used by |
+|----------|---------|---------|---------|
+| `wiz_project_mode` | Project type: `S`, `M`, `F` or `SINGLE`, `MULTI`, `FLEX` (any case) (see: [project-types]) | **required** | all |
+| `wiz_conn_mode` | Connection mode `SQLNET` or `REST`, `CONN_MODE` in `apply.env`. `REST` only works with `SINGLE` | `SQLNET` | all |
+| `wiz_build_branch` | Branch for release tests, `BUILD_BRANCH` in `build.env` | **required** | all |
+| `wiz_create_changelogs` | `Y` writes the changelog settings to `build.env` and copies the template to `reports/changelog` (see: [changelog]) | **required** | all |
+| `wiz_chl_schema` | Schema the changelog is processed with, `CHANGELOG_SCHEMA` | SINGLE: `<project_name>`, MULTI/FLEX: `<project_name>_app` | `wiz_create_changelogs=Y` |
+| `wiz_depot_path` | Path to the depot, `DEPOT_PATH` (see: [depot]) | **required** | all |
+| `wiz_stage` | Stage this configuration is mapped to, `STAGE` | **required** | all |
+| `wiz_sqlcli` | CLI that runs the SQL scripts, `sqlplus` or `sql`, `SQLCLI` | **required** | all |
+| `wiz_logpath` | Path for logs and artifacts after installation, `LOG_PATH` | **required** | all |
+| `wiz_clear_schema_on_init` | `YES` or `NO`, `CLEAR_SCHEMA_ON_INIT` | **required** | all |
+| `wiz_app_id_map` | APEX app id mapping `source:target[,source:target]`, `APP_ID_MAP` | `APP_ID_MAP` from the environment, else one `id:id` per `apex/f<id>` folder, else a commented example | all |
+| `wiz_with_tools` | `Y` copies the default features (Logger, utPLSQL, teplsql, tapi) to `db/_setup/features` | none: no features | all, not with `--envonly` |
+| `wiz_apex_ids` | Comma separated APEX application ids, creates `apex/f<id>` and `static/f<id>` | none | SINGLE, MULTI, not with `--envonly` |
+| `wiz_rest_modules` | Comma separated REST modules, creates `rest/modules/<module>` | none | SINGLE, MULTI, not with `--envonly` |
+| `wiz_db_tns` | Connection `host:port/service`, `DB_TNS` | **required** | SQLNET |
+| `wiz_db_admin_user` | Admin user for the scripts in `db/_setup` (`sys`, `admin`, ...), `DB_ADMIN_USER` | **required** | SQLNET |
+| `wiz_db_admin_pwd` | Password of the admin user, written obfuscated, `DB_ADMIN_PWD` | none: asked for when needed | SQLNET |
+| `wiz_db_app_user` | Deployment user, `DB_APP_USER`. SINGLE: the schema user itself, MULTI/FLEX: the proxy user (the wizard uses `<project_name>_depl`) | **required** | SQLNET |
+| `wiz_db_app_pwd` | Password of the deployment user, written obfuscated, `DB_APP_PWD` | none: asked for when needed | SQLNET |
+| `wiz_rest_sql_url` | `REST_SQL_URL`, e.g. `https://host/ords/<prefix>/<workspace>/dbflow/deploy` | **required** | REST |
+| `wiz_rest_app_schema` | Target app schema, `REST_APP_SCHEMA` | **required** | REST |
+| `wiz_rest_workspace` | Target workspace, `REST_WORKSPACE` | **required** | REST |
+| `wiz_rest_oauth_token_url` | `REST_OAUTH_TOKEN_URL`, e.g. `https://host/ords/<prefix>/oauth/token` | **required** | REST |
+| `wiz_rest_oauth_basic_b64` | Base64 of `client_id:client_secret`, `REST_OAUTH_BASIC_B64` | **required** | REST |
+| `wiz_rest_uses_oauth` | `TRUE` or `FALSE`, `REST_USES_OAUTH` | `TRUE` | REST |
+
+Example for a SINGLE project with SQLNET:
+
+```bash
+export wiz_project_mode=S wiz_build_branch=build wiz_create_changelogs=N \
+       wiz_depot_path=_depot wiz_stage=develop wiz_sqlcli=sqlplus wiz_logpath=_log \
+       wiz_clear_schema_on_init=NO \
+       wiz_db_tns=localhost:1521/freepdb1 wiz_db_admin_user=sys wiz_db_app_user=demo
+.dbFlow/setup.sh --generate demo --wizard
+```
 
 #### Just environment
 
