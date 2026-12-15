@@ -13,7 +13,7 @@ If something like this happens, then you have to merge the error correction from
 
 Sometimes it can happen that **dbFlow** or *SQLplus* or *SQLcl* cannot connect to the database. The error: ``ORA-01017: invalid username/password; logon denied`` is displayed. Please check the credentials and the notation in `apply.env`.
 
-In `MULTI` and `FLEX` mode, **dbFlow** uses proxy authentication when the database folder schema differs from `DB_APP_USER` (`DB_APP_USER[schema_name]@database:port`). A `DBFLOW_<SCHEMA>_PWD` variable makes **dbFlow** connect directly as that schema instead.
+In `MULTI` and `FLEX` mode, **dbFlow** uses proxy authentication when the database folder schema differs from `DB_APP_USER` (`DB_APP_USER[schema_name]@database:port`). A `DBFLOW_<SCHEMA>_PWD` variable makes **dbFlow** connect directly as that schema instead. The schema is the folder name without a leading number prefix, so folder `db/1_hr` uses `DBFLOW_hr_PWD`. When every schema being deployed has its own `DBFLOW_<SCHEMA>_PWD`, `apply.sh` does not ask for `DB_APP_PWD` (and does not stop for it in CI mode).
 
 In `SINGLE` mode, the folder under `db/` is only a label. **dbFlow** always connects directly as `DB_APP_USER`, without a proxy user, even when the folder has a different name (e.g. `db/app` with `DB_APP_USER=APP_DEV`). `DBFLOW_<SCHEMA>_PWD` is ignored in `SINGLE`; it is used only when `DB_APP_USER` is empty. dbFlux follows the same rule.
 

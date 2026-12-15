@@ -343,6 +343,7 @@ A run is in **CI mode** when no one is at the keyboard: the environment variable
 | Situation | Interactive (terminal, no `DBFLOW_JENKINS`) | CI mode |
 |---|---|---|
 | A password is missing (`DB_APP_PWD`, `DB_ADMIN_PWD`) | asked for | stops, naming the variable to set. Passwords are never read from stdin |
+| `apply.sh`: `DB_APP_PWD` is empty, but every schema being deployed has its own `DBFLOW_<SCHEMA>_PWD` (MULTI, FLEX, or SINGLE without `DB_APP_USER`) | not asked for | goes on |
 | `setup.sh --install` without `DB_ADMIN_USER` | asked for, default `sys` | stops, naming `DB_ADMIN_USER` |
 | `setup.sh --install`: a feature (logger, tapi, teplsql, utplsql) is already installed | asks to reinstall | keeps it with a warning (`-f` still reinstalls) |
 | `apply.sh -s/--stepwise` | asks before each step | stops during argument parsing, before anything is deployed |

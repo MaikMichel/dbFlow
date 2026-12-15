@@ -362,39 +362,78 @@ function define_folders() {
 
 
 
-# Function return connect string
+# Prints the DBFLOW_<schema>_PWD that get_connect_string connects this
+# folder's schema with, or nothing when it connects with DB_APP_PWD instead.
+# The schema is the folder name without a leading "<number>_" sort prefix.
 #########################################
-function get_connect_string() {
-  local dbfolder=$1
-  local dbschema=$dbfolder
-  local firstpart=${dbfolder%%_*}
+function get_schema_pwd() {
+  local dbschema
+  dbschema=$(get_schema_from_folder_name "$1")
 
-  # when dbfolder starts with a number and underscore
-  # then remove it, cause this is for sorting
-  if [[ $firstpart =~ $NUMBERPATTERN ]]; then
-    dbschema=${dbfolder/$firstpart"_"/""}
+  # SINGLE: the schema folder is only a label. Connect as DB_APP_USER and
+  # use the schema password only when DB_APP_USER is empty (docs/adr/0007).
+  if [[ ${PROJECT_MODE:-} == "SINGLE" && -n ${DB_APP_USER:-} ]]; then
+    return 0
   fi
 
   # optional schema password: DBFLOW_<dbschema>_PWD
   local dyn_schema_pwd="DBFLOW_${dbschema}_PWD"
-  local schema_pwd="${!dyn_schema_pwd:-}"
+  echo "${!dyn_schema_pwd:-}"
+}
 
-  if [[ ${PROJECT_MODE:-} == "SINGLE" ]]; then
-    # SINGLE: the schema folder is only a label. Connect as DB_APP_USER and
-    # use the schema password only when DB_APP_USER is empty (docs/adr/0007).
-    if [[ -z ${DB_APP_USER:-} && -n ${schema_pwd} ]]; then
-      echo "${dbschema}/${schema_pwd}@${DB_TNS}"
-    else
-      echo "${DB_APP_USER}/${DB_APP_PWD}@${DB_TNS}"
-    fi
-  elif [[ -n ${schema_pwd} ]]; then
-    # MULTI/FLEX: a schema password connects directly as that schema
+# Function return connect string
+#########################################
+function get_connect_string() {
+  local dbfolder=$1
+  local dbschema
+  dbschema=$(get_schema_from_folder_name "${dbfolder}")
+  local schema_pwd
+  schema_pwd=$(get_schema_pwd "${dbfolder}")
+
+  if [[ -n ${schema_pwd} ]]; then
+    # a schema password connects directly as that schema
     echo "${dbschema}/${schema_pwd}@${DB_TNS}"
+  elif [[ ${PROJECT_MODE:-} == "SINGLE" ]]; then
+    echo "${DB_APP_USER}/${DB_APP_PWD}@${DB_TNS}"
   elif [[ ${DB_APP_USER} != "${dbschema}" ]]; then
     # MULTI/FLEX: proxy authentication when the schema differs from DB_APP_USER
     echo "${DB_APP_USER}[${dbschema}]/${DB_APP_PWD}@${DB_TNS}"
   else
     echo "${DB_APP_USER}/${DB_APP_PWD}@${DB_TNS}"
+  fi
+}
+
+# Returns 0 when a schema being deployed connects with DB_APP_PWD, that is
+# when one of them has no DBFLOW_<schema>_PWD that get_connect_string uses.
+# Besides the schema folders this covers the schemas apply.sh connects to for
+# APEX, REST, changelog and release notes when they are configured.
+#########################################
+function needs_db_app_pwd() {
+  local -a targets=( "${DBFOLDERS[@]}" ${APP_SCHEMA:-} ${REST_APP_SCHEMA:-} ${CHANGELOG_SCHEMA:-} ${RELEASENOTES_SCHEMA:-} )
+  local target
+
+  # nothing known to deploy: keep asking, as before
+  [[ ${#targets[@]} -gt 0 ]] || return 0
+
+  for target in "${targets[@]}"; do
+    [[ -n $(get_schema_pwd "${target}") ]] || return 0
+  done
+  return 1
+}
+
+# Over SQLNET, asks for DB_APP_PWD (or stops in CI mode) when it is empty
+# and a schema being deployed connects with it (issue #54).
+#########################################
+function read_db_pass() {
+  if [[ "${CONN_MODE}" == "SQLNET" ]]; then
+    if [[ -n "${DB_APP_PWD:-}" ]]; then
+      timelog "Password has already been set"
+    elif ! needs_db_app_pwd; then
+      timelog "Every schema being deployed has its own DBFLOW_<schema>_PWD, DB_APP_PWD is not needed"
+    else
+      ask4pwd "Enter Password for deployment user ${DB_APP_USER} on ${DB_TNS}: " DB_APP_PWD
+      DB_APP_PWD=${pass}
+    fi
   fi
 }
 

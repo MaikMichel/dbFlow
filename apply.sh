@@ -1406,17 +1406,6 @@ function prepare_redo() {
   fi
 }
 
-function read_db_pass() {
-  if [[ "${CONN_MODE}" == "SQLNET" ]]; then
-    if [[ -z "$DB_APP_PWD" ]]; then
-      ask4pwd "Enter Password for deployment user ${DB_APP_USER} on ${DB_TNS}: " DB_APP_PWD
-      DB_APP_PWD=${pass}
-    else
-      timelog "Password has already been set"
-    fi
-  fi
-}
-
 function remove_dropped_files() {
   timelog "Check if any file should be removed ..."
   if [[ -e $remove_old_files ]]; then
