@@ -142,6 +142,22 @@ for script in apply.sh build.sh; do
 done
 
 #########################################
+# rest_compile/test_endpoints.sh: the auto-sourced apply.env follows the rule
+#########################################
+
+# stubs: the script stops at the configuration check, before any request
+stubs="$(mktemp -d "${WORK}/stubs.XXXXXX")"
+for cmd in curl jq unzip; do printf '#!/bin/sh\nexit 1\n' > "${stubs}/${cmd}"; chmod +x "${stubs}/${cmd}"; done
+
+project="$(make_project $'REST_SQL_URL=https://file/deploy\nREST_USES_OAUTH=TRUE\nREST_OAUTH_TOKEN_URL=https://file/token\nREST_OAUTH_BASIC_B64=file_b64')"
+out="$(unset REST_SQL_URL REST_USES_OAUTH REST_OAUTH_BASIC_B64; cd "${project}" && \
+  REST_OAUTH_TOKEN_URL= PATH="${stubs}:${PATH}" bash "${DBFLOW_DIR}/scripts/setup/rest_compile/test_endpoints.sh" 2>&1 </dev/null)"
+assert_contains "test_endpoints.sh: an exported empty REST_OAUTH_TOKEN_URL wins over apply.env" \
+  "FATAL: REST_OAUTH_TOKEN_URL is not set" "${out}"
+assert_contains "test_endpoints.sh: prints the variables taken from the environment" \
+  "REST_OAUTH_TOKEN_URL <- environment" "${out}"
+
+#########################################
 echo
 echo "${passes} passed, ${failures} failed"
 [[ ${failures} -eq 0 ]]

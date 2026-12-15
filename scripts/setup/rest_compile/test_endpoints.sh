@@ -54,8 +54,8 @@ if [[ -z "${REST_SQL_URL:-}" ]]; then
   _search_dir="$(pwd)"
   while [[ "${_search_dir}" != "/" ]]; do
     if [[ -f "${_search_dir}/apply.env" ]]; then
-      # shellcheck source=/dev/null
-      source "${_search_dir}/apply.env"
+      # variables already in the environment win over apply.env (lib.sh)
+      source_apply_env "${_search_dir}/apply.env"
       break
     fi
     _search_dir="$(dirname "${_search_dir}")"
