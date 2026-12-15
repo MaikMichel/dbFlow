@@ -56,7 +56,7 @@ SQLCLI=${SQLCLI:-sqlplus}
 [ ! -f ./build.env ] || source ./build.env
 
 if [[ -e ./apply.env ]]; then
-  source ./apply.env
+  source_apply_env ./apply.env
 
   validate_passes
 fi
@@ -134,7 +134,7 @@ function show_generate_summary() {
   local local_conn_mode
   # target environment
   [ ! -f ./build.env ] || source ./build.env
-  [ ! -f ./apply.env ] || source ./apply.env
+  [ ! -f ./apply.env ] || source_apply_env ./apply.env
   local_conn_mode=$(normalize_conn_mode "${CONN_MODE:-SQLNET}")
 
 

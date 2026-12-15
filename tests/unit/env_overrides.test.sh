@@ -70,6 +70,27 @@ out="$(unset DB_TNS DB_APP_PWD; in_lib "${project}" 'source_apply_env')"
 assert_not_contains "no override line when nothing came from the environment" "<- environment" "${out}"
 
 #########################################
+# dbFlow scripts: the environment is recorded before build.env is sourced
+#########################################
+
+# A project with .dbFlow, build.env ($2) and apply.env ($1). Prints its path.
+make_script_project() {
+  local project
+  project="$(make_project "$1")"
+  ln -s "${DBFLOW_DIR}" "${project}/.dbFlow"
+  printf '%s\n' "$2" > "${project}/build.env"
+  echo "${project}"
+}
+
+for script in apply.sh build.sh; do
+  project="$(make_script_project $'DB_TNS=file_tns\nSTAGE=file_stage\nDB_APP_PWD=' $'export DB_TNS=build_tns\nSTAGE=build_stage')"
+  out="$(unset DB_TNS STAGE; DB_APP_PWD=env_secret bash -c "cd '${project}' && .dbFlow/${script} --help" 2>&1 </dev/null)"
+  assert_contains "${script}: an exported variable is taken from the environment" "DB_APP_PWD <- environment" "${out}"
+  assert_not_contains "${script}: variables set by build.env are not environment values" "DB_TNS" "${out}"
+  assert_not_contains "${script}: plain build.env variables are not environment values" "STAGE" "${out}"
+done
+
+#########################################
 echo
 echo "${passes} passed, ${failures} failed"
 [[ ${failures} -eq 0 ]]

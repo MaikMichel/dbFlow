@@ -8,7 +8,7 @@ source ./.dbFlow/lib.sh
 
 # set target-env settings from file if exists
 if [[ -e ./apply.env ]]; then
-  source ./apply.env
+  source_apply_env ./apply.env
 fi
 
 # Default values

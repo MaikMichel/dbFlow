@@ -26,22 +26,23 @@ function fail_plain() {
 }
 
 function load_environment() {
-  if [[ -e ./build.env ]]; then
-    source ./build.env
-  fi
-
   if [[ ! -r ./.dbFlow/lib.sh ]]; then
     fail_plain "Missing required file ./.dbFlow/lib.sh"
   fi
 
+  # before build.env: lib.sh records the environment, see source_apply_env
   source ./.dbFlow/lib.sh
+
+  if [[ -e ./build.env ]]; then
+    source ./build.env
+  fi
 
   if [[ ! -e ./apply.env ]]; then
     echo_fatal "Missing required file ./apply.env"
     exit 2
   fi
 
-  source ./apply.env
+  source_apply_env ./apply.env
   validate_passes
 
   SQLCLI=${SQLCLI:-sqlplus}

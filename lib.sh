@@ -99,9 +99,11 @@ function source_apply_env() {
     fi
   done
 
-  if [[ -n ${names} ]]; then
-    names="${names%,}"
-    echo_info "${names# } <- environment"
+  # print the line once per run, also when apply.env is sourced again
+  names="${names%,}"
+  if [[ -n ${names} ]] && [[ ${names# } != "${DBFLOW_ENV_PRINTED:-}" ]]; then
+    DBFLOW_ENV_PRINTED="${names# }"
+    echo_info "${DBFLOW_ENV_PRINTED} <- environment"
   fi
 }
 
