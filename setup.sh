@@ -810,6 +810,50 @@ function wizard() {
   fi
 }
 
+# require_wiz_vars <name>...
+# Exits 1 and names every variable that is not set. An empty value counts as
+# set. These wiz_* variables are the public interface for generating a
+# project without the wizard (setup.sh -g <name> -w), see docs/setup.md.
+function require_wiz_vars() {
+  local name missing=()
+
+  for name in "$@"; do
+    [[ -n ${!name+x} ]] || missing+=( "${name}" )
+  done
+
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    echo_error "Not all vars set, missing: $(join_by ", " "${missing[@]}")"
+    exit 1
+  fi
+}
+
+# check_apply_wiz_vars <conn_mode> <project_mode>
+# Validates the modes and the wiz_* variables apply.env is written from.
+function check_apply_wiz_vars() {
+  local conn_mode=$1
+  local project_mode=$2
+
+  if [[ ${conn_mode} != "SQLNET" ]] && [[ ${conn_mode} != "REST" ]]; then
+    echo_error "unknown connection mode ${conn_mode}, use SQLNET or REST"
+    exit 1
+  fi
+
+  if [[ ${project_mode} != "SINGLE" ]] && [[ ${project_mode} != "MULTI" ]] && [[ ${project_mode} != "FLEX" ]]; then
+    echo_error "unknown project mode ${project_mode}, use S(INGLE), M(ULTI) or F(LEX)"
+    exit 1
+  fi
+
+  require_wiz_vars wiz_depot_path wiz_stage wiz_sqlcli wiz_logpath wiz_clear_schema_on_init
+
+  if [[ ${conn_mode} == "REST" ]]; then
+    ensure_rest_single_mode "${project_mode}"
+    require_wiz_vars wiz_rest_sql_url wiz_rest_app_schema wiz_rest_workspace \
+                     wiz_rest_oauth_token_url wiz_rest_oauth_basic_b64
+  else
+    require_wiz_vars wiz_db_tns wiz_db_app_user wiz_db_admin_user
+  fi
+}
+
 function write_apply() {
   local effective_conn_mode
   local effective_project_mode
@@ -819,33 +863,7 @@ function write_apply() {
   effective_project_mode=$(normalize_project_mode "${wiz_project_mode:-${PROJECT_MODE:-SINGLE}}")
   effective_app_id_map=${wiz_app_id_map:-$(resolve_app_id_map_default)}
 
-  if [[ -z ${wiz_depot_path+x} ]] || \
-     [[ -z ${wiz_stage+x} ]] || \
-     [[ -z ${wiz_sqlcli+x} ]] || \
-     [[ -z ${wiz_logpath+x} ]] || \
-     [[ -z ${wiz_clear_schema_on_init+x} ]]; then
-    echo_error "Not all vars set"
-    exit 1
-  fi
-
-  if [[ ${effective_conn_mode} == "REST" ]]; then
-    ensure_rest_single_mode "${effective_project_mode}"
-    if [[ -z ${wiz_rest_sql_url+x} ]] || \
-       [[ -z ${wiz_rest_app_schema+x} ]] || \
-       [[ -z ${wiz_rest_workspace+x} ]] || \
-       [[ -z ${wiz_rest_oauth_token_url+x} ]] || \
-       [[ -z ${wiz_rest_oauth_basic_b64+x} ]]; then
-      echo_error "Not all REST vars set"
-      exit 1
-    fi
-  else
-    if [[ -z ${wiz_db_tns+x} ]] || \
-       [[ -z ${wiz_db_app_user+x} ]] || \
-       [[ -z ${wiz_db_admin_user+x} ]]; then
-      echo_error "Not all SQLNET vars set"
-      exit 1
-    fi
-  fi
+  check_apply_wiz_vars "${effective_conn_mode}" "${effective_project_mode}"
 
   # apply.env
   {
@@ -929,6 +947,21 @@ function write_apply() {
 function generate() {
   local effective_conn_mode
   effective_conn_mode=$(normalize_conn_mode "${wiz_conn_mode:-${CONN_MODE:-SQLNET}}")
+
+  # validate everything before the first file is written
+  require_wiz_vars wiz_project_name wiz_project_mode wiz_build_branch wiz_create_changelogs
+  check_apply_wiz_vars "${effective_conn_mode}" "$(normalize_project_mode "${wiz_project_mode}")"
+  # S, M or F from here on, whether given as letter or word
+  wiz_project_mode=$(normalize_project_mode "${wiz_project_mode}")
+  wiz_project_mode=${wiz_project_mode:0:1}
+  # same defaults as the wizard: SINGLE uses the one schema, else <name>_app
+  if [[ -z ${wiz_chl_schema:-} ]]; then
+    if [[ ${wiz_project_mode} == "S" ]]; then
+      wiz_chl_schema=${wiz_project_name}
+    else
+      wiz_chl_schema="${wiz_project_name}_app"
+    fi
+  fi
   # SINGLE: the users script is named after DB_APP_USER, not the folder
   local single_users_file="${targetpath}/users/00_create_${wiz_db_app_user:-${wiz_project_name}}.sql"
 
@@ -962,22 +995,6 @@ function generate() {
   echo
 
 
-  if [[ -z ${wiz_project_name+x} ]] || \
-     [[ -z ${wiz_project_mode+x} ]] || \
-     [[ -z ${wiz_build_branch+x} ]] || \
-     [[ -z ${wiz_create_changelogs+x} ]] || \
-     [[ -z ${wiz_conn_mode+x} ]] || \
-     [[ -z ${wiz_depot_path+x} ]] ||\
-     [[ -z ${wiz_stage+x} ]] ||\
-     [[ -z ${wiz_sqlcli+x} ]] || \
-     [[ -z ${wiz_clear_schema_on_init+x} ]]; then
-    echo_error "Not all vars set"
-    exit 1
-  fi
-
-  if [[ ${effective_conn_mode} == "REST" ]]; then
-    ensure_rest_single_mode "${wiz_project_mode}"
-  fi
   printf "${BGRAY}... working ... ${NC}\n"
 
   # create directories :: wiz_project_mode
@@ -1430,6 +1447,9 @@ function check_params_and_run_command() {
       if [[ ${wizard_option} != "YES" ]]; then
         wizard ${pname_argument} ${envonly_option} "NO"
       fi
+      # the arguments win over the environment (wiz_project_name, env_only)
+      wiz_project_name="${pname_argument}"
+      env_only="${envonly_option}"
       generate
       exit 0
     else
