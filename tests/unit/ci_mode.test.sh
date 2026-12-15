@@ -111,6 +111,23 @@ out="$(run_bounded 10 in_lib_tty 'unset DBFLOW_JENKINS; ask4pwd "Password: " DB_
 assert_contains "ask4pwd on a terminal still reads the password" "AFTER pass=secret" "${out}"
 
 #########################################
+# ask4admin_user
+#########################################
+
+out="$(run_bounded 5 in_lib 'unset DB_ADMIN_USER; ask4admin_user; echo "AFTER user=${DB_ADMIN_USER}"' </dev/null)"
+assert_contains "ask4admin_user without a terminal names DB_ADMIN_USER" "DB_ADMIN_USER" "${out}"
+assert_not_contains "ask4admin_user without a terminal does not fall back to sys" "user=sys" "${out}"
+
+out="$(run_bounded 5 in_lib 'DB_ADMIN_USER=admin; ask4admin_user; echo "AFTER user=${DB_ADMIN_USER}"' </dev/null)"
+assert_contains "ask4admin_user keeps a given DB_ADMIN_USER in CI mode" "AFTER user=admin" "${out}"
+
+out="$(run_bounded 10 in_lib_tty 'unset DBFLOW_JENKINS DB_ADMIN_USER; ask4admin_user; echo "AFTER user=${DB_ADMIN_USER}"' '\n')"
+assert_contains "ask4admin_user on a terminal defaults to sys" "AFTER user=sys" "${out}"
+
+out="$(run_bounded 10 in_lib_tty 'unset DBFLOW_JENKINS DB_ADMIN_USER; ask4admin_user; echo "AFTER user=${DB_ADMIN_USER}"' 'admin\n')"
+assert_contains "ask4admin_user on a terminal takes the answer" "AFTER user=admin" "${out}"
+
+#########################################
 # check_remind_me
 #########################################
 

@@ -27,15 +27,7 @@ rm ${tag_name}.zip
 
 cd "tePLSQL-"${tag_name}/tePLSQL-${tag_name/v/} # remove v from tag-name
 
-if [[ -z "$DB_ADMIN_USER" ]] && is_ci_mode; then
-  echo_error "CI mode: no one can enter the admin user here. Set DB_ADMIN_USER (admin, sys, ...) in the environment or in apply.env" >&2
-  exit 1
-fi
-
-if [[ -z "$DB_ADMIN_USER" ]]; then
-  read -p "Enter username of admin user (admin, sys, ...) [sys]: " DB_ADMIN_USER
-  DB_ADMIN_USER=${DB_ADMIN_USER:-"sys"}
-fi
+ask4admin_user
 
 if [[ $(toLowerCase $DB_ADMIN_USER) != "sys" ]]; then
   DBA_OPTION=""

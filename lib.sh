@@ -64,6 +64,23 @@ function is_ci_mode() {
   [[ -n ${DBFLOW_JENKINS:-} ]] || [[ ! -t 0 ]]
 }
 
+# ask4admin_user
+# Makes sure DB_ADMIN_USER is set. When it is missing, asks for it on the
+# terminal (default sys). In CI mode it never asks: it stops the run instead.
+function ask4admin_user() {
+  if [[ -n "${DB_ADMIN_USER:-}" ]]; then
+    return 0
+  fi
+
+  if is_ci_mode; then
+    echo_error "CI mode: no one can enter the admin user here. Set DB_ADMIN_USER (admin, sys, ...) in the environment or in apply.env"
+    exit 1
+  fi
+
+  read -r -p "Enter username of admin user (admin, sys, ...) [sys]: " DB_ADMIN_USER
+  DB_ADMIN_USER=${DB_ADMIN_USER:-"sys"}
+}
+
 pass=""
 # ask4pwd <prompt> [<variable>]
 # Reads a password from the terminal into $pass. In CI mode it never reads
