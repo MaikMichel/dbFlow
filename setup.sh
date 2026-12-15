@@ -1169,13 +1169,13 @@ function generate() {
       sed "s/\^schema_name/${wiz_project_name}_app/g" .dbFlow/scripts/setup/users/01_schema.sql > "${targetpath}/users/03_create_${wiz_project_name}_app.sql"
 
       schema_file="${targetpath}/users/01_create_${wiz_project_name}_data.sql"
-      sed "s/\^wiz_db_app_user/${wiz_project_name}_depl/g" "${schema_file}" > "${schema_file}.tmp" && mv "${schema_file}.tmp" "${schema_file}"
+      rewrite_file "${schema_file}" "s/\^wiz_db_app_user/${wiz_project_name}_depl/g"
 
       schema_file="${targetpath}/users/02_create_${wiz_project_name}_logic.sql"
-      sed "s/\^wiz_db_app_user/${wiz_project_name}_depl/g" "${schema_file}" > "${schema_file}.tmp" && mv "${schema_file}.tmp" "${schema_file}"
+      rewrite_file "${schema_file}" "s/\^wiz_db_app_user/${wiz_project_name}_depl/g"
 
       schema_file="${targetpath}/users/03_create_${wiz_project_name}_app.sql"
-      sed "s/\^wiz_db_app_user/${wiz_project_name}_depl/g" "${schema_file}" > "${schema_file}.tmp" && mv "${schema_file}.tmp" "${schema_file}"
+      rewrite_file "${schema_file}" "s/\^wiz_db_app_user/${wiz_project_name}_depl/g"
 
     elif [[ $(toLowerCase "${wiz_project_mode}") == "s" ]]; then
       # SINGLE: the schema folder is only a label, so create and grant
@@ -1216,18 +1216,18 @@ function generate() {
     # workspace files
     if [[ $(toLowerCase "${wiz_project_mode}") != "f" ]]; then
       workspace_file="${targetpath}/workspaces/${wiz_project_name}/create_00_workspace.sql"
-      sed "s/\^workspace/${wiz_project_name}/g" "${workspace_file}" > "${workspace_file}.tmp" && mv "${workspace_file}.tmp" "${workspace_file}"
+      rewrite_file "${workspace_file}" "s/\^workspace/${wiz_project_name}/g"
 
       wsadmin_file="${targetpath}/workspaces/${wiz_project_name}/create_01_user_wsadmin.sql"
-      sed "s/\^workspace/${wiz_project_name}/g" "${wsadmin_file}" > "${wsadmin_file}.tmp" && mv "${wsadmin_file}.tmp" "${wsadmin_file}"
+      rewrite_file "${wsadmin_file}" "s/\^workspace/${wiz_project_name}/g"
 
       if [[ $(toLowerCase "${wiz_project_mode}") == "s" ]]; then
         # SINGLE: the workspace schema is DB_APP_USER, resolved from env.sql
-        sed "s/\^app_schema/^db_app_user/g" "${workspace_file}" > "${workspace_file}.tmp" && mv "${workspace_file}.tmp" "${workspace_file}"
-        sed "s/\^app_schema/^db_app_user/g" "${wsadmin_file}" > "${wsadmin_file}.tmp" && mv "${wsadmin_file}.tmp" "${wsadmin_file}"
+        rewrite_file "${workspace_file}" "s/\^app_schema/^db_app_user/g"
+        rewrite_file "${wsadmin_file}" "s/\^app_schema/^db_app_user/g"
       else
-        sed "s/\^app_schema/${wiz_project_name}_app/g" "${workspace_file}" > "${workspace_file}.tmp" && mv "${workspace_file}.tmp" "${workspace_file}"
-        sed "s/\^app_schema/${wiz_project_name}_app/g" "${wsadmin_file}" > "${wsadmin_file}.tmp" && mv "${wsadmin_file}.tmp" "${wsadmin_file}"
+        rewrite_file "${workspace_file}" "s/\^app_schema/${wiz_project_name}_app/g"
+        rewrite_file "${wsadmin_file}" "s/\^app_schema/${wiz_project_name}_app/g"
       fi
     fi
   fi
@@ -1317,8 +1317,8 @@ function add_workspace () {
   # loop through files and replace placeholders
   for file in "${targetpath}/workspaces/${workspace_name}"/*; do
     if [[ -f "${file}" ]]; then
-      sed "s/\^workspace/${workspace_name}/g" "${file}" > "${file}.tmp" && mv "${file}.tmp" "${file}"
-      sed "s/\^app_schema/${schema_name}/g" "${file}" > "${file}.tmp" && mv "${file}.tmp" "${file}"
+      rewrite_file "${file}" "s/\^workspace/${workspace_name}/g"
+      rewrite_file "${file}" "s/\^app_schema/${schema_name}/g"
     fi
   done
 
@@ -1344,7 +1344,7 @@ function add_schema () {
   # edit files and replace placeholders
   schema_file="${targetpath}/users/${file_count}_create_${schema_name}.sql"
   sed "s/\^schema_name/${schema_name}/g" .dbFlow/scripts/setup/users/01_schema.sql > "${schema_file}"
-  sed "s/\^wiz_db_app_user/${schema_name}_depl/g" "${schema_file}" > "${schema_file}.tmp" && mv "${schema_file}.tmp" "${schema_file}"
+  rewrite_file "${schema_file}" "s/\^wiz_db_app_user/${schema_name}_depl/g"
 
   echo_success "Schema ${schema_name} added successfully, schema creation file ${schema_file} created, you can edit or run it now"
 
