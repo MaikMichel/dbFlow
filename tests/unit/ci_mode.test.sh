@@ -111,6 +111,20 @@ out="$(run_bounded 10 in_lib_tty 'unset DBFLOW_JENKINS; ask4pwd "Password: " DB_
 assert_contains "ask4pwd on a terminal still reads the password" "AFTER pass=secret" "${out}"
 
 #########################################
+# check_remind_me
+#########################################
+
+out="$(run_bounded 5 in_lib 'REMIND_ME="drop the old view first"; check_remind_me; echo "AFTER rc=$?"' </dev/null)"
+assert_contains "REMIND_ME in CI mode continues" "AFTER rc=0" "${out}"
+assert_contains "REMIND_ME in CI mode prints the reminder" "drop the old view first" "${out}"
+
+out="$(run_bounded 10 in_lib_tty 'unset DBFLOW_JENKINS; REMIND_ME="drop the old view first"; check_remind_me; echo "AFTER rc=$?"' 'n')"
+assert_not_contains "REMIND_ME on a terminal still stops when answered n" "AFTER rc=0" "${out}"
+
+out="$(run_bounded 10 in_lib_tty 'unset DBFLOW_JENKINS; REMIND_ME="drop the old view first"; check_remind_me; echo "AFTER rc=$?"' 'y')"
+assert_contains "REMIND_ME on a terminal still continues when answered y" "AFTER rc=0" "${out}"
+
+#########################################
 echo
 echo "${passes} passed, ${failures} failed"
 [[ ${failures} -eq 0 ]]

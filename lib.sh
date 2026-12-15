@@ -704,6 +704,11 @@ function validate_passes() {
 
 function check_remind_me() {
   if [[ -n "${REMIND_ME}" ]]; then
+    if is_ci_mode; then
+      echo_warning "Remind me detected (CI mode, continuing) - ${REMIND_ME}"
+      return 0
+    fi
+
     read -r -p "$(echo -e "${BORANGE}Remind me detected${NC} - ${REMIND_ME} -> Proceed? (y/n)" ) " -n 1
 
     echo    # (optional) move to a new line
