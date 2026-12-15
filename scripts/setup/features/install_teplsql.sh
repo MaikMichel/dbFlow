@@ -66,6 +66,9 @@ if [[ "${TEPLSQL_INSTALLED}" == *"true"* ]]
 then
   if [[ $yes == "YES" ]]; then
     reinstall="Y"
+  elif is_ci_mode; then
+    echo_warning "TEPLSQL is already installed and is kept (CI mode, use -f to reinstall)"
+    reinstall="N"
   else
     read -p "$(echo -e ${BWHITE}"TEPLSQL is allready installed. Would you like to reinstall? (Y/N) [Y]: "${NC})" reinstall
     reinstall=${reinstall:-"Y"}

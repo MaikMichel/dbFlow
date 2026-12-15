@@ -191,6 +191,61 @@ out="$(run_bounded 10 run_setup -u DB_APP_PWD DB_ADMIN_USER=sys DB_ADMIN_PWD=x D
 assert_contains "setup.sh --install without DB_APP_PWD in CI mode names the variable" "DB_APP_PWD" "${out}"
 
 #########################################
+# setup features: install_{logger,tapi,teplsql,utplsql}.sh
+#########################################
+
+# A project with db/_setup/features holding a copy of the feature script.
+# Nothing is downloaded and nothing connects: curl and unzip are stubs on
+# PATH, SQLCLI is a stub that answers "true" (the feature is installed) and
+# logs every script it gets to sqlcli.log.
+FEATURE_PROJECT="${WORK}/feature_project"
+FEATURE_BIN="${WORK}/feature_bin"
+mkdir -p "${FEATURE_PROJECT}/db/_setup/features" "${FEATURE_BIN}"
+ln -s "${DBFLOW_DIR}" "${FEATURE_PROJECT}/.dbFlow"
+: > "${FEATURE_PROJECT}/build.env"
+printf 'SQLCLI=%s\n' "${FEATURE_BIN}/sqlcli" > "${FEATURE_PROJECT}/apply.env"
+cat > "${FEATURE_BIN}/sqlcli" <<STUB
+#!/usr/bin/env bash
+{ echo "sqlcli \$*"; cat; } >> "${FEATURE_PROJECT}/sqlcli.log"
+echo true
+STUB
+cat > "${FEATURE_BIN}/curl" <<'STUB'
+#!/usr/bin/env bash
+if [[ " $* " == *" -w "* ]]; then echo "https://github.com/x/y/releases/tag/v1.2.3"; exit 0; fi
+touch "$(basename "${@: -1}")"
+STUB
+printf '#!/usr/bin/env bash\nexit 0\n' > "${FEATURE_BIN}/unzip"
+chmod +x "${FEATURE_BIN}"/*
+
+# run_feature <feature> [env args...]: runs install_<feature>.sh without
+# arguments (no -f). stdin is the caller's.
+run_feature() {
+  local feature=$1; shift
+  local dir="${FEATURE_PROJECT}/db/_setup/features"
+  rm -f "${FEATURE_PROJECT}/sqlcli.log"
+  cp "${DBFLOW_DIR}/scripts/setup/features/install_${feature}.sh" "${dir}/"
+  mkdir -p "${dir}/logger" "${dir}/tapi-v1.2.3/table-api-generator-1.2.3" \
+           "${dir}/tePLSQL-v1.2.3/tePLSQL-1.2.3" "${dir}/utplsql/utPLSQL/source"
+  (cd "${dir}" && env "$@" PATH="${FEATURE_BIN}:${PATH}" bash "./install_${feature}.sh")
+}
+
+for feature in logger tapi teplsql utplsql; do
+  out="$(run_bounded 10 run_feature "${feature}" -u DBFLOW_JENKINS DB_ADMIN_USER=sys DB_ADMIN_PWD=x </dev/null)"
+  assert_contains "install_${feature}.sh in CI mode keeps an installed feature and goes on" "rc=0" "${out}"
+  assert_contains "install_${feature}.sh in CI mode says the feature is already installed and kept" "already installed" "${out}"
+  assert_not_contains "install_${feature}.sh in CI mode does not drop the installed feature" "drop user" "$(cat "${FEATURE_PROJECT}/sqlcli.log" 2>/dev/null)"
+
+  out="$(run_bounded 10 run_feature "${feature}" -u DBFLOW_JENKINS -u DB_ADMIN_USER DB_ADMIN_PWD=x </dev/null)"
+  assert_not_contains "install_${feature}.sh without DB_ADMIN_USER in CI mode exits non-zero" "rc=0" "${out}"
+  assert_contains "install_${feature}.sh without DB_ADMIN_USER in CI mode names the variable" "DB_ADMIN_USER" "${out}"
+
+  FEATURE_SNIPPET="${WORK}/feature_tty.sh"
+  printf '%s\n' "unset DBFLOW_JENKINS; $(declare -f run_feature); run_feature ${feature} DB_ADMIN_USER=sys DB_ADMIN_PWD=x" > "${FEATURE_SNIPPET}"
+  out="$(FEATURE_PROJECT="${FEATURE_PROJECT}" FEATURE_BIN="${FEATURE_BIN}" DBFLOW_DIR="${DBFLOW_DIR}" run_bounded 10 on_tty "${FEATURE_SNIPPET}" 'n\n')"
+  assert_contains "install_${feature}.sh on a terminal still asks before reinstalling" "Would you like to reinstall" "${out}"
+done
+
+#########################################
 # release.sh: the version tag exists on another commit
 #########################################
 
