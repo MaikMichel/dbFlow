@@ -36,7 +36,9 @@ The three are only used as a set, under the one tag `TEST_IMAGES_TAG`.
   arm64 (on the native `ubuntu-24.04-arm` runner), smoke-tests each arch and
   only then pushes it, and merges both
   into `TEST_IMAGES_TAG` and `latest`. It runs on `workflow_dispatch` and when
-  `versions.env`, a Dockerfile or an image script changes on `develop`.
+  `versions.env`, a Dockerfile or an image script changes on `develop`. A pull
+  request into `develop` that touches those files builds and smoke-tests both
+  archs but pushes nothing; re-run it from the PR's checks to test again.
 
 To change a version, edit `tests/versions.env` and bump `TEST_IMAGES_TAG`. If an
 image changes without a version changing, bump the `-rN` suffix of the tag. A

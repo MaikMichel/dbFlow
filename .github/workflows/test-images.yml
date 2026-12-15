@@ -1,5 +1,7 @@
 # Builds the paired test images (DB+APEX, ORDS, runner) for amd64 and arm64 and
-# publishes them to GHCR under one tag plus latest.
+# publishes them to GHCR under one tag plus latest. A pull request into develop
+# builds and smoke-tests both architectures but pushes nothing; re-run it from
+# the PR's checks to test again. Publishing happens on the push to develop.
 # See docs/adr/0006-prebuilt-paired-test-images.md. Every version, tag and
 # password comes from tests/versions.env, through tests/images/build.sh.
 name: test-images
@@ -19,13 +21,22 @@ on:
       - tests/images/**/Dockerfile
       - tests/images/**/*.sh
       - .github/workflows/test-images.yml
+  pull_request:
+    branches:
+      - develop
+    paths:
+      - tests/versions.env
+      - tests/images/**/Dockerfile
+      - tests/images/**/*.sh
+      - .github/workflows/test-images.yml
 
 permissions:
   contents: read
   packages: write
 
+# Runs on develop queue behind each other; a pull request gets its own group.
 concurrency:
-  group: test-images
+  group: test-images-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -104,11 +115,13 @@ jobs:
         run: tests/images/smoke.sh
 
       - name: Push the ${{ matrix.arch }} images
+        if: github.event_name != 'pull_request'
         run: tests/images/build.sh --push all
 
   publish:
     name: publish multi-arch tags
     needs: [check, build]
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
