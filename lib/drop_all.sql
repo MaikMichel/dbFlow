@@ -2,10 +2,14 @@ set define '^'
 set concat on
 set concat .
 set verify off
-define VERSION = '^1'
-define MODE = '^2'
 set timing on;
 set serveroutput on;
+
+-- A failing drop stops schema clearing, and with it the init deployment
+-- (ADR 0004). Objects that can't be dropped (e.g. AQ queue tables, ORA-24005)
+-- have to be removed by hand first.
+whenever sqlerror exit failure
+whenever oserror exit failure
 
 prompt dropping jobs
 Declare
