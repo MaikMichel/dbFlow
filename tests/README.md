@@ -12,6 +12,7 @@ bash tests/unit/stop_on_errors.test.sh
 bash tests/unit/env_overrides.test.sh
 bash tests/unit/generate_without_wizard.test.sh
 bash tests/unit/portability.test.sh
+bash tests/unit/rewrite_file.test.sh
 ```
 
 ## Test images
