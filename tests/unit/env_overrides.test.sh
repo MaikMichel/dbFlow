@@ -70,6 +70,30 @@ out="$(unset DB_TNS DB_APP_PWD; in_lib "${project}" 'source_apply_env')"
 assert_not_contains "no override line when nothing came from the environment" "<- environment" "${out}"
 
 #########################################
+# validate_passes
+#########################################
+
+apply_env=$'DB_TNS=file_tns\nDB_APP_PWD=file_app\nDB_ADMIN_PWD=\nDBFLOW_X_PWD=file_x'
+project="$(make_project "${apply_env}")"
+out="$(DB_APP_PWD=env_app DB_ADMIN_PWD=env_admin DBFLOW_X_PWD=env_x in_lib "${project}" \
+  'source_apply_env; validate_passes; echo "app=[${DB_APP_PWD}] admin=[${DB_ADMIN_PWD}] x=[${DBFLOW_X_PWD}]"')"
+assert_contains "validate_passes keeps the passwords from the environment" "app=[env_app] admin=[env_admin] x=[env_x]" "${out}"
+assert_eq "apply.env is unchanged after a run in which all passwords came from the environment" \
+  "${apply_env}" "$(cat "${project}/apply.env")"
+
+project="$(make_project $'DB_APP_PWD=file_app\nDB_ADMIN_PWD=file_admin')"
+(unset DB_APP_PWD DB_ADMIN_PWD; in_lib "${project}" 'source_apply_env; validate_passes' >/dev/null)
+assert_eq "validate_passes still writes back the passwords from apply.env, encoded" \
+  "DB_APP_PWD=\"!$(echo file_app | base64)\"|DB_ADMIN_PWD=\"!$(echo file_admin | base64)\"" \
+  "$(paste -sd '|' - < "${project}/apply.env")"
+
+project="$(make_project $'DB_APP_PWD=file_app\nDB_ADMIN_PWD=file_admin')"
+(unset DB_ADMIN_PWD; DB_APP_PWD=env_app in_lib "${project}" 'source_apply_env; validate_passes' >/dev/null)
+assert_eq "validate_passes writes back only the password that came from apply.env" \
+  "DB_APP_PWD=file_app|DB_ADMIN_PWD=\"!$(echo file_admin | base64)\"" \
+  "$(paste -sd '|' - < "${project}/apply.env")"
+
+#########################################
 # dbFlow scripts: the environment is recorded before build.env is sourced
 #########################################
 

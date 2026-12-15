@@ -731,8 +731,8 @@ function validate_passes() {
   if [[ $DB_APP_PWD == !* ]]; then
     DB_APP_PWD=`echo "${DB_APP_PWD:1}" | base64 --decode`
   else
-    # write back encoded
-    if [[ -n $DB_APP_PWD ]]; then
+    # write back encoded, never a value from the environment
+    if [[ -n $DB_APP_PWD ]] && ! is_from_environment DB_APP_PWD; then
       pwd_enc=`echo "${DB_APP_PWD}" | base64`
 
       sed "/^DB_APP_PWD=/s/=.*/=\"\!$pwd_enc\"/" "./apply.env" > "apply.env.tmp" && mv "apply.env.tmp" "apply.env"
@@ -743,8 +743,8 @@ function validate_passes() {
   if [[ $DB_ADMIN_PWD == !* ]]; then
     DB_ADMIN_PWD=`echo "${DB_ADMIN_PWD:1}" | base64 --decode`
   else
-    # write back encoded
-    if [[ -n $DB_ADMIN_PWD ]]; then
+    # write back encoded, never a value from the environment
+    if [[ -n $DB_ADMIN_PWD ]] && ! is_from_environment DB_ADMIN_PWD; then
       pwd_enc=`echo "${DB_ADMIN_PWD}" | base64`
 
       sed "/^DB_ADMIN_PWD=/s/=.*/=\"\!$pwd_enc\"/" "./apply.env" > "apply.env.tmp" && mv "apply.env.tmp" "apply.env"
@@ -763,8 +763,8 @@ function validate_passes() {
         eval $var="$var_content"
 
       else
-        # write back encoded
-        if [[ -n $var_content ]]; then
+        # write back encoded, never a value from the environment
+        if [[ -n $var_content ]] && ! is_from_environment "${var}"; then
           pwd_enc=`echo "${var_content}" | base64`
 
           sed "/^$var=/s/=.*/=\"\!$pwd_enc\"/" "./apply.env" > "apply.env.tmp" && mv "apply.env.tmp" "apply.env"
