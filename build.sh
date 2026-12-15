@@ -41,21 +41,15 @@ function usage() {
   exit $1
 }
 
-# set project-settings from build.env if exists
-if [[ -e ./build.env ]]; then
-  source ./build.env
-fi
-
 # get required functions and vars
 source ./.dbFlow/lib.sh
 
-
-# set target-env settings from file if exists
-# only relevant to get depot_path... this var should
+# project settings (build.env) and target-env settings (apply.env), if exist
+# apply.env is only relevant to get depot_path... this var should
 # exist in both files
-if [[ -e ./apply.env ]]; then
-  source ./apply.env
+load_project_env
 
+if [[ -e ./apply.env ]]; then
   validate_passes
 fi
 

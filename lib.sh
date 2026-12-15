@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 
-# Enable xtrace if the DEBUG environment variable is set
-if [[ ${DEBUG-} =~ ^1|yes|true$ ]]; then
+# Enable xtrace if DEBUG is set (checked again after build.env, see source_build_env)
+function enable_debug_xtrace() {
+  if [[ ${DEBUG-} =~ ^1|yes|true$ ]]; then
     set -o xtrace       # Trace the execution of the script (debug)
-fi
+  fi
+}
+enable_debug_xtrace
 
 # A better class of script...
 set -o errexit          # Exit on most errors (see the manual)
@@ -56,6 +59,146 @@ LIBSOURCED="TRUE"
 NUMBERPATTERN='^[0-9]+$'
 
 THIS_OS=$(uname)
+
+
+# Environment overrides (docs/adr/0002-environment-overrides-apply-env.md):
+# every variable that exists in the environment when a script starts wins over
+# the same variable in apply.env, even when it is empty.
+#
+# record_environment saves the names and values of all variables in the
+# environment. lib.sh calls it when it is sourced, so scripts source lib.sh
+# first and then call load_project_env: a value from build.env is not an
+# environment value. The saved values stay in this shell; only the names and
+# the owner (this process) are exported. A dbFlow script started by the owner
+# (setup.sh runs the install_*.sh scripts) reuses the names, see
+# reuse_environment, instead of taking the owner's exports for environment
+# values. A recording that does not come from the parent is stale and ignored.
+function record_environment() {
+  local name names=" "
+  unset DBFLOW_ENV_PRINTED_NAMES
+  for name in $(compgen -e); do
+    if [[ ${name} == DBFLOW_ENV_* ]]; then continue; fi
+    names="${names}${name} "
+    printf -v "DBFLOW_ENV_SAVED_${name}" '%s' "${!name}"
+  done
+  DBFLOW_ENV_NAMES=${names}
+  hand_down_environment
+}
+
+# reuse_environment: in a script started by the owner of the recording, the
+# environment values are the owner's names that are still in the environment,
+# with the values the owner handed down. The owner puts back the environment
+# value of every variable apply.env defines, so these match what the owner
+# started with, unless the owner changed them on purpose afterwards.
+function reuse_environment() {
+  local name names=" " current
+  current=" $(compgen -e | tr '\n' ' ') "
+  for name in ${DBFLOW_ENV_NAMES}; do
+    if [[ ${current} == *" ${name} "* ]]; then
+      names="${names}${name} "
+      printf -v "DBFLOW_ENV_SAVED_${name}" '%s' "${!name}"
+    fi
+  done
+  DBFLOW_ENV_NAMES=${names}
+  hand_down_environment
+}
+
+# hand_down_environment: exports the names and makes this process the owner.
+# An interactive shell that sourced lib.sh hands nothing down: what is
+# exported there later is an environment value for the next run.
+function hand_down_environment() {
+  DBFLOW_ENV_RECORDED_IN=$$
+  if [[ $- == *i* ]]; then
+    export -n DBFLOW_ENV_NAMES DBFLOW_ENV_PRINTED_NAMES 2>/dev/null
+    unset DBFLOW_ENV_OWNER_PID
+  else
+    export DBFLOW_ENV_NAMES
+    export DBFLOW_ENV_OWNER_PID=$$
+  fi
+}
+
+# is_from_environment <name>: true when <name> was in the environment at start
+function is_from_environment() {
+  [[ ${DBFLOW_ENV_NAMES:-} == *" $1 "* ]]
+}
+
+# load_project_env [dir]
+# Loads the project settings from <dir> (default .): build.env, then apply.env
+# with the environment overrides. A missing file is skipped.
+function load_project_env() {
+  local dir=${1:-.}
+
+  if [[ -e ${dir}/build.env ]]; then
+    source_build_env "${dir}/build.env"
+  fi
+
+  if [[ -e ${dir}/apply.env ]]; then
+    source_apply_env "${dir}/apply.env"
+  fi
+}
+
+# source_build_env <file>
+# Sources build.env with errexit, errtrace, pipefail and nullglob switched off
+# (a failing command in build.env does not stop the script) and restores them
+# afterwards. DEBUG set in build.env enables xtrace.
+function source_build_env() {
+  local file=$1
+  local shellopts=":${SHELLOPTS}:" nullglob_was_on=""
+  shopt -q nullglob && nullglob_was_on="yes"
+
+  set +o errexit +o errtrace +o pipefail
+  shopt -u nullglob
+
+  # shellcheck source=/dev/null
+  source "${file}"
+
+  if [[ ${shellopts} == *:errexit:* ]]; then set -o errexit; fi
+  if [[ ${shellopts} == *:errtrace:* ]]; then set -o errtrace; fi
+  if [[ ${shellopts} == *:pipefail:* ]]; then set -o pipefail; fi
+  if [[ -n ${nullglob_was_on} ]]; then shopt -s nullglob; fi
+
+  enable_debug_xtrace
+}
+
+# source_apply_env [file]
+# Sources apply.env (default ./apply.env), then puts back the environment value
+# of every variable the file defines that was in the environment at start.
+# Prints the names (never the values) of those variables in one line.
+function source_apply_env() {
+  local file=${1:-./apply.env}
+  local name saved names=""
+
+  # shellcheck source=/dev/null
+  source "${file}"
+
+  for name in $(sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' "${file}"); do
+    if is_from_environment "${name}" && [[ ${names} != *" ${name},"* ]]; then
+      saved="DBFLOW_ENV_SAVED_${name}"
+      printf -v "${name}" '%s' "${!saved}"
+      names="${names} ${name},"
+    fi
+  done
+
+  # print the line once per run, also when apply.env is sourced again or by a
+  # dbFlow script started by this one
+  names="${names%,}"
+  if [[ -n ${names} ]] && [[ ${names# } != "${DBFLOW_ENV_PRINTED_NAMES:-}" ]]; then
+    DBFLOW_ENV_PRINTED_NAMES="${names# }"
+    if [[ -n ${DBFLOW_ENV_OWNER_PID:-} ]]; then export DBFLOW_ENV_PRINTED_NAMES; fi
+    echo_info "${DBFLOW_ENV_PRINTED_NAMES} <- environment"
+  fi
+}
+
+# record once per process; reuse the recording of the parent (or of this
+# process, when the parent exec'ed this script); any other recording is stale
+if [[ ${DBFLOW_ENV_RECORDED_IN:-} != "$$" ]]; then
+  if [[ -n ${DBFLOW_ENV_NAMES+x} && -n ${DBFLOW_ENV_OWNER_PID:-} ]] \
+     && [[ ${DBFLOW_ENV_OWNER_PID} == "${PPID}" || ${DBFLOW_ENV_OWNER_PID} == "$$" ]]; then
+    reuse_environment
+  else
+    record_environment
+  fi
+fi
 
 
 # CI mode: no one is at the keyboard. On when DBFLOW_JENKINS is set or
@@ -672,50 +815,30 @@ exists_in_list() {
 }
 
 
+# decode_or_write_back_pwd <name>: a value starting with ! is base64 encoded
+# and gets decoded; any other non-empty value is written back to ./apply.env
+# encoded, unless it came from the environment.
+function decode_or_write_back_pwd() {
+  local var=$1
+  local var_content="${!var}"
+  local pwd_enc
+
+  if [[ $var_content == !* ]]; then
+    printf -v "${var}" '%s' "$(echo "${var_content:1}" | base64 --decode)"
+  elif [[ -n $var_content ]] && ! is_from_environment "${var}"; then
+    pwd_enc=$(echo "${var_content}" | base64)
+
+    sed "/^$var=/s/=.*/=\"\!$pwd_enc\"/" "./apply.env" > "apply.env.tmp" && mv "apply.env.tmp" "apply.env"
+  fi
+}
+
 function validate_passes() {
-   # decode when starting with a !
-  if [[ $DB_APP_PWD == !* ]]; then
-    DB_APP_PWD=`echo "${DB_APP_PWD:1}" | base64 --decode`
-  else
-    # write back encoded
-    if [[ -n $DB_APP_PWD ]]; then
-      pwd_enc=`echo "${DB_APP_PWD}" | base64`
+  local var
 
-      sed "/^DB_APP_PWD=/s/=.*/=\"\!$pwd_enc\"/" "./apply.env" > "apply.env.tmp" && mv "apply.env.tmp" "apply.env"
-    fi
-  fi
-
-  # decode when starting with a !
-  if [[ $DB_ADMIN_PWD == !* ]]; then
-    DB_ADMIN_PWD=`echo "${DB_ADMIN_PWD:1}" | base64 --decode`
-  else
-    # write back encoded
-    if [[ -n $DB_ADMIN_PWD ]]; then
-      pwd_enc=`echo "${DB_ADMIN_PWD}" | base64`
-
-      sed "/^DB_ADMIN_PWD=/s/=.*/=\"\!$pwd_enc\"/" "./apply.env" > "apply.env.tmp" && mv "apply.env.tmp" "apply.env"
-    fi
-  fi
-
-  # get all vars with pattern "DBFLOW_..._PWD"
-  for var in $(compgen -A variable | grep '^DBFLOW_.*_PWD$'); do
-
-      # get content of that var
-      local var_content="${!var}"
-
-      # starting with ! means it is envoded, so decode
-      if [[ $var_content == !* ]]; then
-        var_content=`echo "${var_content:1}" | base64 --decode`
-        eval $var="$var_content"
-
-      else
-        # write back encoded
-        if [[ -n $var_content ]]; then
-          pwd_enc=`echo "${var_content}" | base64`
-
-          sed "/^$var=/s/=.*/=\"\!$pwd_enc\"/" "./apply.env" > "apply.env.tmp" && mv "apply.env.tmp" "apply.env"
-        fi
-      fi
+  # DB_APP_PWD, DB_ADMIN_PWD and all vars with pattern "DBFLOW_..._PWD",
+  # but not the saved environment values of record_environment
+  for var in DB_APP_PWD DB_ADMIN_PWD $(compgen -A variable | grep '^DBFLOW_.*_PWD$' | grep -v '^DBFLOW_ENV_SAVED_'); do
+    decode_or_write_back_pwd "${var}"
   done
 }
 

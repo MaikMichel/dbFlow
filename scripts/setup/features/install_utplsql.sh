@@ -2,9 +2,8 @@
 
 source ../../../.dbFlow/lib.sh
 
-# target environment
-source ../../../build.env
-source ../../../apply.env
+# project settings and target environment
+load_project_env ../../..
 
 # ------------------------------------------------------------------- #
 echo " ============================================================================="

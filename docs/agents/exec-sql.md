@@ -27,8 +27,8 @@ Use `.dbFlow/exec-sql.sh` whenever you need to test SQL scripts, compile a packa
 
 ## Behavior
 
-- Loads `build.env`, `.dbFlow/lib.sh`, and `apply.env`.
-- Runs `validate_passes`, so encoded passwords in `apply.env` are handled exactly like in `.dbFlow/apply.sh`.
+- Loads `.dbFlow/lib.sh`, `build.env`, and `apply.env`. A variable already in the environment wins over the same variable in `apply.env`, even when it is empty; the run prints the names of those variables as `NAME, ... <- environment`.
+- Runs `validate_passes`, so encoded passwords in `apply.env` are handled exactly like in `.dbFlow/apply.sh`. A password from the environment is never written to `apply.env`.
 - Uses `get_connect_string()` from `.dbFlow/lib.sh`: proxy connections are used in `MULTI` and `FLEX` when the database user differs from the schema, and an optional `DBFLOW_<SCHEMA>_PWD` makes them connect directly as that schema. `SINGLE` always connects directly as `DB_APP_USER`; the schema folder is only a label and `DBFLOW_<SCHEMA>_PWD` is ignored.
 - In `SINGLE`, before running anything it checks `user_proxies`: if `<schema>` differs from `DB_APP_USER` (case-insensitive) and `DB_APP_USER` may still connect through to a user of that name, it stops with exit code 2 (a leftover 3.3.x proxy setup). A user named like the folder without such a grant does not stop it. Do not work around this with `DBFLOW_<SCHEMA>_PWD`; tell the user to set `DB_APP_USER` to the schema owner or switch to `PROJECT_MODE=MULTI`.
 - Supports only `CONN_MODE=SQLNET`.
