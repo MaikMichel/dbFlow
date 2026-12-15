@@ -208,6 +208,23 @@ out="$(run_bounded 10 run_setup -u DB_APP_PWD DB_ADMIN_USER=sys DB_ADMIN_PWD=x D
 assert_contains "setup.sh --install without DB_APP_PWD in CI mode names the variable" "DB_APP_PWD" "${out}"
 
 #########################################
+# setup.sh --generate: the wizard's password questions
+#########################################
+
+# The wizard's password questions are optional ("leave blank and you will be
+# asked for"). In CI mode they take that default instead of stopping the run.
+WIZARD_PROJECT="${WORK}/wizard_project"
+mkdir -p "${WIZARD_PROJECT}"
+ln -s "${DBFLOW_DIR}" "${WIZARD_PROJECT}/.dbFlow"
+run_wizard() { (cd "${WIZARD_PROJECT}" && printf '\n%.0s' {1..40} | env -u DBFLOW_JENKINS -u DB_ADMIN_PWD -u DB_APP_PWD .dbFlow/setup.sh --generate demo); }
+
+out="$(run_bounded 20 run_wizard)"
+assert_not_contains "setup.sh wizard in CI mode does not stop at the optional password questions" "no one can enter a password" "${out}"
+assert_not_contains "setup.sh wizard in CI mode never calls stty" "stty" "${out}"
+assert_contains "setup.sh wizard in CI mode writes apply.env" "yes" "$([[ -f "${WIZARD_PROJECT}/apply.env" ]] && echo yes)"
+assert_not_contains "setup.sh wizard in CI mode leaves the passwords blank" "PWD=x" "$(grep -E '^DB_(ADMIN|APP)_PWD=.' "${WIZARD_PROJECT}/apply.env" 2>/dev/null | sed 's/=.*/=x/')"
+
+#########################################
 # setup features: install_{logger,tapi,teplsql,utplsql}.sh
 #########################################
 
