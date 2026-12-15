@@ -1,6 +1,7 @@
 # Changelog
 
 ## [4.0.0 - unreleased]
+- New: CI mode: when `DBFLOW_JENKINS` is set or there is no terminal, no script waits for input. A missing password or `DB_ADMIN_USER` stops the run naming the variable, `apply.sh -s` stops before deploying, `REMIND_ME` warns and continues, `release.sh` moves an existing tag #52
 - Fix: Tables tracked by a flashback archive are dropped during schema clearing; without the FLASHBACK ARCHIVE ADMINISTER privilege clearing fails with ORA-20000 naming it #34
 
 ## [3.3.2 - 2025-06-22]

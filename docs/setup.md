@@ -184,6 +184,8 @@ $ .dbFlow/setup.sh --install
 ```
 > This will run all SQL and bash files inside the db/_setup directory.
 
+If `DB_ADMIN_USER`, `DB_ADMIN_PWD` or `DB_APP_PWD` are not set, you are asked for them. In [CI mode](deployment.md#ci-mode) (no terminal, or `DBFLOW_JENKINS` set) `--install` stops instead and names the variable to set; it never falls back to `sys`.
+
 For deployment or release purposes. This is the time to make all branches equal. So if you are on master and this your only branch, create a branch for each
 deployment stage (develop, test, ...) or if you already did that, just merge these changes into your branches.
 

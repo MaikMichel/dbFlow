@@ -320,7 +320,7 @@ Now that we have everything set up, we can simply deploy the previously deployed
 instances/prod[master]$: .dbFlow/apply.sh --init --version 1.0.0
 ```
 
-> Since we want to do an `init` here, **dbFlow** will ask you if you really want to do this, cause an `init` will **ALWAYS** make all target schemas empty (delete all objects). For a CI/CD environment you can prevent this by setting the environment variable `DBFLOW_JENKINS="YES"`.
+> Since we want to do an `init` here, **dbFlow** will ask you if you really want to do this, cause an `init` will **ALWAYS** make all target schemas empty (delete all objects). In a CI/CD environment (no terminal, or the environment variable `DBFLOW_JENKINS="YES"` set) dbFlow runs in [CI mode](deployment.md#ci-mode) and does not ask.
 
 Now you should be able to visit our ToDo Application on your target instance.
 
