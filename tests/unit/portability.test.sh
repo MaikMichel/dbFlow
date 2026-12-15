@@ -87,6 +87,32 @@ project="$(make_project 'DB_APP_PWD=???')"
 assert_eq "a password whose base64 contains / is written back encoded" \
   'DB_APP_PWD="!Pz8/Cg=="' "$(cat "${project}/apply.env")"
 
+# issue #93: base64 with / (ab?> -> YWI/Pgo=) and with + (x>>? -> eD4+Pwo=)
+# is written back, decodes on the next run, and leaves no apply.env.tmp
+for case in 'ab?>|YWI/Pgo=' 'x>>?|eD4+Pwo='; do
+  value="${case%%|*}" enc="${case#*|}"
+  project="$(make_project "DB_TNS=file_tns
+DB_APP_PWD='${value}'")"
+  (unset DB_APP_PWD; in_lib "${project}" 'source_apply_env; validate_passes' >/dev/null)
+  assert_eq "'${value}' is written back encoded as ${enc}" \
+    "DB_APP_PWD=\"!${enc}\"" "$(grep '^DB_APP_PWD=' "${project}/apply.env")"
+  out="$(unset DB_APP_PWD; in_lib "${project}" 'source_apply_env; validate_passes; printf "app=[%s]" "${DB_APP_PWD}"')"
+  assert_contains "'${value}' decodes on the next run" "app=[${value}]" "${out}"
+  assert_eq "'${value}': no apply.env.tmp is left behind" "" "$(ls "${project}" | grep 'apply.env.tmp')"
+done
+
+# a failing write (sed fails) leaves apply.env unchanged, no apply.env.tmp
+# behind, and does not stop a script running under errexit
+FAILING_SED="$(mktemp -d "${WORK}/failing_sed.XXXXXX")"
+printf '#!/bin/sh\necho "sed: simulated failure" >&2\nexit 1\n' > "${FAILING_SED}/sed"
+chmod +x "${FAILING_SED}/sed"
+project="$(make_project "DB_APP_PWD='ab?>'")"
+out="$(unset DB_APP_PWD; cd "${project}" && PATH="${FAILING_SED}:${PATH}" bash -c \
+  "source '${DBFLOW_DIR}/lib.sh'; source_apply_env; validate_passes; echo \"went on, app=[\${DB_APP_PWD}]\"" 2>&1)"
+assert_contains "a failing write does not stop a script under errexit" "went on, app=[ab?>]" "${out}"
+assert_eq "a failing write leaves apply.env unchanged" "DB_APP_PWD='ab?>'" "$(cat "${project}/apply.env")"
+assert_eq "a failing write leaves no apply.env.tmp behind" "" "$(ls "${project}" | grep 'apply.env.tmp')"
+
 #########################################
 # encode_pwd
 #########################################
