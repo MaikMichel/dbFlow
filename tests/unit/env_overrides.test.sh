@@ -69,6 +69,23 @@ project="$(make_project $'DB_TNS=file_tns\nDB_APP_PWD=file_pwd')"
 out="$(unset DB_TNS DB_APP_PWD; in_lib "${project}" 'source_apply_env')"
 assert_not_contains "no override line when nothing came from the environment" "<- environment" "${out}"
 
+# a dbFlow script started by another one (setup.sh runs install_*.sh) reuses
+# the recording of the first script: its exports are not environment values
+project="$(make_project $'DB_TNS=file_tns\nDB_APP_PWD=file_pwd\nNLS_LANG=file_nls')"
+cat > "${project}/child.sh" <<EOF
+source '${DBFLOW_DIR}/lib.sh'
+source_apply_env
+echo "child: tns=[\${DB_TNS}] pwd=[\${DB_APP_PWD}] nls=[\${NLS_LANG}]"
+EOF
+out="$(unset DB_TNS NLS_LANG; DB_APP_PWD=env_pwd in_lib "${project}" \
+  'source_apply_env; export DB_TNS=parent_tns; bash ./child.sh')"
+assert_contains "a child script takes the parent's exports from apply.env, not from the environment" \
+  "child: tns=[file_tns] pwd=[env_pwd] nls=[file_nls]" "${out}"
+assert_eq "the override line is printed once, also when a child script loads apply.env" \
+  "1" "$(grep -c '<- environment' <<< "${out}")"
+assert_not_contains "a child script does not attribute the parent's exports to the environment" "DB_TNS" "${out}"
+assert_not_contains "a child script does not attribute lib.sh's exports to the environment" "NLS_LANG" "${out}"
+
 #########################################
 # validate_passes
 #########################################

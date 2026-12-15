@@ -68,7 +68,9 @@ THIS_OS=$(uname)
 # record_environment saves the names and values of all variables in the
 # environment. lib.sh calls it once when it is sourced, so scripts source
 # lib.sh first and then call load_project_env: a value from build.env is not an
-# environment value.
+# environment value. The recording is exported, so a dbFlow script started by
+# another one (setup.sh runs the install_*.sh scripts) reuses the recording of
+# the first script instead of taking its exports for environment values.
 function record_environment() {
   local name saved
   DBFLOW_ENV_NAMES=" "
@@ -76,7 +78,9 @@ function record_environment() {
     DBFLOW_ENV_NAMES="${DBFLOW_ENV_NAMES}${name} "
     saved="DBFLOW_ENV_SAVED_${name}"
     printf -v "${saved}" '%s' "${!name}"
+    export "${saved}"
   done
+  export DBFLOW_ENV_NAMES
 }
 
 # is_from_environment <name>: true when <name> was in the environment at start
@@ -141,10 +145,11 @@ function source_apply_env() {
     fi
   done
 
-  # print the line once per run, also when apply.env is sourced again
+  # print the line once per run, also when apply.env is sourced again or by a
+  # dbFlow script started by this one
   names="${names%,}"
   if [[ -n ${names} ]] && [[ ${names# } != "${DBFLOW_ENV_PRINTED:-}" ]]; then
-    DBFLOW_ENV_PRINTED="${names# }"
+    export DBFLOW_ENV_PRINTED="${names# }"
     echo_info "${DBFLOW_ENV_PRINTED} <- environment"
   fi
 }
