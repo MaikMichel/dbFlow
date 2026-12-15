@@ -56,6 +56,7 @@ _Avoid_: Jenkins mode, batch mode, non-interactive mode
 
 **Environment override**:
 A variable that exists in the environment when a script starts and therefore wins over the same variable in `apply.env`, even when it is empty (ADR 0002). Values from `build.env` are never environment overrides. Each run names its environment overrides (`DB_TNS <- environment`), and their values are never written back to `apply.env`.
+_Avoid_: env var override, external value, CI variable
 
 ## Coding agents
 
