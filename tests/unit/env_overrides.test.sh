@@ -110,6 +110,13 @@ assert_eq "validate_passes writes back only the password that came from apply.en
   "DB_APP_PWD=file_app|DB_ADMIN_PWD=\"!$(echo file_admin | base64)\"" \
   "$(paste -sd '|' - < "${project}/apply.env")"
 
+project="$(make_project "DB_APP_PWD=\"!$(echo file_app | base64)\"
+DB_ADMIN_PWD=\"!$(echo file_admin | base64)\"
+DBFLOW_X_PWD=\"!$(echo file_x | base64)\"")"
+out="$(unset DB_APP_PWD DB_ADMIN_PWD DBFLOW_X_PWD; in_lib "${project}" \
+  'source_apply_env; validate_passes; echo "app=[${DB_APP_PWD}] admin=[${DB_ADMIN_PWD}] x=[${DBFLOW_X_PWD}]"')"
+assert_contains "validate_passes decodes the encoded passwords from apply.env" "app=[file_app] admin=[file_admin] x=[file_x]" "${out}"
+
 #########################################
 # dbFlow scripts: the environment is recorded before build.env is sourced
 #########################################

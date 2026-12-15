@@ -773,50 +773,30 @@ exists_in_list() {
 }
 
 
+# decode_or_write_back_pwd <name>: a value starting with ! is base64 encoded
+# and gets decoded; any other non-empty value is written back to ./apply.env
+# encoded, unless it came from the environment.
+function decode_or_write_back_pwd() {
+  local var=$1
+  local var_content="${!var}"
+  local pwd_enc
+
+  if [[ $var_content == !* ]]; then
+    printf -v "${var}" '%s' "$(echo "${var_content:1}" | base64 --decode)"
+  elif [[ -n $var_content ]] && ! is_from_environment "${var}"; then
+    pwd_enc=$(echo "${var_content}" | base64)
+
+    sed "/^$var=/s/=.*/=\"\!$pwd_enc\"/" "./apply.env" > "apply.env.tmp" && mv "apply.env.tmp" "apply.env"
+  fi
+}
+
 function validate_passes() {
-   # decode when starting with a !
-  if [[ $DB_APP_PWD == !* ]]; then
-    DB_APP_PWD=`echo "${DB_APP_PWD:1}" | base64 --decode`
-  else
-    # write back encoded, never a value from the environment
-    if [[ -n $DB_APP_PWD ]] && ! is_from_environment DB_APP_PWD; then
-      pwd_enc=`echo "${DB_APP_PWD}" | base64`
+  local var
 
-      sed "/^DB_APP_PWD=/s/=.*/=\"\!$pwd_enc\"/" "./apply.env" > "apply.env.tmp" && mv "apply.env.tmp" "apply.env"
-    fi
-  fi
-
-  # decode when starting with a !
-  if [[ $DB_ADMIN_PWD == !* ]]; then
-    DB_ADMIN_PWD=`echo "${DB_ADMIN_PWD:1}" | base64 --decode`
-  else
-    # write back encoded, never a value from the environment
-    if [[ -n $DB_ADMIN_PWD ]] && ! is_from_environment DB_ADMIN_PWD; then
-      pwd_enc=`echo "${DB_ADMIN_PWD}" | base64`
-
-      sed "/^DB_ADMIN_PWD=/s/=.*/=\"\!$pwd_enc\"/" "./apply.env" > "apply.env.tmp" && mv "apply.env.tmp" "apply.env"
-    fi
-  fi
-
-  # get all vars with pattern "DBFLOW_..._PWD"
-  for var in $(compgen -A variable | grep '^DBFLOW_.*_PWD$'); do
-
-      # get content of that var
-      local var_content="${!var}"
-
-      # starting with ! means it is envoded, so decode
-      if [[ $var_content == !* ]]; then
-        var_content=`echo "${var_content:1}" | base64 --decode`
-        eval $var="$var_content"
-
-      else
-        # write back encoded, never a value from the environment
-        if [[ -n $var_content ]] && ! is_from_environment "${var}"; then
-          pwd_enc=`echo "${var_content}" | base64`
-
-          sed "/^$var=/s/=.*/=\"\!$pwd_enc\"/" "./apply.env" > "apply.env.tmp" && mv "apply.env.tmp" "apply.env"
-        fi
-      fi
+  # DB_APP_PWD, DB_ADMIN_PWD and all vars with pattern "DBFLOW_..._PWD",
+  # but not the saved environment values of record_environment
+  for var in DB_APP_PWD DB_ADMIN_PWD $(compgen -A variable | grep '^DBFLOW_.*_PWD$' | grep -v '^DBFLOW_ENV_SAVED_'); do
+    decode_or_write_back_pwd "${var}"
   done
 }
 
