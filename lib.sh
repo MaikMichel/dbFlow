@@ -846,8 +846,13 @@ function decode_or_write_back_pwd() {
     pwd_enc=$(encode_pwd "${var_content}")
 
     # sed delimiter |: the base64 alphabet contains / but not |, so the
-    # encoded value can not end the s command early
-    sed "/^$var=/s|=.*|=\"\!$pwd_enc\"|" "./apply.env" > "apply.env.tmp" && mv "apply.env.tmp" "apply.env"
+    # encoded value can not end the s command early.
+    # A failing write keeps apply.env as it is, removes apply.env.tmp and
+    # only warns: the password is already in memory, the run can go on.
+    if ! { sed "/^$var=/s|=.*|=\"\!$pwd_enc\"|" "./apply.env" > "apply.env.tmp" && mv "apply.env.tmp" "apply.env"; }; then
+      rm -f "apply.env.tmp"
+      echo_warning "Could not write ${var} encoded back to apply.env, it stays in plain text"
+    fi
   fi
 }
 

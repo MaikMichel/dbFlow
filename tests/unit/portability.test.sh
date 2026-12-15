@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Unit tests for portability (issue #56,
+# Unit tests for portability (issues #56 and #93,
 # docs/adr/0003-deterministic-sort-order.md): passwords are written back to
 # apply.env as base64 without line breaks, so long passwords survive GNU
-# base64's wrapping; values written by older versions still decode; and the
+# base64's wrapping; a failing write-back leaves no apply.env.tmp behind;
+# values written by older versions still decode; and the
 # file order does not depend on the machine's locale (LC_COLLATE=C).
 # Works with GNU (Linux) and BSD (macOS) base64. No database needed.
 #
@@ -86,6 +87,43 @@ project="$(make_project 'DB_APP_PWD=???')"
 (unset DB_APP_PWD; in_lib "${project}" 'source_apply_env; validate_passes' >/dev/null)
 assert_eq "a password whose base64 contains / is written back encoded" \
   'DB_APP_PWD="!Pz8/Cg=="' "$(cat "${project}/apply.env")"
+
+# issue #93: base64 with / (ab?> -> YWI/Pgo=) and with + (x>>? -> eD4+Pwo=)
+# is written back, decodes on the next run, and leaves no apply.env.tmp
+for value in 'ab?>' 'x>>?'; do
+  if [[ ${value} == 'ab?>' ]]; then enc='YWI/Pgo='; else enc='eD4+Pwo='; fi
+  project="$(make_project "DB_TNS=file_tns
+DB_APP_PWD='${value}'")"
+  (unset DB_APP_PWD; in_lib "${project}" 'source_apply_env; validate_passes' >/dev/null)
+  assert_eq "'${value}' is written back encoded as ${enc}" \
+    "DB_APP_PWD=\"!${enc}\"" "$(grep '^DB_APP_PWD=' "${project}/apply.env")"
+  out="$(unset DB_APP_PWD; in_lib "${project}" 'source_apply_env; validate_passes; printf "app=[%s]" "${DB_APP_PWD}"')"
+  assert_contains "'${value}' decodes on the next run" "app=[${value}]" "${out}"
+  if [[ -e "${project}/apply.env.tmp" ]]; then fail "'${value}': no apply.env.tmp is left behind"; else pass "'${value}': no apply.env.tmp is left behind"; fi
+done
+
+# a failing write (sed fails) leaves apply.env unchanged, no apply.env.tmp
+# behind, and does not stop a script running under errexit.
+# The sed stub fails only on ./apply.env (the write-back), other sed calls go
+# to the real sed.
+REAL_SED="$(command -v sed)"
+FAILING_SED="$(mktemp -d "${WORK}/failing_sed.XXXXXX")"
+cat > "${FAILING_SED}/sed" <<STUB
+#!/bin/sh
+case " \$* " in
+  *" ./apply.env "*) echo "sed: simulated failure" >&2; exit 1 ;;
+esac
+exec "${REAL_SED}" "\$@"
+STUB
+chmod +x "${FAILING_SED}/sed"
+project="$(make_project "DB_APP_PWD='ab?>'")"
+# in_lib's body inlined: in_lib switches errexit off, this test needs the
+# errexit that lib.sh sets
+out="$(unset DB_APP_PWD; cd "${project}" && PATH="${FAILING_SED}:${PATH}" bash -c \
+  "source '${DBFLOW_DIR}/lib.sh'; source_apply_env; validate_passes; echo \"went on, app=[\${DB_APP_PWD}]\"" 2>&1)"
+assert_contains "a failing write does not stop a script under errexit" "went on, app=[ab?>]" "${out}"
+assert_eq "a failing write leaves apply.env unchanged" "DB_APP_PWD='ab?>'" "$(cat "${project}/apply.env")"
+if [[ -e "${project}/apply.env.tmp" ]]; then fail "a failing write leaves no apply.env.tmp behind"; else pass "a failing write leaves no apply.env.tmp behind"; fi
 
 #########################################
 # encode_pwd
