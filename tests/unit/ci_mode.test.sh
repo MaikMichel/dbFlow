@@ -195,6 +195,8 @@ assert_contains "apply.sh --init without a terminal goes on like DBFLOW_JENKINS"
 printf '%s\n' "unset DBFLOW_JENKINS; cd '${APPLY_PROJECT}' && .dbFlow/apply.sh --init --version 1.0.0" > "${APPLY_SNIPPET}"
 out="$(run_bounded 10 on_tty "${APPLY_SNIPPET}" 'n')"
 assert_contains "apply.sh --init on a terminal still asks" "Do you want to proceed" "${out}"
+assert_contains "apply.sh --init on a terminal explains CI mode" "CI mode (DBFLOW_JENKINS set or no terminal)" "${out}"
+assert_not_contains "apply.sh --init on a terminal drops the old CI/CD wording" "CI/CD not set" "${out}"
 assert_not_contains "apply.sh --init on a terminal stops when answered n" "Depotpath not defined" "${out}"
 
 #########################################

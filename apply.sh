@@ -1273,15 +1273,15 @@ function validate_init_mode() {
   if [[ "${mode}" == "init" ]]; then
     if ! is_ci_mode && [[ "${version}" != "install" ]]; then
       timelog "You are using init mode. Schema clearing is disabled unless CLEAR_SCHEMA_ON_INIT=YES is set" "${warning}"
-      timelog "If you are running dbFLow inside CI/CD you can place DBFLOW_JENKINS as environment var with any value" "${warning}"
-      read -r -p "$(echo -e "${RED}CI/CD not set${NC} - Do you want to proceed? (y/n)" ) " -n 1
+      timelog "Inside CI/CD dbFlow runs in CI mode and does not ask: set DBFLOW_JENKINS (any value) or run without a terminal" "${warning}"
+      read -r -p "$(echo -e "${RED}Not in CI mode (DBFLOW_JENKINS set or no terminal)${NC} - Do you want to proceed? (y/n)" ) " -n 1
       echo    # (optional) move to a new line
       if [[ ! $REPLY =~ ^[Yy]$ ]]
       then
           [[ "$0" = "$BASH_SOURCE" ]] && exit 1 || return 1 # handle exits from shell or function but don't exit interactive shell
       fi
     else
-      timelog "Running init in CI mode or version is install"
+      timelog "Running init without asking: CI mode (DBFLOW_JENKINS set or no terminal) or version is install"
     fi
   fi
 }
