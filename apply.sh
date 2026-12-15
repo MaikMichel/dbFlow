@@ -1475,7 +1475,12 @@ function clear_db_schemas_on_init() {
         local schema=${SCHEMAS[idx]}
         # On init mode schema content will be dropped
         timelog "DROPPING ALL OBJECTS on schema ${schema}"
-        run_sql_file "${schema}" ".dbFlow/lib/drop_all.sql" false "${full_log_file}" "${version}" "${mode}"
+        local drop_rc=0
+        run_sql_file "${schema}" ".dbFlow/lib/drop_all.sql" false || drop_rc=$?
+        if [[ ${drop_rc} -ne 0 ]]; then
+          timelog "ERROR when clearing schema ${schema}, see the output above (missing privilege or an object drop_all can't handle)" "${failure}"
+          manage_result "failure"
+        fi
         timelog "DROPPED ALL OBJECTS from schema ${schema}"
       done
     else
