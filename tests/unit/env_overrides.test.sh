@@ -205,6 +205,20 @@ for script in apply.sh build.sh; do
   out="$(unset DEBUG; bash -c "cd '${project}' && .dbFlow/${script} --help" 2>&1 </dev/null)"
   assert_contains "${script}: DEBUG in build.env enables xtrace" "XTRACE_MARKER=from_apply_env" "${out}"
 
+  # --help is parsed after validate_passes, so it runs without a database
+  apply_env=$'DB_TNS=file_tns\nDB_APP_PWD=file_app\nDB_ADMIN_PWD=\nDBFLOW_X_PWD=file_x'
+  project="$(make_script_project "${apply_env}" '')"
+  (cd "${project}" && DB_APP_PWD=env_app DB_ADMIN_PWD=env_admin DBFLOW_X_PWD=env_x \
+    bash ".dbFlow/${script}" --help >/dev/null 2>&1 </dev/null)
+  assert_eq "${script}: apply.env is unchanged after a run in which all passwords came from the environment" \
+    "${apply_env}" "$(cat "${project}/apply.env")"
+
+  project="$(make_script_project "${apply_env}" '')"
+  (cd "${project}" && unset DB_APP_PWD DB_ADMIN_PWD DBFLOW_X_PWD && \
+    bash ".dbFlow/${script}" --help >/dev/null 2>&1 </dev/null)
+  assert_contains "${script}: a run writes back the passwords from apply.env (the run reaches validate_passes)" \
+    "DB_APP_PWD=\"!$(echo file_app | base64)\"" "$(cat "${project}/apply.env")"
+
   project="$(make_script_project $'DB_TNS=file_tns' $'false\nSTAGE=build_stage')"
   out="$(bash -c "cd '${project}' && .dbFlow/${script} --help; echo \"exit=[\$?]\"" 2>&1 </dev/null)"
   assert_contains "${script}: a failing command in build.env does not stop the script" "Usage" "${out}"
