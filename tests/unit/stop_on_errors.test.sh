@@ -207,6 +207,15 @@ for sqlcode in 942 1 1536; do
     "failure" "$(cat "${project}/version.md" 2>/dev/null)"
 done
 
+project="${WORK}/hook_fails"
+WITH_HOOKS="10_app_fails 20_app_ok" make_project "${project}" SQLNET t1
+result="$(STUB_SQL_FAIL=10_app_fails run_apply "${project}")"
+assert_eq "SQLNET: a failing global hook aborts the deployment with exit 1" "1" "${result%%|*}"
+assert_not_contains "SQLNET: a failing global hook runs no install file" "init_app_1.0.0.sql" "$(cat "${WORK}/stub.log")"
+assert_contains "SQLNET: a failing global hook names the hook file" "ERROR when executing .hooks/pre/10_app_fails.sql" "${result}"
+assert_contains "SQLNET: a failing global hook records the deployment as failure" \
+  "failure" "$(cat "${project}/version.md" 2>/dev/null)"
+
 #########################################
 # REST mode
 #########################################
@@ -230,6 +239,8 @@ assert_not_contains "REST: success:false from /compile runs no further file" "ta
 assert_contains "REST: success:false from /compile prints the error" "ORA-00942: table or view does not exist" "${result}"
 assert_contains "REST: success:false from /compile records the deployment as failure" \
   "failure" "$(cat "${project}/version.md" 2>/dev/null)"
+assert_eq "REST: success:false from /compile logs exactly one failure line" \
+  "1" "$(grep -c -E 'ERROR when executing|REST execution of .* failed' <<< "${result}")"
 
 project="${WORK}/rest_clear_fails"
 make_project "${project}" REST t1

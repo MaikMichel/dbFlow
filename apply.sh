@@ -88,9 +88,13 @@ version="-"
 noextract="n"
 redolog=""
 
+# Prints the problems of a rest_compile response as matcher compatible
+# lines. $3 is the caller's verdict from rest_response_succeeded: on
+# success only compile problems are printed, no fallback error line.
 function print_rest_response_as_problem_lines() {
   local json_response="$1"
   local default_fileinfo="${2}:1:1"
+  local succeeded="${3:-false}"
 
   local color_off=""
   local color_orangeb=""
@@ -136,19 +140,13 @@ function print_rest_response_as_problem_lines() {
     return 0
   fi
 
-  local is_success="false"
-  if jq -e '(.success // false) == true' >/dev/null 2>&1 <<< "${json_response}"; then
-    is_success="true"
-  fi
-
   # 1) Primary path: parse detailed user_errors into matcher compatible lines.
   #    They come with a real error (success:false) and with compile problems
   #    (ORA-24344, success:true, entry status WARNING), see docs/adr/0004.
   #    Entries with status WARNING but without user_errors get one line
   #    from their error_message.
   local parsed_lines
-  local parse_rc=0
-  parsed_lines=$(jq -r --arg default_file "${default_fileinfo}" '
+  if ! parsed_lines=$(jq -r --arg default_file "${default_fileinfo}" '
       [ .log_results[]? |
         if ((.user_errors // []) | length) > 0 then
           .user_errors[] |
@@ -171,16 +169,13 @@ function print_rest_response_as_problem_lines() {
       ]
       | .[]
       | @tsv
-    ' <<< "${json_response}" 2>/dev/null) || parse_rc=$?
-
-  if [[ ${parse_rc} -ne 0 ]]; then
+    ' <<< "${json_response}" 2>/dev/null); then
     # Fallback: at least emit raw response so user sees the problem.
     [[ -z "${json_response}" ]] || echo "${json_response}"
     return 0
   fi
 
   if [[ -n "${parsed_lines}" ]]; then
-    REST_ERRORS_FOUND=1
     while IFS=$'\t' read -r attribute code fileinfo errtext; do
       [[ -n "${attribute}" ]] || continue
       print_problem_line "${attribute}" "${code}" "${fileinfo}" "${errtext}"
@@ -188,14 +183,13 @@ function print_rest_response_as_problem_lines() {
     return 0
   fi
 
-  [[ "${is_success}" == "false" ]] || return 0
+  [[ "${succeeded}" == "false" ]] || return 0
 
   # 2) Secondary path: fallback from top-level/log_results message
   local fallback_code
   local fallback_message
   fallback_code=$(jq -r 'if .code != null then (.code|tostring) else "ORA-ERROR" end' <<< "${json_response}" 2>/dev/null) || true
   fallback_message=$(jq -r 'first([.log_results[]?.error_message?, .cause?, .message?] | map(select(. != null and . != ""))[]) // "Compilation error"' <<< "${json_response}" 2>/dev/null) || true
-  REST_ERRORS_FOUND=1
   print_problem_line "ERROR" "${fallback_code}" "${default_fileinfo}" "${fallback_message}"
 }
 
@@ -567,18 +561,19 @@ function run_sql_file_rest() {
 
   # Print problem lines whenever there are any: real errors (success:false)
   # and compile problems (ORA-24344, success:true). Only success:true goes on.
+  # The caller logs the failure line.
+  local succeeded=false
+  if rest_response_succeeded "${curl_response}"; then
+    succeeded=true
+  fi
+
   if [[ "${curl_response}" =~ ^[[:space:]]*\{ ]]; then
-    print_rest_response_as_problem_lines "${curl_response}" "${rel_file}"
+    print_rest_response_as_problem_lines "${curl_response}" "${rel_file}" "${succeeded}"
   else
     [[ -z "${curl_response}" ]] || echo "${curl_response}"
   fi
 
-  if ! rest_response_succeeded "${curl_response}"; then
-    timelog "REST execution of ${rel_file} failed" "${failure}"
-    return 1
-  fi
-
-  return 0
+  [[ "${succeeded}" == "true" ]]
 }
 
 function run_app_import_rest() {
@@ -1451,6 +1446,7 @@ function execute_global_hook_scripts() {
           timelog "executing hook file ${runfile} in ${targetschema}"
           local sql_block
           sql_block=$(cat <<EOF
+whenever sqlerror exit failure
 define VERSION="${version}"
 define MODE="${mode}"
 
@@ -1481,9 +1477,7 @@ Prompt calling file ${runfile}
 @${runfile}
 EOF
 )
-          local hook_rc=0
-          run_sql_block "${targetschema}" "${sql_block}" false "${runfile}" || hook_rc=$?
-          if [[ ${hook_rc} -ne 0 ]]; then
+          if ! run_sql_block "${targetschema}" "${sql_block}" false "${runfile}"; then
             timelog "ERROR when executing ${runfile}" "${failure}"
             manage_result "failure"
           fi
@@ -1506,9 +1500,7 @@ function clear_db_schemas_on_init() {
         local schema=${SCHEMAS[idx]}
         # On init mode schema content will be dropped
         timelog "DROPPING ALL OBJECTS on schema ${schema}"
-        local drop_rc=0
-        run_sql_file "${schema}" ".dbFlow/lib/drop_all.sql" false || drop_rc=$?
-        if [[ ${drop_rc} -ne 0 ]]; then
+        if ! run_sql_file "${schema}" ".dbFlow/lib/drop_all.sql" false; then
           timelog "ERROR when clearing schema ${schema}, see the output above (missing privilege or an object drop_all can't handle)" "${failure}"
           manage_result "failure"
         fi
@@ -1564,14 +1556,12 @@ function install_db_schemas() {
 
         runfile=${db_install_file}
         AT_LEAST_ON_INSTALLFILE_STARTED="YES"
-        local install_rc=0
-        run_sql_file "${schema}" "${db_install_file}" true "${version}" "${mode}" || install_rc=$?
-        runfile=""
-
-        if [[ ${install_rc} -ne 0 ]]; then
+        if ! run_sql_file "${schema}" "${db_install_file}" true "${version}" "${mode}"; then
+          runfile=""
           timelog "ERROR when executing db/${schema}/${db_install_file}" "${failure}"
           manage_result "failure"
         fi
+        runfile=""
 
       else
         timelog "File db/$schema/$db_install_file does not exist"
@@ -1988,20 +1978,16 @@ end;
 
 EOF
 )
-          local import_rc=0
-          run_sql_block "${app_connection}" "${sql_block}" true || import_rc=$?
-        else
-          timelog "Installing $line using REST API Num: ${target_app_id} Workspace: ${REST_WORKSPACE} Schema: ${REST_APP_SCHEMA} Original Num: ${original_app_id}"
-          local rest_import_rc=0
-          run_app_import_rest "${REST_APP_SCHEMA}" "${REST_WORKSPACE}" "${target_app_id}" "${original_app_id}" || rest_import_rc=$?
-          if [[ ${rest_import_rc} -ne 0 ]]; then
+          if ! run_sql_block "${app_connection}" "${sql_block}" true; then
             timelog "ERROR when executing ${line}" "${failure}"
             exit 3
           fi
-        fi
-        if [[ ${CONN_MODE} == "SQLNET" && ${import_rc} -ne 0 ]]; then
-          timelog "ERROR when executing ${line}" "${failure}"
-          exit 3
+        else
+          timelog "Installing $line using REST API Num: ${target_app_id} Workspace: ${REST_WORKSPACE} Schema: ${REST_APP_SCHEMA} Original Num: ${original_app_id}"
+          if ! run_app_import_rest "${REST_APP_SCHEMA}" "${REST_WORKSPACE}" "${target_app_id}" "${original_app_id}"; then
+            timelog "ERROR when executing ${line}" "${failure}"
+            exit 3
+          fi
         fi
 
         # begin .hooks/post
