@@ -54,6 +54,9 @@ _Avoid_: reinstall, migration
 A run in which no one is at the keyboard, switched on by `DBFLOW_JENKINS` or by the absence of a terminal. In CI mode a script never waits for input: each question either takes its default or stops the run with an error. Two deliberate exceptions, decided in #52, answer their question with yes instead: an existing release tag on another commit is moved to the target branch, and `apply.sh --init` goes on without its confirm question (clearing the schemas still needs `CLEAR_SCHEMA_ON_INIT=YES`).
 _Avoid_: Jenkins mode, batch mode, non-interactive mode
 
+**Environment override**:
+A variable that exists in the environment when a script starts and therefore wins over the same variable in `apply.env`, even when it is empty (ADR 0002). Values from `build.env` are never environment overrides. Each run names its environment overrides (`DB_TNS <- environment`), and their values are never written back to `apply.env`.
+
 ## Coding agents
 
 **Agent skill**:

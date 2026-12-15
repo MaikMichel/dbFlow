@@ -185,7 +185,7 @@ $ .dbFlow/apply.sh --init --version 1.0.0
 
 !!! info "CI/CD"
 
-    All environment variables that are used in **dbFlow** by sourcing the files build.env and apply.env can also be provided from the outside, i.e. without the file system. Especially if you use tools like Jenkins and Co, you can influence the configuration of the targetstage.
+    All environment variables that are used in **dbFlow** by sourcing the files build.env and apply.env can also be provided from the outside, i.e. without the file system. Especially if you use tools like Jenkins and Co, you can influence the configuration of the targetstage. A variable in the environment wins over the same variable in `apply.env`, see [Environment overrides apply.env](#environment-overrides-applyenv).
 
 
 #### Additional arguments in init mode:
@@ -355,6 +355,14 @@ A run is in **CI mode** when no one is at the keyboard: the environment variable
 One check is not CI mode: when the depot is a git repository with a remote, `build.sh` commits and pushes the artifact to it. Only `DBFLOW_JENKINS` skips that push, with an info line saying so. Runs without a terminal but without `DBFLOW_JENKINS` (an IDE extension, a coding agent) still push.
 
 So in CI/CD, provide every value dbFlow would otherwise ask for (passwords, `DB_ADMIN_USER`, ...) as environment variables or in `apply.env`.
+
+### Environment overrides apply.env
+
+Every variable that exists in the environment when a dbFlow script starts wins over the variable of the same name in `apply.env`, **even when it is empty** ([ADR 0002](adr/0002-environment-overrides-apply-env.md)). A pipeline that exports `DB_APP_PWD` keeps its password, even if `apply.env` contains a blank `DB_APP_PWD=` line, and `export STAGE=` empties a `STAGE` set in `apply.env`.
+
+- The rule covers `apply.env` only. `build.env` is versioned project configuration and is not affected; a variable set in `build.env` does not count as an environment value.
+- Each run prints one line with the **names** (never the values) of the variables taken from the environment, e.g. `DB_TNS, DB_APP_PWD <- environment`. Without such a variable there is no line. Watch out for a variable still exported in your shell from another project (`DB_TNS`, for example): it silently changes the target, the line tells you.
+- Passwords that came from the environment are never written to `apply.env`. Only passwords from `apply.env` itself are written back obfuscated.
 
 !!! note "Not covered"
 
