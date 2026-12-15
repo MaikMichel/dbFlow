@@ -832,6 +832,23 @@ function encode_pwd() {
   printf '%s\n' "$1" | base64 | tr -d '\n'
 }
 
+# rewrite_file <file> <sed-expr>: runs sed <sed-expr> over <file> and replaces
+# <file> with the result. Only a successful sed replaces it: on failure <file>
+# stays as it is, <file>.tmp is removed and it returns non-zero, so callers
+# under errexit stop. Works with GNU and BSD sed (no sed -i).
+function rewrite_file() {
+  local file=$1
+  local expr=$2
+  local tmp_file="${file}.tmp"
+
+  if sed -e "${expr}" "${file}" > "${tmp_file}" && mv "${tmp_file}" "${file}"; then
+    return 0
+  fi
+
+  rm -f "${tmp_file}"
+  return 1
+}
+
 # decode_or_write_back_pwd <name>: a value starting with ! is base64 encoded
 # and gets decoded; any other non-empty value is written back to ./apply.env
 # encoded, unless it came from the environment.
@@ -849,8 +866,7 @@ function decode_or_write_back_pwd() {
     # encoded value can not end the s command early.
     # A failing write keeps apply.env as it is, removes apply.env.tmp and
     # only warns: the password is already in memory, the run can go on.
-    if ! { sed "/^$var=/s|=.*|=\"\!$pwd_enc\"|" "./apply.env" > "apply.env.tmp" && mv "apply.env.tmp" "apply.env"; }; then
-      rm -f "apply.env.tmp"
+    if ! rewrite_file "./apply.env" "/^$var=/s|=.*|=\"\!$pwd_enc\"|"; then
       echo_warning "Could not write ${var} encoded back to apply.env, it stays in plain text"
     fi
   fi
