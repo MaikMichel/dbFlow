@@ -344,13 +344,14 @@ A run is in **CI mode** when no one is at the keyboard: the environment variable
 |---|---|---|
 | A password is missing (`DB_APP_PWD`, `DB_ADMIN_PWD`) | asked for | stops, naming the variable to set. Passwords are never read from stdin |
 | `setup.sh --install` without `DB_ADMIN_USER` | asked for, default `sys` | stops, naming `DB_ADMIN_USER` |
+| `setup.sh --install`: a feature (logger, tapi, teplsql, utplsql) is already installed | asks to reinstall | keeps it with a warning (`-f` still reinstalls) |
 | `apply.sh -s/--stepwise` | asks before each step | stops during argument parsing, before anything is deployed |
-| `apply.sh --init` | asks to confirm | goes on |
+| `apply.sh --init` | asks to confirm | goes on, also without a terminal. Clearing the schemas still needs `CLEAR_SCHEMA_ON_INIT=YES` |
 | build and apply dbFlow versions differ | asks to proceed | goes on |
 | `REMIND_ME` is set | asks to proceed | prints the reminder as a warning and goes on |
 | `release.sh`: the version tag exists on another commit | asks to recreate the tag | moves the tag to the target branch |
 | `build.sh` on master/main | asks to commit, tag and push the version | skipped |
-| `build.sh` with a git depot | pushes the artifact to the depot | skipped |
+| `build.sh` with a git depot | pushes the artifact to the depot | skipped, with an info line saying it is skipped because of CI mode |
 
 So in CI/CD, provide every value dbFlow would otherwise ask for (passwords, `DB_ADMIN_USER`, ...) as environment variables or in `apply.env`.
 
