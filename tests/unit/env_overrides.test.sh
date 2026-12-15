@@ -112,6 +112,16 @@ for script in apply.sh build.sh; do
   assert_contains "${script}: an exported variable is taken from the environment" "DB_APP_PWD <- environment" "${out}"
   assert_not_contains "${script}: variables set by build.env are not environment values" "DB_TNS" "${out}"
   assert_not_contains "${script}: plain build.env variables are not environment values" "STAGE" "${out}"
+
+  # build.env keeps its old semantics: DEBUG there enables xtrace, and it is
+  # sourced without errexit, as before lib.sh was moved in front of it
+  project="$(make_script_project $'XTRACE_MARKER=from_apply_env' $'DEBUG=1')"
+  out="$(unset DEBUG; bash -c "cd '${project}' && .dbFlow/${script} --help" 2>&1 </dev/null)"
+  assert_contains "${script}: DEBUG in build.env enables xtrace" "XTRACE_MARKER=from_apply_env" "${out}"
+
+  project="$(make_script_project $'DB_TNS=file_tns' $'false\nSTAGE=build_stage')"
+  out="$(bash -c "cd '${project}' && .dbFlow/${script} --help; echo \"exit=[\$?]\"" 2>&1 </dev/null)"
+  assert_contains "${script}: a failing command in build.env does not stop the script" "Usage" "${out}"
 done
 
 #########################################

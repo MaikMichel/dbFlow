@@ -52,12 +52,10 @@ source ./.dbFlow/lib.sh
 # choose CLI to call
 SQLCLI=${SQLCLI:-sqlplus}
 
-# target environment
-[ ! -f ./build.env ] || source ./build.env
+# project settings (build.env) and target environment (apply.env), if exist
+load_project_env
 
 if [[ -e ./apply.env ]]; then
-  source_apply_env ./apply.env
-
   validate_passes
 fi
 
@@ -133,8 +131,7 @@ function show_generate_summary() {
   local env_only=$2
   local local_conn_mode
   # target environment
-  [ ! -f ./build.env ] || source ./build.env
-  [ ! -f ./apply.env ] || source_apply_env ./apply.env
+  load_project_env
   local_conn_mode=$(normalize_conn_mode "${CONN_MODE:-SQLNET}")
 
 

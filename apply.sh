@@ -33,18 +33,12 @@ function usage() {
 }
 
 # get required functions and vars
-# (before build.env: lib.sh records the environment, see source_apply_env)
 source ./.dbFlow/lib.sh
 
-# set project-settings from build.env if exists
-if [[ -e ./build.env ]]; then
-  source ./build.env
-fi
+# project settings (build.env) and target-env settings (apply.env), if exist
+load_project_env
 
-# set target-env settings from file if exists
 if [[ -e ./apply.env ]]; then
-  source_apply_env ./apply.env
-
   validate_passes
 fi
 

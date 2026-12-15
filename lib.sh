@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 
-# Enable xtrace if the DEBUG environment variable is set
-if [[ ${DEBUG-} =~ ^1|yes|true$ ]]; then
+# Enable xtrace if DEBUG is set (checked again after build.env, see source_build_env)
+function enable_debug_xtrace() {
+  if [[ ${DEBUG-} =~ ^1|yes|true$ ]]; then
     set -o xtrace       # Trace the execution of the script (debug)
-fi
+  fi
+}
+enable_debug_xtrace
 
 # A better class of script...
 set -o errexit          # Exit on most errors (see the manual)
@@ -64,7 +67,8 @@ THIS_OS=$(uname)
 #
 # record_environment saves the names and values of all variables in the
 # environment. lib.sh calls it once when it is sourced, so scripts source
-# lib.sh before build.env: a value from build.env is not an environment value.
+# lib.sh first and then call load_project_env: a value from build.env is not an
+# environment value.
 function record_environment() {
   local name saved
   DBFLOW_ENV_NAMES=" "
@@ -78,6 +82,44 @@ function record_environment() {
 # is_from_environment <name>: true when <name> was in the environment at start
 function is_from_environment() {
   [[ ${DBFLOW_ENV_NAMES:-} == *" $1 "* ]]
+}
+
+# load_project_env [dir]
+# Loads the project settings from <dir> (default .): build.env, then apply.env
+# with the environment overrides. A missing file is skipped.
+function load_project_env() {
+  local dir=${1:-.}
+
+  if [[ -e ${dir}/build.env ]]; then
+    source_build_env "${dir}/build.env"
+  fi
+
+  if [[ -e ${dir}/apply.env ]]; then
+    source_apply_env "${dir}/apply.env"
+  fi
+}
+
+# source_build_env [file]
+# Sources build.env (default ./build.env) the way scripts did before they
+# sourced lib.sh first: without errexit, errtrace, pipefail and nullglob, and
+# DEBUG set in build.env enables xtrace.
+function source_build_env() {
+  local file=${1:-./build.env}
+  local shellopts=":${SHELLOPTS}:" nullglob_was_on=""
+  shopt -q nullglob && nullglob_was_on="yes"
+
+  set +o errexit +o errtrace +o pipefail
+  shopt -u nullglob
+
+  # shellcheck source=/dev/null
+  source "${file}"
+
+  if [[ ${shellopts} == *:errexit:* ]]; then set -o errexit; fi
+  if [[ ${shellopts} == *:errtrace:* ]]; then set -o errtrace; fi
+  if [[ ${shellopts} == *:pipefail:* ]]; then set -o pipefail; fi
+  if [[ -n ${nullglob_was_on} ]]; then shopt -s nullglob; fi
+
+  enable_debug_xtrace
 }
 
 # source_apply_env [file]
