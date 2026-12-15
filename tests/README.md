@@ -10,6 +10,7 @@ bash tests/unit/single_db_app_user.test.sh
 bash tests/unit/test_images.test.sh
 bash tests/unit/stop_on_errors.test.sh
 bash tests/unit/env_overrides.test.sh
+bash tests/unit/skip_app_pwd_prompt.test.sh
 bash tests/unit/generate_without_wizard.test.sh
 bash tests/unit/portability.test.sh
 bash tests/unit/rewrite_file.test.sh
