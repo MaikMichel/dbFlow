@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Unit tests for CI mode (issue #52, GLOSSARY.md "CI mode"):
+# a run is in CI mode when DBFLOW_JENKINS is set or stdin is not a terminal.
+# In CI mode no script waits for input.
+# No database needed. Tests that need a terminal run under script(1).
+#
+#   bash tests/unit/ci_mode.test.sh
+
+DBFLOW_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+WORK="$(mktemp -d)"
+trap 'rm -rf "${WORK}"' EXIT
+
+failures=0
+passes=0
+
+pass() { passes=$((passes + 1)); echo "ok   - $1"; }
+fail() { failures=$((failures + 1)); echo "FAIL - $1"; if [[ -n "${2:-}" ]]; then echo "       $2"; fi; }
+
+assert_eq() {
+  local name=$1 expected=$2 actual=$3
+  if [[ "${expected}" == "${actual}" ]]; then pass "${name}"; else fail "${name}" "expected '${expected}', got '${actual}'"; fi
+}
+
+assert_contains() {
+  local name=$1 needle=$2 haystack=$3
+  if [[ "${haystack}" == *"${needle}"* ]]; then pass "${name}"; else fail "${name}" "expected to find '${needle}' in: ${haystack}"; fi
+}
+
+assert_not_contains() {
+  local name=$1 needle=$2 haystack=$3
+  if [[ "${haystack}" != *"${needle}"* ]]; then pass "${name}"; else fail "${name}" "did not expect '${needle}' in: ${haystack}"; fi
+}
+
+# Runs a command with a timeout, so a script waiting for input fails the test
+# instead of hanging it. Prints the output, then "rc=<exit code>".
+run_bounded() {
+  local secs=$1; shift
+  local out rc
+  out="$( "$@" 2>&1 & pid=$!
+          ( sleep "${secs}"; kill -9 "${pid}" 2>/dev/null ) & watcher=$!
+          wait "${pid}"; rc=$?
+          kill "${watcher}" 2>/dev/null
+          exit "${rc}" )"
+  rc=$?
+  printf '%s\nrc=%s\n' "${out}" "${rc}"
+}
+
+# Runs a snippet in a fresh bash that has sourced lib.sh in an empty project dir.
+# stdin is whatever the caller gives it.
+in_lib() {
+  local project="${WORK}/lib_project"
+  mkdir -p "${project}"
+  (cd "${project}" && bash -c "source '${DBFLOW_DIR}/lib.sh'; set +o errexit; $1" 2>&1)
+}
+
+# Same, but with stdin on a terminal (script(1) allocates a pty).
+# $2 is fed to the terminal as keyboard input.
+in_lib_tty() {
+  local project="${WORK}/lib_project"
+  mkdir -p "${project}"
+  local snippet_file
+  snippet_file="$(mktemp "${WORK}/snippet.XXXXXX")"
+  printf '%s\n' "cd '${project}' && source '${DBFLOW_DIR}/lib.sh'; set +o errexit; $1" > "${snippet_file}"
+  on_tty "${snippet_file}" "${2:-}"
+}
+
+# Runs bash <file> with stdin on a pty, typing $2 into it. Output without CRs.
+on_tty() {
+  if [[ "$(uname)" == "Darwin" ]]; then
+    { printf '%b' "${2:-}"; sleep 1; } | script -q /dev/null bash "$1" 2>&1 | tr -d '\r'
+  else
+    { printf '%b' "${2:-}"; sleep 1; } | script -qec "bash '$1'" /dev/null 2>&1 | tr -d '\r'
+  fi
+}
+
+#########################################
+# is_ci_mode
+#########################################
+
+assert_eq "is_ci_mode is on without a terminal" \
+  "CI_ON" \
+  "$(in_lib 'unset DBFLOW_JENKINS; is_ci_mode && echo CI_ON || echo CI_OFF' </dev/null)"
+
+assert_contains "is_ci_mode is on when DBFLOW_JENKINS is set, even on a terminal" \
+  "CI_ON" \
+  "$(in_lib_tty 'DBFLOW_JENKINS=1; is_ci_mode && echo CI_ON || echo CI_OFF')"
+
+assert_contains "is_ci_mode is off on a terminal without DBFLOW_JENKINS" \
+  "CI_OFF" \
+  "$(in_lib_tty 'unset DBFLOW_JENKINS; is_ci_mode && echo CI_ON || echo CI_OFF')"
+
+#########################################
+# ask4pwd
+#########################################
+
+out="$(run_bounded 5 in_lib 'ask4pwd "Password: " DB_APP_PWD; echo "AFTER rc=$? pass=${pass}"' </dev/null)"
+assert_contains "ask4pwd without a terminal stops the run" "rc=1" "${out}"
+assert_not_contains "ask4pwd without a terminal does not return to the caller" "AFTER" "${out}"
+assert_contains "ask4pwd without a terminal names the variable to set" "DB_APP_PWD" "${out}"
+assert_not_contains "ask4pwd without a terminal does not call stty" "stty" "${out}"
+
+out="$(printf 'secret\n' | run_bounded 5 in_lib 'ask4pwd "Password: " DB_ADMIN_PWD; echo "AFTER pass=${pass}"')"
+assert_not_contains "ask4pwd never reads a password from piped stdin" "pass=secret" "${out}"
+assert_contains "ask4pwd with piped stdin names the variable to set" "DB_ADMIN_PWD" "${out}"
+
+out="$(run_bounded 10 in_lib_tty 'DBFLOW_JENKINS=1; ask4pwd "Password: " DB_APP_PWD; echo "AFTER pass=${pass}"' 'secret\n')"
+assert_not_contains "ask4pwd with DBFLOW_JENKINS does not read from the terminal" "AFTER" "${out}"
+assert_contains "ask4pwd with DBFLOW_JENKINS names the variable to set" "DB_APP_PWD" "${out}"
+
+out="$(run_bounded 10 in_lib_tty 'unset DBFLOW_JENKINS; ask4pwd "Password: " DB_APP_PWD; echo "AFTER pass=${pass}"' 'secret\n')"
+assert_contains "ask4pwd on a terminal still reads the password" "AFTER pass=secret" "${out}"
+
+#########################################
+echo
+echo "${passes} passed, ${failures} failed"
+[[ ${failures} -eq 0 ]]

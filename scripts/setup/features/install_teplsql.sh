@@ -38,7 +38,7 @@ if [[ $(toLowerCase $DB_ADMIN_USER) != "sys" ]]; then
 fi
 
 if [[ -z "$DB_ADMIN_PWD" ]]; then
-  ask4pwd "Enter password für user ${DB_ADMIN_USER}: "
+  ask4pwd "Enter password für user ${DB_ADMIN_USER}: " DB_ADMIN_PWD
   DB_ADMIN_PWD=${pass}
 fi
 
