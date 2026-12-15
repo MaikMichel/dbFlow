@@ -48,15 +48,16 @@ already exists on GHCR, unless it is run by hand with the `force` input.
 The ORDS image expects the DB at `db:1521/FREEPDB1`: the harness's
 `compose.yml` (#70) will read `versions.env` and must name its DB service `db`.
 
-#### Making the packages public (one-time, manual)
+#### Package visibility
 
 The harness and CI pull the images without logging in, so the three GHCR
-packages must be public. The workflow's `GITHUB_TOKEN` can push them but cannot
-change their visibility, and a new package starts private. After the first
-successful run, a repository owner opens each of `dbflow-test-db`,
-`dbflow-test-ords` and `dbflow-test-runner` under the owner's GitHub
-**Packages**, goes to **Package settings → Danger Zone → Change visibility**
-and sets it to **Public**. This is needed once per package; later pushes keep
+packages must be public. The first run published `dbflow-test-db`,
+`dbflow-test-ords` and `dbflow-test-runner` already public: they took the
+visibility of this public repository. Check with an anonymous pull
+(`docker logout ghcr.io`, then `docker pull`). If a package ever shows up
+private, the workflow's `GITHUB_TOKEN` cannot change that: a repository owner
+opens it under the owner's GitHub **Packages**, goes to **Package settings →
+Danger Zone → Change visibility** and sets it to **Public**. Later pushes keep
 the visibility.
 
 ### Passwords
