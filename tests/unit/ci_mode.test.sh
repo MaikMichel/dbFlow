@@ -37,7 +37,7 @@ run_bounded() {
   local secs=$1; shift
   local out rc
   out="$( "$@" 2>&1 & pid=$!
-          ( sleep "${secs}"; kill -9 "${pid}" 2>/dev/null ) & watcher=$!
+          ( sleep "${secs}"; kill -9 "${pid}" ) >/dev/null 2>&1 & watcher=$!
           wait "${pid}"; rc=$?
           kill "${watcher}" 2>/dev/null
           exit "${rc}" )"
@@ -164,6 +164,31 @@ printf '%s\n' "unset DBFLOW_JENKINS; cd '${APPLY_PROJECT}' && .dbFlow/apply.sh -
 out="$(run_bounded 10 on_tty "${APPLY_SNIPPET}" 'n')"
 assert_contains "apply.sh --init on a terminal still asks" "Do you want to proceed" "${out}"
 assert_not_contains "apply.sh --init on a terminal stops when answered n" "Depotpath not defined" "${out}"
+
+#########################################
+# setup.sh --install
+#########################################
+
+# A generated project only needs db/_setup for --install to get as far as
+# the questions. Nothing connects: the run must stop before check_admin_connection.
+SETUP_PROJECT="${WORK}/setup_project"
+mkdir -p "${SETUP_PROJECT}/db/_setup"
+ln -s "${DBFLOW_DIR}" "${SETUP_PROJECT}/.dbFlow"
+
+run_setup() { (cd "${SETUP_PROJECT}" && env "$@" .dbFlow/setup.sh --install); }
+
+out="$(run_bounded 10 run_setup -u DB_ADMIN_USER -u DB_ADMIN_PWD DB_TNS=db:1521/pdb </dev/null)"
+assert_not_contains "setup.sh --install without DB_ADMIN_USER in CI mode exits non-zero" "rc=0" "${out}"
+assert_contains "setup.sh --install without DB_ADMIN_USER in CI mode names the variable" "DB_ADMIN_USER" "${out}"
+assert_not_contains "setup.sh --install in CI mode does not fall back to sys" "user sys" "${out}"
+
+out="$(run_bounded 10 run_setup -u DB_ADMIN_PWD DB_ADMIN_USER=sys DB_TNS=db:1521/pdb </dev/null)"
+assert_not_contains "setup.sh --install without DB_ADMIN_PWD in CI mode exits non-zero" "rc=0" "${out}"
+assert_contains "setup.sh --install without DB_ADMIN_PWD in CI mode names the variable" "DB_ADMIN_PWD" "${out}"
+assert_not_contains "setup.sh --install in CI mode never calls stty" "stty" "${out}"
+
+out="$(run_bounded 10 run_setup -u DB_APP_PWD DB_ADMIN_USER=sys DB_ADMIN_PWD=x DB_APP_USER=app DB_TNS=db:1521/pdb </dev/null)"
+assert_contains "setup.sh --install without DB_APP_PWD in CI mode names the variable" "DB_APP_PWD" "${out}"
 
 #########################################
 echo

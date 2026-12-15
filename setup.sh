@@ -415,6 +415,11 @@ function install() {
     echo_warning "Force option detected!"
   fi
 
+  if [[ -z "$DB_ADMIN_USER" ]] && is_ci_mode; then
+    echo_error "CI mode: no one can enter the admin user here. Set DB_ADMIN_USER (admin, sys, ...) in the environment or in apply.env" >&2
+    exit 1
+  fi
+
   if [[ -z "$DB_ADMIN_USER" ]]; then
     read -r -p "Enter username of admin user (admin, sys, ...) [sys]: " DB_ADMIN_USER
     DB_ADMIN_USER=${DB_ADMIN_USER:-"sys"}
