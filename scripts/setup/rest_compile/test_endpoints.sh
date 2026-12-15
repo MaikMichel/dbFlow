@@ -24,8 +24,10 @@
 #   TEST_TABLE_NAME    existing table name for a targeted DDL export
 #
 # Usage:
-#   ./test_endpoints.sh                       (auto-detects apply.env)
-#   source apply.env && ./test_endpoints.sh   (explicit)
+#   ./test_endpoints.sh      (loads the nearest apply.env itself)
+#   REST_SQL_URL=... REST_OAUTH_TOKEN_URL=... REST_OAUTH_BASIC_B64=... ./test_endpoints.sh
+#                            (exported variables win over apply.env; with
+#                            REST_SQL_URL set, apply.env is not loaded)
 #
 # All tests are non-destructive: nothing is imported, removed or changed.
 # POST /compile only executes harmless anonymous blocks (begin null; end;,
@@ -89,7 +91,7 @@ REST_USES_OAUTH="${REST_USES_OAUTH:-TRUE}"
 
 if [[ -z "${REST_SQL_URL:-}" ]]; then
   echo "FATAL: REST_SQL_URL is not set — place an apply.env in your project root" >&2
-  echo "       or run: source apply.env && $0" >&2
+  echo "       (this script loads it itself) or export REST_SQL_URL before running $0" >&2
   exit 2
 fi
 

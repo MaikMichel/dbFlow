@@ -71,9 +71,10 @@ Upgrading is done by re-running `install.sql` in the target schema (all objects 
 It requires `curl`, `jq`, and `unzip`, plus the three connection variables printed by `rest_compile_api_client.sql`:
 
 ```bash
-source apply.env   # provides REST_SQL_URL, REST_OAUTH_TOKEN_URL, REST_OAUTH_BASIC_B64
-./test_endpoints.sh
+./test_endpoints.sh   # loads REST_SQL_URL, REST_OAUTH_TOKEN_URL, REST_OAUTH_BASIC_B64 from apply.env
 ```
+
+The script looks for the nearest `apply.env` in the current folder and its parents and loads it itself. Variables already exported in the environment win over the same variable in `apply.env`; when `REST_SQL_URL` is exported, `apply.env` is not loaded at all.
 
 Tests for the export endpoints need existing objects to export. They are skipped unless the corresponding fixture variables are set:
 
