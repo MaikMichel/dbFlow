@@ -244,19 +244,27 @@ function remove2envsql() {
   rm -f "${basepath}/${targetpath}/env.sql"
 }
 
+# normalize_conn_mode <mode>
+# Prints SQLNET or REST (any case in, empty means CONN_MODE, else SQLNET).
+# Prints nothing for an unknown mode: the one list of valid connection modes.
 function normalize_conn_mode() {
   local raw_mode=${1:-"${CONN_MODE:-SQLNET}"}
 
   raw_mode=$(echo "${raw_mode}" | tr '[:lower:]' '[:upper:]')
-  raw_mode=${raw_mode:-"SQLNET"}
 
-  echo "${raw_mode}"
+  case "${raw_mode}" in
+    "SQLNET"|"REST")
+      echo "${raw_mode}"
+      ;;
+  esac
 }
 
+# normalize_project_mode <mode>
+# Prints SINGLE, MULTI or FLEX for S, M, F or the word (any case).
+# Prints nothing for an unknown or empty mode: the one list of valid project modes.
 function normalize_project_mode() {
-  local raw_mode=${1:-"${PROJECT_MODE:-SINGLE}"}
-
-  raw_mode=$(echo "${raw_mode}" | tr '[:lower:]' '[:upper:]')
+  local raw_mode
+  raw_mode=$(echo "${1}" | tr '[:lower:]' '[:upper:]')
 
   case "${raw_mode}" in
     "S"|"SINGLE")
@@ -268,10 +276,18 @@ function normalize_project_mode() {
     "F"|"FLEX")
       echo "FLEX"
       ;;
-    *)
-      echo "${raw_mode}"
-      ;;
   esac
+}
+
+# default_changelog_schema <project_mode> <project_name>
+# The schema changelogs are processed with when none is given:
+# SINGLE uses the one schema, MULTI and FLEX use <project_name>_app.
+function default_changelog_schema() {
+  if [[ $(toLowerCase "${1:0:1}") == "s" ]]; then
+    echo "${2}"
+  else
+    echo "${2}_app"
+  fi
 }
 
 function normalize_yes_no() {
@@ -367,11 +383,14 @@ function resolve_rest_url_prefix_default() {
   echo ""
 }
 
+# ensure_rest_single_mode <project_mode> [<conn_mode>]
+# Without a conn_mode it is taken from wiz_conn_mode, CONN_MODE or SQLNET.
 function ensure_rest_single_mode() {
-  local effective_project_mode
-  effective_project_mode=$(normalize_project_mode "${1}")
+  local effective_project_mode effective_conn_mode
+  effective_project_mode=$(normalize_project_mode "${1:-${PROJECT_MODE:-SINGLE}}")
+  effective_conn_mode=${2:-$(normalize_conn_mode "${wiz_conn_mode:-${CONN_MODE:-SQLNET}}")}
 
-  if [[ $(normalize_conn_mode "${wiz_conn_mode:-${CONN_MODE:-SQLNET}}") == "REST" ]] && [[ ${effective_project_mode} != "SINGLE" ]]; then
+  if [[ ${effective_conn_mode} == "REST" ]] && [[ ${effective_project_mode} != "SINGLE" ]]; then
     echo_error "CONN_MODE=REST is only supported when PROJECT_MODE=SINGLE"
     exit 1
   fi
@@ -649,7 +668,7 @@ function wizard() {
   read -r -p "$(printf "Which connection mode should be used? ${BUNLINE}SQLNET${NC} or ${BUNLINE}REST${NC} [${BGRAY}${local_conn_mode}${NC}]: ")" wiz_conn_mode
   wiz_conn_mode=$(normalize_conn_mode "${wiz_conn_mode:-${local_conn_mode}}")
 
-  if [[ ${wiz_conn_mode} != "SQLNET" ]] && [[ ${wiz_conn_mode} != "REST" ]]; then
+  if [[ -z ${wiz_conn_mode} ]]; then
     echo_error "CONN_MODE must be SQLNET or REST"
     exit 1
   fi
@@ -679,13 +698,13 @@ function wizard() {
     if [[ $(toLowerCase "${wiz_create_changelogs:-${local_gen_chlog_yn}}") == "y" ]]; then
       if [[ $(toLowerCase "${wiz_project_mode}") == "s" ]]; then
         # when SingleSchema then there is only one possibility
-        wiz_chl_schema=${wiz_project_name}
+        wiz_chl_schema=$(default_changelog_schema "${wiz_project_mode}" "${wiz_project_name}")
       elif [[ $(toLowerCase "${wiz_project_mode}") == "f" ]]; then
-        local_default_chlog_schema=${CHANGELOG_SCHEMA:-"${wiz_project_name}_app"}
+        local_default_chlog_schema=${CHANGELOG_SCHEMA:-$(default_changelog_schema "${wiz_project_mode}" "${wiz_project_name}")}
         read -r -p "$(printf "What is the schema name the changelog is processed with [${BGRAY}${local_default_chlog_schema}${NC}]: ")" wiz_chl_schema
         wiz_chl_schema=${wiz_chl_schema:-"${local_default_chlog_schema}"}
       elif [[ $(toLowerCase "${wiz_project_mode}") == "m" ]]; then
-        local_default_chlog_schema=${CHANGELOG_SCHEMA:-"${wiz_project_name}_app"}
+        local_default_chlog_schema=${CHANGELOG_SCHEMA:-$(default_changelog_schema "${wiz_project_mode}" "${wiz_project_name}")}
         read -r -p "$(printf "What is the schema the changelog is processed with (${BUNLINE}${wiz_project_name}_data${NC}, ${BUNLINE}${wiz_project_name}_logic${NC}, ${BUNLINE}${wiz_project_name}_app${NC}) [${BGRAY}${local_default_chlog_schema}${NC}]: ")" wiz_chl_schema
         wiz_chl_schema=${wiz_chl_schema:-"${local_default_chlog_schema}"}
       fi
@@ -810,42 +829,64 @@ function wizard() {
   fi
 }
 
-function write_apply() {
-  local effective_conn_mode
-  local effective_project_mode
-  local effective_app_id_map
+# require_wiz_vars <name>...
+# Exits 1 and names every variable that is not set. An empty value counts as
+# set. These wiz_* variables are the public interface for generating a
+# project without the wizard (setup.sh -g <name> -w), see docs/setup.md.
+function require_wiz_vars() {
+  local name missing=()
 
-  effective_conn_mode=$(normalize_conn_mode "${wiz_conn_mode:-${CONN_MODE:-SQLNET}}")
-  effective_project_mode=$(normalize_project_mode "${wiz_project_mode:-${PROJECT_MODE:-SINGLE}}")
-  effective_app_id_map=${wiz_app_id_map:-$(resolve_app_id_map_default)}
+  for name in "$@"; do
+    [[ -n ${!name+x} ]] || missing+=( "${name}" )
+  done
 
-  if [[ -z ${wiz_depot_path+x} ]] || \
-     [[ -z ${wiz_stage+x} ]] || \
-     [[ -z ${wiz_sqlcli+x} ]] || \
-     [[ -z ${wiz_logpath+x} ]] || \
-     [[ -z ${wiz_clear_schema_on_init+x} ]]; then
-    echo_error "Not all vars set"
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    echo_error "Not all vars set, missing: $(join_by ", " "${missing[@]}")"
+    exit 1
+  fi
+}
+
+# check_apply_wiz_vars <conn_mode> <project_mode>
+# Validates the modes and the wiz_* variables apply.env is written from.
+# The modes as normalize_conn_mode and normalize_project_mode print them:
+# empty means unknown.
+function check_apply_wiz_vars() {
+  local conn_mode=$1
+  local project_mode=$2
+
+  if [[ -z ${conn_mode} ]]; then
+    echo_error "unknown connection mode, use SQLNET or REST"
     exit 1
   fi
 
-  if [[ ${effective_conn_mode} == "REST" ]]; then
-    ensure_rest_single_mode "${effective_project_mode}"
-    if [[ -z ${wiz_rest_sql_url+x} ]] || \
-       [[ -z ${wiz_rest_app_schema+x} ]] || \
-       [[ -z ${wiz_rest_workspace+x} ]] || \
-       [[ -z ${wiz_rest_oauth_token_url+x} ]] || \
-       [[ -z ${wiz_rest_oauth_basic_b64+x} ]]; then
-      echo_error "Not all REST vars set"
-      exit 1
-    fi
-  else
-    if [[ -z ${wiz_db_tns+x} ]] || \
-       [[ -z ${wiz_db_app_user+x} ]] || \
-       [[ -z ${wiz_db_admin_user+x} ]]; then
-      echo_error "Not all SQLNET vars set"
-      exit 1
-    fi
+  if [[ -z ${project_mode} ]]; then
+    echo_error "unknown or empty project mode, use S(INGLE), M(ULTI) or F(LEX)"
+    exit 1
   fi
+
+  require_wiz_vars wiz_depot_path wiz_stage wiz_sqlcli wiz_logpath wiz_clear_schema_on_init
+
+  if [[ ${conn_mode} == "REST" ]]; then
+    ensure_rest_single_mode "${project_mode}" "${conn_mode}"
+    require_wiz_vars wiz_rest_sql_url wiz_rest_app_schema wiz_rest_workspace \
+                     wiz_rest_oauth_token_url wiz_rest_oauth_basic_b64
+  else
+    require_wiz_vars wiz_db_tns wiz_db_app_user wiz_db_admin_user
+  fi
+}
+
+# write_apply [<conn_mode>]
+# Without an argument (setup.sh -a) the modes are resolved and validated here.
+# generate passes the connection mode it has already validated.
+function write_apply() {
+  local effective_conn_mode=${1:-}
+  local effective_app_id_map
+
+  if [[ -z ${effective_conn_mode} ]]; then
+    effective_conn_mode=$(normalize_conn_mode "${wiz_conn_mode:-${CONN_MODE:-SQLNET}}")
+    check_apply_wiz_vars "${effective_conn_mode}" "$(normalize_project_mode "${wiz_project_mode:-${PROJECT_MODE:-SINGLE}}")"
+  fi
+  effective_app_id_map=${wiz_app_id_map:-$(resolve_app_id_map_default)}
 
   # apply.env
   {
@@ -880,7 +921,7 @@ function write_apply() {
       echo "# Deployment User"
       echo "DB_APP_USER=${wiz_db_app_user}"
       if [[ ${wiz_db_app_pwd} != "" ]]; then
-        wiz_db_app_pwd=`echo "${wiz_db_app_pwd}" | base64`
+        wiz_db_app_pwd=$(encode_pwd "${wiz_db_app_pwd}")
         echo "DB_APP_PWD=\"!${wiz_db_app_pwd}\""
       else
         echo "DB_APP_PWD="
@@ -889,7 +930,7 @@ function write_apply() {
       echo "# SYS/ADMIN Pass"
       echo "DB_ADMIN_USER=${wiz_db_admin_user}"
       if [[ ${wiz_db_admin_pwd} != "" ]]; then
-        wiz_db_admin_pwd=`echo "${wiz_db_admin_pwd}" | base64`
+        wiz_db_admin_pwd=$(encode_pwd "${wiz_db_admin_pwd}")
         echo "DB_ADMIN_PWD=\"!${wiz_db_admin_pwd}\""
       else
         echo "DB_ADMIN_PWD="
@@ -927,8 +968,16 @@ function write_apply() {
 }
 
 function generate() {
-  local effective_conn_mode
+  local effective_conn_mode effective_project_mode
   effective_conn_mode=$(normalize_conn_mode "${wiz_conn_mode:-${CONN_MODE:-SQLNET}}")
+
+  # validate everything before the first file is written
+  require_wiz_vars wiz_project_mode wiz_build_branch wiz_create_changelogs
+  effective_project_mode=$(normalize_project_mode "${wiz_project_mode}")
+  check_apply_wiz_vars "${effective_conn_mode}" "${effective_project_mode}"
+  # S, M or F from here on, whether given as letter or word
+  wiz_project_mode=${effective_project_mode:0:1}
+  wiz_chl_schema=${wiz_chl_schema:-$(default_changelog_schema "${wiz_project_mode}" "${wiz_project_name}")}
   # SINGLE: the users script is named after DB_APP_USER, not the folder
   local single_users_file="${targetpath}/users/00_create_${wiz_db_app_user:-${wiz_project_name}}.sql"
 
@@ -962,22 +1011,6 @@ function generate() {
   echo
 
 
-  if [[ -z ${wiz_project_name+x} ]] || \
-     [[ -z ${wiz_project_mode+x} ]] || \
-     [[ -z ${wiz_build_branch+x} ]] || \
-     [[ -z ${wiz_create_changelogs+x} ]] || \
-     [[ -z ${wiz_conn_mode+x} ]] || \
-     [[ -z ${wiz_depot_path+x} ]] ||\
-     [[ -z ${wiz_stage+x} ]] ||\
-     [[ -z ${wiz_sqlcli+x} ]] || \
-     [[ -z ${wiz_clear_schema_on_init+x} ]]; then
-    echo_error "Not all vars set"
-    exit 1
-  fi
-
-  if [[ ${effective_conn_mode} == "REST" ]]; then
-    ensure_rest_single_mode "${wiz_project_mode}"
-  fi
   printf "${BGRAY}... working ... ${NC}\n"
 
   # create directories :: wiz_project_mode
@@ -1079,7 +1112,7 @@ function generate() {
     echo ""
   } > build.env
 
-  write_apply
+  write_apply "${effective_conn_mode}"
 
   if [[ ${effective_conn_mode} == "REST" ]]; then
     copy_rest_compile_setup_files
@@ -1135,14 +1168,11 @@ function generate() {
       sed "s/\^schema_name/${wiz_project_name}_logic/g" .dbFlow/scripts/setup/users/01_schema.sql > "${targetpath}/users/02_create_${wiz_project_name}_logic.sql"
       sed "s/\^schema_name/${wiz_project_name}_app/g" .dbFlow/scripts/setup/users/01_schema.sql > "${targetpath}/users/03_create_${wiz_project_name}_app.sql"
 
-      schema_file="${targetpath}/users/01_create_${wiz_project_name}_data.sql"
-      sed "s/\^wiz_db_app_user/${wiz_project_name}_depl/g" "${schema_file}" > "${schema_file}.tmp" && mv "${schema_file}.tmp" "${schema_file}"
-
-      schema_file="${targetpath}/users/02_create_${wiz_project_name}_logic.sql"
-      sed "s/\^wiz_db_app_user/${wiz_project_name}_depl/g" "${schema_file}" > "${schema_file}.tmp" && mv "${schema_file}.tmp" "${schema_file}"
-
-      schema_file="${targetpath}/users/03_create_${wiz_project_name}_app.sql"
-      sed "s/\^wiz_db_app_user/${wiz_project_name}_depl/g" "${schema_file}" > "${schema_file}.tmp" && mv "${schema_file}.tmp" "${schema_file}"
+      for schema_file in 01_create_${wiz_project_name}_data.sql \
+                         02_create_${wiz_project_name}_logic.sql \
+                         03_create_${wiz_project_name}_app.sql; do
+        rewrite_file "${targetpath}/users/${schema_file}" "s/\^wiz_db_app_user/${wiz_project_name}_depl/g"
+      done
 
     elif [[ $(toLowerCase "${wiz_project_mode}") == "s" ]]; then
       # SINGLE: the schema folder is only a label, so create and grant
@@ -1182,20 +1212,17 @@ function generate() {
 
     # workspace files
     if [[ $(toLowerCase "${wiz_project_mode}") != "f" ]]; then
-      workspace_file="${targetpath}/workspaces/${wiz_project_name}/create_00_workspace.sql"
-      sed "s/\^workspace/${wiz_project_name}/g" "${workspace_file}" > "${workspace_file}.tmp" && mv "${workspace_file}.tmp" "${workspace_file}"
-
-      wsadmin_file="${targetpath}/workspaces/${wiz_project_name}/create_01_user_wsadmin.sql"
-      sed "s/\^workspace/${wiz_project_name}/g" "${wsadmin_file}" > "${wsadmin_file}.tmp" && mv "${wsadmin_file}.tmp" "${wsadmin_file}"
-
+      local ws_app_schema="${wiz_project_name}_app"
       if [[ $(toLowerCase "${wiz_project_mode}") == "s" ]]; then
         # SINGLE: the workspace schema is DB_APP_USER, resolved from env.sql
-        sed "s/\^app_schema/^db_app_user/g" "${workspace_file}" > "${workspace_file}.tmp" && mv "${workspace_file}.tmp" "${workspace_file}"
-        sed "s/\^app_schema/^db_app_user/g" "${wsadmin_file}" > "${wsadmin_file}.tmp" && mv "${wsadmin_file}.tmp" "${wsadmin_file}"
-      else
-        sed "s/\^app_schema/${wiz_project_name}_app/g" "${workspace_file}" > "${workspace_file}.tmp" && mv "${workspace_file}.tmp" "${workspace_file}"
-        sed "s/\^app_schema/${wiz_project_name}_app/g" "${wsadmin_file}" > "${wsadmin_file}.tmp" && mv "${wsadmin_file}.tmp" "${wsadmin_file}"
+        ws_app_schema="^db_app_user"
       fi
+
+      # one rewrite per file, so a failure never leaves it half rewritten
+      for ws_file in create_00_workspace.sql create_01_user_wsadmin.sql; do
+        rewrite_file "${targetpath}/workspaces/${wiz_project_name}/${ws_file}" \
+          "s/\^workspace/${wiz_project_name}/g;s/\^app_schema/${ws_app_schema}/g"
+      done
     fi
   fi
 
@@ -1239,6 +1266,19 @@ EOF
 
 }
 
+# check_name <kind> <name>: exits 4 unless <name> is a valid schema name: a
+# letter, then letters, digits or _. Names become folder names and go into sed
+# replacements (rewrite_file), so /, & or \ must not get through (#98).
+function check_name() {
+  local kind=$1
+  local name=$2
+
+  if [[ ! "${name}" =~ ^[a-zA-Z][a-zA-Z0-9_]*$ ]]; then
+    printf "${RED}Invalid %s name '%s'! Use only letters, digits and _, starting with a letter.${NC}\n" "${kind}" "${name}" 1>&2
+    exit 4
+  fi
+}
+
 function add_workspace () {
   local workspace_name=${1}
 
@@ -1269,6 +1309,10 @@ function add_workspace () {
     done
   fi
 
+  # the folder name is the schema that replaces ^app_schema
+  schema_name=$(basename "${chosen_folder}")
+  check_name "schema" "${schema_name}"
+
   # add workspace folder to chosen folder
   mkdir -p "${chosen_folder}/${workspace_name}"
 
@@ -1280,12 +1324,10 @@ function add_workspace () {
   printf "see folder: ${BORANGE}${targetpath}/workspaces/${workspace_name}${NC}\n"
   ls -la "${targetpath}/workspaces/${workspace_name}"
 
-  schema_name=$(basename "${chosen_folder}")
   # loop through files and replace placeholders
   for file in "${targetpath}/workspaces/${workspace_name}"/*; do
     if [[ -f "${file}" ]]; then
-      sed "s/\^workspace/${workspace_name}/g" "${file}" > "${file}.tmp" && mv "${file}.tmp" "${file}"
-      sed "s/\^app_schema/${schema_name}/g" "${file}" > "${file}.tmp" && mv "${file}.tmp" "${file}"
+      rewrite_file "${file}" "s/\^workspace/${workspace_name}/g;s/\^app_schema/${schema_name}/g"
     fi
   done
 
@@ -1311,7 +1353,7 @@ function add_schema () {
   # edit files and replace placeholders
   schema_file="${targetpath}/users/${file_count}_create_${schema_name}.sql"
   sed "s/\^schema_name/${schema_name}/g" .dbFlow/scripts/setup/users/01_schema.sql > "${schema_file}"
-  sed "s/\^wiz_db_app_user/${schema_name}_depl/g" "${schema_file}" > "${schema_file}.tmp" && mv "${schema_file}.tmp" "${schema_file}"
+  rewrite_file "${schema_file}" "s/\^wiz_db_app_user/${schema_name}_depl/g"
 
   echo_success "Schema ${schema_name} added successfully, schema creation file ${schema_file} created, you can edit or run it now"
 
@@ -1425,37 +1467,28 @@ function check_params_and_run_command() {
 
     ####
   if [[ ${gen_project_option} == "YES" ]] && [[ ${#pname_argument} -gt 2 ]]; then
-    if [[ "${pname_argument}" =~ ^[a-zA-Z][a-zA-Z0-9_]*$ ]]; then
-      # Default: use wizard
-      if [[ ${wizard_option} != "YES" ]]; then
-        wizard ${pname_argument} ${envonly_option} "NO"
-      fi
-      generate
-      exit 0
-    else
-      printf "${RED}Invalid project name! Project name must be a valid schema name.${NC}\n" 1>&2
-      exit 4
+    check_name "project" "${pname_argument}"
+    # Default: use wizard
+    if [[ ${wizard_option} != "YES" ]]; then
+      wizard ${pname_argument} ${envonly_option} "NO"
     fi
+    # the arguments win over the environment (wiz_project_name, env_only)
+    wiz_project_name="${pname_argument}"
+    env_only="${envonly_option}"
+    generate
+    exit 0
   fi
 
   if [[ ${add_workspace_option} == "YES" ]] && [[ ${#pname_argument} -gt 2 ]]; then
-    if [[ "${pname_argument}" =~ ^[a-zA-Z][a-zA-Z0-9_]*$ ]]; then
-      add_workspace ${pname_argument}
-      exit 0
-    else
-      printf "${RED}Invalid workspace name!${NC}\n" 1>&2
-      exit 4
-    fi
+    check_name "workspace" "${pname_argument}"
+    add_workspace ${pname_argument}
+    exit 0
   fi
 
   if [[ ${add_schema_option} == "YES" ]] && [[ ${#pname_argument} -gt 2 ]]; then
-    if [[ "${pname_argument}" =~ ^[a-zA-Z][a-zA-Z0-9_]*$ ]]; then
-      add_schema ${pname_argument}
-      exit 0
-    else
-      printf "${RED}Invalid schema name!${NC}\n" 1>&2
-      exit 4
-    fi
+    check_name "schema" "${pname_argument}"
+    add_schema ${pname_argument}
+    exit 0
   fi
 
   if [[ ${copy_config_option} == "YES" ]] && [[ ${#folder_argument} -gt 2 ]]; then

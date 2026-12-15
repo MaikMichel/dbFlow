@@ -1361,7 +1361,7 @@ function prepare_redo() {
 
     redo_file="redo_${MDATE}_${mode}_${version}.log"
     grep '^<<< ' "${oldlogfile}" | cat > "${redo_file}"
-    sed "s/^<<< //" "${redo_file}" > "${redo_file}.tmp" && mv "${redo_file}.tmp" "${redo_file}"
+    rewrite_file "${redo_file}" "s/^<<< //"
 
     # backup install files
     for schema in "${DBFOLDERS[@]}"
@@ -1540,7 +1540,7 @@ function install_db_schemas() {
         fi
 
         # uncomment cleaning scripts specific to this stage/branch ex:--test or --acceptance
-        sed "s:--$STAGE:Prompt uncommented cleanup for stage $STAGE\n:g" "${db_install_file}" > "${db_install_file}.tmp" && mv "${db_install_file}.tmp" "${db_install_file}"
+        rewrite_file "${db_install_file}" "s:--$STAGE:Prompt uncommented cleanup for stage $STAGE\n:g"
 
         runfile=${db_install_file}
         AT_LEAST_ON_INSTALLFILE_STARTED="YES"
