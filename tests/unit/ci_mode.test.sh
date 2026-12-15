@@ -125,6 +125,47 @@ out="$(run_bounded 10 in_lib_tty 'unset DBFLOW_JENKINS; REMIND_ME="drop the old 
 assert_contains "REMIND_ME on a terminal still continues when answered y" "AFTER rc=0" "${out}"
 
 #########################################
+# apply.sh --stepwise
+#########################################
+
+# An empty project: .dbFlow points to this checkout, nothing else exists, so
+# check_vars (right after argument parsing) fails with "Depotpath not defined".
+APPLY_PROJECT="${WORK}/apply_project"
+mkdir -p "${APPLY_PROJECT}"
+ln -s "${DBFLOW_DIR}" "${APPLY_PROJECT}/.dbFlow"
+
+run_apply() { (cd "${APPLY_PROJECT}" && .dbFlow/apply.sh "$@"); }
+
+out="$(run_bounded 10 run_apply --patch --version 1.0.0 --stepwise </dev/null)"
+assert_not_contains "apply.sh -s in CI mode exits non-zero" "rc=0" "${out}"
+assert_contains "apply.sh -s in CI mode says why it stops" "stepwise" "${out}"
+assert_not_contains "apply.sh -s in CI mode stops during argument parsing" "Depotpath not defined" "${out}"
+
+out="$(run_bounded 10 run_apply -p -v 1.0.0 -s </dev/null)"
+assert_contains "apply.sh with short -s in CI mode says why it stops" "stepwise" "${out}"
+
+out="$(run_bounded 10 run_apply --patch --version 1.0.0 </dev/null)"
+assert_not_contains "apply.sh without -s in CI mode gets past argument parsing" "stepwise" "${out}"
+
+APPLY_SNIPPET="${WORK}/apply_tty.sh"
+printf '%s\n' "unset DBFLOW_JENKINS; cd '${APPLY_PROJECT}' && .dbFlow/apply.sh --patch --version 1.0.0 --stepwise" > "${APPLY_SNIPPET}"
+out="$(run_bounded 10 on_tty "${APPLY_SNIPPET}")"
+assert_contains "apply.sh -s on a terminal gets past argument parsing" "Depotpath not defined" "${out}"
+
+#########################################
+# apply.sh --init confirmation
+#########################################
+
+out="$(run_bounded 10 env -u DBFLOW_JENKINS bash -c "cd '${APPLY_PROJECT}' && .dbFlow/apply.sh --init --version 1.0.0" </dev/null)"
+assert_not_contains "apply.sh --init without a terminal does not ask" "Do you want to proceed" "${out}"
+assert_contains "apply.sh --init without a terminal goes on like DBFLOW_JENKINS" "Depotpath not defined" "${out}"
+
+printf '%s\n' "unset DBFLOW_JENKINS; cd '${APPLY_PROJECT}' && .dbFlow/apply.sh --init --version 1.0.0" > "${APPLY_SNIPPET}"
+out="$(run_bounded 10 on_tty "${APPLY_SNIPPET}" 'n')"
+assert_contains "apply.sh --init on a terminal still asks" "Do you want to proceed" "${out}"
+assert_not_contains "apply.sh --init on a terminal stops when answered n" "Depotpath not defined" "${out}"
+
+#########################################
 echo
 echo "${passes} passed, ${failures} failed"
 [[ ${failures} -eq 0 ]]
