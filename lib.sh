@@ -381,7 +381,10 @@ function get_schema_pwd() {
   echo "${!dyn_schema_pwd:-}"
 }
 
-# Function return connect string
+# Prints the user/password@tns that run_sql_file and run_sql_block connect
+# this folder's schema with: directly as the schema when it has a
+# DBFLOW_<schema>_PWD (see get_schema_pwd), else as DB_APP_USER, through proxy
+# authentication when the schema differs from DB_APP_USER (MULTI/FLEX).
 #########################################
 function get_connect_string() {
   local dbfolder=$1
@@ -390,6 +393,8 @@ function get_connect_string() {
   local schema_pwd
   schema_pwd=$(get_schema_pwd "${dbfolder}")
 
+  # keep this branch before the SINGLE one: get_schema_pwd already decides
+  # when SINGLE may use the schema password (docs/adr/0007)
   if [[ -n ${schema_pwd} ]]; then
     # a schema password connects directly as that schema
     echo "${dbschema}/${schema_pwd}@${DB_TNS}"
@@ -403,14 +408,44 @@ function get_connect_string() {
   fi
 }
 
+# FLEX: prints the connection key of an APEX app folder,
+# apex/<connection>/<workspace>/<app> -> <connection>.
+#########################################
+function get_apex_connection_from_app_path() {
+  basename "$(dirname "$(dirname "$1")")"
+}
+
+# FLEX: prints the schema of a REST folder, rest/<schema> -> <schema>.
+#########################################
+function get_rest_schema_from_folder() {
+  basename "$1"
+}
+
 # Returns 0 when a schema being deployed connects with DB_APP_PWD, that is
 # when one of them has no DBFLOW_<schema>_PWD that get_connect_string uses.
 # Besides the schema folders this covers the schemas apply.sh connects to for
-# APEX, REST, changelog and release notes when they are configured.
+# APEX, REST, changelog and release notes when they are configured, and in
+# FLEX the apex/<connection>/ and rest/<schema>/ folders of the current dir.
 #########################################
 function needs_db_app_pwd() {
-  local -a targets=( "${DBFOLDERS[@]}" ${APP_SCHEMA:-} ${REST_APP_SCHEMA:-} ${CHANGELOG_SCHEMA:-} ${RELEASENOTES_SCHEMA:-} )
-  local target
+  local -a targets=( "${DBFOLDERS[@]}" )
+  local target d
+  for target in "${APP_SCHEMA:-}" "${REST_APP_SCHEMA:-}" "${CHANGELOG_SCHEMA:-}" "${RELEASENOTES_SCHEMA:-}"; do
+    [[ -z ${target} ]] || targets+=( "${target}" )
+  done
+
+  if [[ ${PROJECT_MODE:-} == "FLEX" ]]; then
+    if [[ -d apex ]]; then
+      while IFS= read -r d; do
+        targets+=( "$(get_apex_connection_from_app_path "${d}")" )
+      done < <(find apex -maxdepth 3 -mindepth 3 -type d)
+    fi
+    if [[ -d rest ]]; then
+      while IFS= read -r d; do
+        targets+=( "$(get_rest_schema_from_folder "${d}")" )
+      done < <(find rest -maxdepth 1 -mindepth 1 -type d)
+    fi
+  fi
 
   # nothing known to deploy: keep asking, as before
   [[ ${#targets[@]} -gt 0 ]] || return 0

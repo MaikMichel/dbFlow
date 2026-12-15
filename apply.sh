@@ -863,9 +863,7 @@ function resolve_apex_target() {
   APEX_TARGET_WORKSPACE=${WORKSPACE}
   if [[ ${PROJECT_MODE} == "FLEX" ]]; then
     APEX_TARGET_WORKSPACE=$(basename "$(dirname "${app_path}")")
-    local workspace_path
-    workspace_path=$(dirname "${app_path}")
-    APEX_TARGET_CONNECTION=$(basename "$(dirname "${workspace_path}")")
+    APEX_TARGET_CONNECTION=$(get_apex_connection_from_app_path "${app_path}")
   fi
   APEX_TARGET_SCHEMA=${APEX_TARGET_CONNECTION}
   local prefix=${APEX_TARGET_SCHEMA%%_*}
@@ -1578,7 +1576,7 @@ function set_rest_publish_state() {
     local -a folders=()
     if [[ ${PROJECT_MODE} == "FLEX" ]]; then
       while IFS= read -r d; do
-        folders+=( "$(basename "${d}")/modules" )
+        folders+=( "$(get_rest_schema_from_folder "${d}")/modules" )
       done < <(find rest -maxdepth 1 -mindepth 1 -type d | sort -f)
     else
       folders=( "modules" )
@@ -2025,7 +2023,7 @@ function install_rest() {
 
         local appschema=${APP_SCHEMA}
         if [[ ${PROJECT_MODE} == "FLEX" ]]; then
-          appschema=$(basename "${d}")
+          appschema=$(get_rest_schema_from_folder "${d}")
         fi
 
         timelog "Installing REST-Services ..."

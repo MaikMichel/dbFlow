@@ -114,6 +114,28 @@ assert_contains "the project folders carry a number prefix" "folders=1_hr 2_sale
 assert_contains "folder 1_hr is matched to DBFLOW_hr_PWD" "AFTER pwd=" "${out}"
 
 #########################################
+# FLEX: APEX and REST schemas outside db/
+#########################################
+
+# apply.sh connects to apex/<connection>/<workspace>/<app> as <connection>
+# and to rest/<schema> as <schema>, also when they have no db/ folder.
+DB_ONLY_PROJECT="${PROJECT}"
+PROJECT="${WORK}/flex_apex_rest"
+mkdir -p "${PROJECT}/db/1_hr" "${PROJECT}/apex/3_shop/SHOP_WS/f100" "${PROJECT}/rest/billing/modules"
+
+out="$(run_bounded 5 in_project "${FLEX}; export DBFLOW_hr_PWD=hrpwd DBFLOW_billing_PWD=billpwd" "${AFTER}" </dev/null)"
+assert_contains "CI mode stops for DB_APP_PWD when an APEX connection lacks DBFLOW_<schema>_PWD" "Set DB_APP_PWD" "${out}"
+
+out="$(run_bounded 5 in_project "${FLEX}; export DBFLOW_hr_PWD=hrpwd DBFLOW_shop_PWD=shoppwd" "${AFTER}" </dev/null)"
+assert_contains "CI mode stops for DB_APP_PWD when a REST schema lacks DBFLOW_<schema>_PWD" "Set DB_APP_PWD" "${out}"
+
+out="$(run_bounded 5 in_project "${FLEX}; export DBFLOW_hr_PWD=hrpwd DBFLOW_shop_PWD=shoppwd DBFLOW_billing_PWD=billpwd" "${AFTER}" </dev/null)"
+assert_contains "no prompt when db, APEX and REST schemas all have DBFLOW_<schema>_PWD" "AFTER pwd=" "${out}"
+assert_not_contains "CI mode does not stop when db, APEX and REST schemas all have a password" "Set DB_APP_PWD" "${out}"
+
+PROJECT="${DB_ONLY_PROJECT}"
+
+#########################################
 # SINGLE connects as DB_APP_USER (docs/adr/0007)
 #########################################
 
