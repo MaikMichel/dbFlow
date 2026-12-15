@@ -139,6 +139,8 @@ PROJECT="${DB_ONLY_PROJECT}"
 # SINGLE connects as DB_APP_USER (docs/adr/0007)
 #########################################
 
+PROJECT="${WORK}/single"
+mkdir -p "${PROJECT}/db/hr"
 SINGLE='export PROJECT_MODE=SINGLE APP_SCHEMA=hr DATA_SCHEMA=hr LOGIC_SCHEMA=hr DB_TNS=db:1521/pdb'
 
 out="$(run_bounded 5 in_project "${SINGLE} DB_APP_USER=APP_DEV DBFLOW_hr_PWD=hrpwd" "${AFTER}" </dev/null)"
@@ -146,6 +148,54 @@ assert_contains "SINGLE with DB_APP_USER still needs DB_APP_PWD, schema password
 
 out="$(run_bounded 5 in_project "${SINGLE} DB_APP_USER= DBFLOW_hr_PWD=hrpwd" "${AFTER}" </dev/null)"
 assert_contains "SINGLE without DB_APP_USER uses the schema password and does not ask" "AFTER pwd=" "${out}"
+
+PROJECT="${DB_ONLY_PROJECT}"
+
+#########################################
+# configured schemas outside db/
+#########################################
+
+ALL_PWDS='DBFLOW_hr_PWD=hrpwd DBFLOW_sales_PWD=salespwd'
+
+# REST_APP_SCHEMA is only used with CONN_MODE=REST, never for a SQLNET login.
+out="$(run_bounded 5 in_project "${FLEX}; export ${ALL_PWDS} REST_APP_SCHEMA=restapp" "${AFTER}" </dev/null)"
+assert_contains "REST_APP_SCHEMA without DBFLOW_<schema>_PWD does not force a prompt" "AFTER pwd=" "${out}"
+assert_not_contains "CI mode does not stop for REST_APP_SCHEMA" "Set DB_APP_PWD" "${out}"
+
+# APP_SCHEMA, CHANGELOG_SCHEMA and RELEASENOTES_SCHEMA are connected to over
+# SQLNET, also when they have no db/ folder.
+for var in APP_SCHEMA CHANGELOG_SCHEMA RELEASENOTES_SCHEMA; do
+  out="$(run_bounded 5 in_project "${FLEX}; export ${ALL_PWDS} ${var}=extern" "${AFTER}" </dev/null)"
+  assert_contains "CI mode stops for DB_APP_PWD when ${var} lacks DBFLOW_<schema>_PWD" "Set DB_APP_PWD" "${out}"
+
+  out="$(run_bounded 10 in_project_tty "${FLEX}; export ${ALL_PWDS} ${var}=extern" "${AFTER}" 'typed\n')"
+  assert_contains "terminal prompts for DB_APP_PWD when ${var} lacks DBFLOW_<schema>_PWD" "Enter Password for deployment user DEPLOY" "${out}"
+
+  out="$(run_bounded 5 in_project "${FLEX}; export ${ALL_PWDS} ${var}=extern DBFLOW_extern_PWD=extpwd" "${AFTER}" </dev/null)"
+  assert_contains "no prompt when ${var} has DBFLOW_<schema>_PWD" "AFTER pwd=" "${out}"
+done
+
+#########################################
+# MULTI: hooks run in every db/ schema
+#########################################
+
+# In MULTI, DBFOLDERS is DATA/LOGIC/APP, but a hook file runs in any schema
+# under db/ whose name it contains (get_schema_from_file_name, DBSCHEMAS).
+PROJECT="${WORK}/multi_extra"
+mkdir -p "${PROJECT}/db/data" "${PROJECT}/db/logic" "${PROJECT}/db/app" "${PROJECT}/db/extra"
+MULTI='export PROJECT_MODE=MULTI DB_APP_USER=DEPLOY DB_TNS=db:1521/pdb DATA_SCHEMA=data LOGIC_SCHEMA=logic APP_SCHEMA=app DBFLOW_data_PWD=d DBFLOW_logic_PWD=l DBFLOW_app_PWD=a'
+
+out="$(run_bounded 5 in_project "${MULTI}" "${AFTER}" </dev/null)"
+assert_contains "MULTI: CI mode stops for DB_APP_PWD when an extra db folder lacks DBFLOW_<schema>_PWD" "Set DB_APP_PWD" "${out}"
+
+out="$(run_bounded 10 in_project_tty "${MULTI}" "${AFTER}" 'typed\n')"
+assert_contains "MULTI: terminal prompts when an extra db folder lacks DBFLOW_<schema>_PWD" "Enter Password for deployment user DEPLOY" "${out}"
+
+out="$(run_bounded 5 in_project "${MULTI} DBFLOW_extra_PWD=e" "${AFTER}" </dev/null)"
+assert_contains "MULTI: no prompt when the extra db folder has DBFLOW_<schema>_PWD too" "AFTER pwd=" "${out}"
+assert_not_contains "MULTI: CI mode does not stop when every db folder has a password" "Set DB_APP_PWD" "${out}"
+
+PROJECT="${DB_ONLY_PROJECT}"
 
 #########################################
 # CONN_MODE=REST never asks

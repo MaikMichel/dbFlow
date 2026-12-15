@@ -13,9 +13,9 @@ If something like this happens, then you have to merge the error correction from
 
 Sometimes it can happen that **dbFlow** or *SQLplus* or *SQLcl* cannot connect to the database. The error: ``ORA-01017: invalid username/password; logon denied`` is displayed. Please check the credentials and the notation in `apply.env`.
 
-In `MULTI` and `FLEX` mode, **dbFlow** uses proxy authentication when the database folder schema differs from `DB_APP_USER` (`DB_APP_USER[schema_name]@database:port`). A `DBFLOW_<SCHEMA>_PWD` variable makes **dbFlow** connect directly as that schema instead. The schema is the folder name without a leading number prefix, so folder `db/1_hr` uses `DBFLOW_hr_PWD`. When every schema being deployed has its own `DBFLOW_<SCHEMA>_PWD`, `apply.sh` does not ask for `DB_APP_PWD` (and does not stop for it in CI mode).
+In `MULTI` and `FLEX` mode, **dbFlow** uses proxy authentication when the database folder schema differs from `DB_APP_USER` (`DB_APP_USER[schema_name]@database:port`). A `DBFLOW_<schema>_PWD` variable makes **dbFlow** connect directly as that schema instead. The schema is the folder name without a leading number prefix, so folder `db/1_hr` uses `DBFLOW_hr_PWD`. When every schema being deployed has its own `DBFLOW_<schema>_PWD`, `apply.sh` does not ask for `DB_APP_PWD` (and does not stop for it in CI mode).
 
-In `SINGLE` mode, the folder under `db/` is only a label. **dbFlow** always connects directly as `DB_APP_USER`, without a proxy user, even when the folder has a different name (e.g. `db/app` with `DB_APP_USER=APP_DEV`). `DBFLOW_<SCHEMA>_PWD` is ignored in `SINGLE`; it is used only when `DB_APP_USER` is empty. dbFlux follows the same rule.
+In `SINGLE` mode, the folder under `db/` is only a label. **dbFlow** always connects directly as `DB_APP_USER`, without a proxy user, even when the folder has a different name (e.g. `db/app` with `DB_APP_USER=APP_DEV`). `DBFLOW_<schema>_PWD` is ignored in `SINGLE`; it is used only when `DB_APP_USER` is empty. dbFlux follows the same rule.
 
 ### SINGLE: "schema folder differs from DB_APP_USER, and DB_APP_USER may still connect through to it"
 
@@ -27,6 +27,6 @@ To fix it, either
 - switch the project to `PROJECT_MODE=MULTI` to keep proxy authentication, or
 - revoke the proxy grant (`alter user <folder> revoke connect through <DB_APP_USER>`) if `DB_APP_USER` really is the schema to deploy into.
 
-A `DBFLOW_<SCHEMA>_PWD` variable no longer helps in `SINGLE`.
+A `DBFLOW_<schema>_PWD` variable no longer helps in `SINGLE`.
 
 

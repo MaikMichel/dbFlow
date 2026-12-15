@@ -423,14 +423,17 @@ function get_rest_schema_from_folder() {
 
 # Returns 0 when a schema being deployed connects with DB_APP_PWD, that is
 # when one of them has no DBFLOW_<schema>_PWD that get_connect_string uses.
-# Besides the schema folders this covers the schemas apply.sh connects to for
-# APEX, REST, changelog and release notes when they are configured, and in
-# FLEX the apex/<connection>/ and rest/<schema>/ folders of the current dir.
+# Besides the schema folders this covers every schema under db/ (DBSCHEMAS,
+# which hook files run in, also in MULTI/SINGLE where DBFOLDERS is only
+# DATA/LOGIC/APP), the schemas apply.sh connects to for APEX, changelog and
+# release notes when they are configured, and in FLEX the apex/<connection>/
+# and rest/<schema>/ folders of the current dir.
 #########################################
 function needs_db_app_pwd() {
-  local -a targets=( "${DBFOLDERS[@]}" )
+  local -a targets=( "${DBFOLDERS[@]}" "${DBSCHEMAS[@]}" )
   local target d
-  for target in "${APP_SCHEMA:-}" "${REST_APP_SCHEMA:-}" "${CHANGELOG_SCHEMA:-}" "${RELEASENOTES_SCHEMA:-}"; do
+  # REST_APP_SCHEMA is left out: apply.sh uses it only with CONN_MODE=REST
+  for target in "${APP_SCHEMA:-}" "${CHANGELOG_SCHEMA:-}" "${RELEASENOTES_SCHEMA:-}"; do
     [[ -z ${target} ]] || targets+=( "${target}" )
   done
 
