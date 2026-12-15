@@ -66,21 +66,55 @@ THIS_OS=$(uname)
 # the same variable in apply.env, even when it is empty.
 #
 # record_environment saves the names and values of all variables in the
-# environment. lib.sh calls it once when it is sourced, so scripts source
-# lib.sh first and then call load_project_env: a value from build.env is not an
-# environment value. The recording is exported, so a dbFlow script started by
-# another one (setup.sh runs the install_*.sh scripts) reuses the recording of
-# the first script instead of taking its exports for environment values.
+# environment. lib.sh calls it when it is sourced, so scripts source lib.sh
+# first and then call load_project_env: a value from build.env is not an
+# environment value. The saved values stay in this shell; only the names and
+# the owner (this process) are exported. A dbFlow script started by the owner
+# (setup.sh runs the install_*.sh scripts) reuses the names, see
+# reuse_environment, instead of taking the owner's exports for environment
+# values. A recording that does not come from the parent is stale and ignored.
 function record_environment() {
-  local name saved
-  DBFLOW_ENV_NAMES=" "
+  local name names=" "
+  unset DBFLOW_ENV_PRINTED
   for name in $(compgen -e); do
-    DBFLOW_ENV_NAMES="${DBFLOW_ENV_NAMES}${name} "
-    saved="DBFLOW_ENV_SAVED_${name}"
-    printf -v "${saved}" '%s' "${!name}"
-    export "${saved}"
+    if [[ ${name} == DBFLOW_ENV_* ]]; then continue; fi
+    names="${names}${name} "
+    printf -v "DBFLOW_ENV_SAVED_${name}" '%s' "${!name}"
   done
-  export DBFLOW_ENV_NAMES
+  DBFLOW_ENV_NAMES=${names}
+  hand_down_environment
+}
+
+# reuse_environment: in a script started by the owner of the recording, the
+# environment values are the owner's names that are still in the environment,
+# with the values the owner handed down. The owner puts back the environment
+# value of every variable apply.env defines, so these match what the owner
+# started with, unless the owner changed them on purpose afterwards.
+function reuse_environment() {
+  local name names=" " current
+  current=" $(compgen -e | tr '\n' ' ') "
+  for name in ${DBFLOW_ENV_NAMES}; do
+    if [[ ${current} == *" ${name} "* ]]; then
+      names="${names}${name} "
+      printf -v "DBFLOW_ENV_SAVED_${name}" '%s' "${!name}"
+    fi
+  done
+  DBFLOW_ENV_NAMES=${names}
+  hand_down_environment
+}
+
+# hand_down_environment: exports the names and makes this process the owner.
+# An interactive shell that sourced lib.sh hands nothing down: what is
+# exported there later is an environment value for the next run.
+function hand_down_environment() {
+  DBFLOW_ENV_RECORDED_IN=$$
+  if [[ $- == *i* ]]; then
+    export -n DBFLOW_ENV_NAMES DBFLOW_ENV_PRINTED 2>/dev/null
+    unset DBFLOW_ENV_OWNER_PID
+  else
+    export DBFLOW_ENV_NAMES
+    export DBFLOW_ENV_OWNER_PID=$$
+  fi
 }
 
 # is_from_environment <name>: true when <name> was in the environment at start
@@ -149,13 +183,21 @@ function source_apply_env() {
   # dbFlow script started by this one
   names="${names%,}"
   if [[ -n ${names} ]] && [[ ${names# } != "${DBFLOW_ENV_PRINTED:-}" ]]; then
-    export DBFLOW_ENV_PRINTED="${names# }"
+    DBFLOW_ENV_PRINTED="${names# }"
+    if [[ -n ${DBFLOW_ENV_OWNER_PID:-} ]]; then export DBFLOW_ENV_PRINTED; fi
     echo_info "${DBFLOW_ENV_PRINTED} <- environment"
   fi
 }
 
-if [[ -z ${DBFLOW_ENV_NAMES+x} ]]; then
-  record_environment
+# record once per process; reuse the recording of the parent (or of this
+# process, when the parent exec'ed this script); any other recording is stale
+if [[ ${DBFLOW_ENV_RECORDED_IN:-} != "$$" ]]; then
+  if [[ -n ${DBFLOW_ENV_NAMES+x} && -n ${DBFLOW_ENV_OWNER_PID:-} ]] \
+     && [[ ${DBFLOW_ENV_OWNER_PID} == "${PPID}" || ${DBFLOW_ENV_OWNER_PID} == "$$" ]]; then
+    reuse_environment
+  else
+    record_environment
+  fi
 fi
 
 

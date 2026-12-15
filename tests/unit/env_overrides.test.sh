@@ -86,6 +86,68 @@ assert_eq "the override line is printed once, also when a child script loads app
 assert_not_contains "a child script does not attribute the parent's exports to the environment" "DB_TNS" "${out}"
 assert_not_contains "a child script does not attribute lib.sh's exports to the environment" "NLS_LANG" "${out}"
 
+# the way setup.sh starts install_*.sh: from a script file, in a sub folder,
+# as an executable, with more commands after it
+mkdir -p "${project}/features"
+cat > "${project}/features/install_x.sh" <<EOF
+#!/usr/bin/env bash
+source '${DBFLOW_DIR}/lib.sh'
+load_project_env ..
+echo "install_x: tns=[\${DB_TNS}] pwd=[\${DB_APP_PWD}]"
+EOF
+chmod +x "${project}/features/install_x.sh"
+cat > "${project}/setup_like.sh" <<EOF
+source '${DBFLOW_DIR}/lib.sh'
+load_project_env
+export DB_TNS=parent_tns
+cd features
+"./install_x.sh" YES
+cd ..
+echo "after"
+EOF
+out="$(cd "${project}" && unset DB_TNS NLS_LANG && DB_APP_PWD=env_pwd bash ./setup_like.sh 2>&1 </dev/null)"
+assert_contains "an install script started like setup.sh does reuses the recording of setup.sh" \
+  "install_x: tns=[file_tns] pwd=[env_pwd]" "${out}"
+assert_eq "an install script started like setup.sh does prints no second override line" \
+  "1" "$(grep -c '<- environment' <<< "${out}")"
+
+# a recording inherited from a process that is not the parent (a shell or a
+# wrapper that once sourced lib.sh, a CI step that passes its environment on)
+# is stale: the script records its own environment
+project="$(make_project $'DB_APP_PWD=\nDB_ADMIN_PWD=')"
+out="$(DBFLOW_ENV_NAMES=" PATH " DBFLOW_ENV_OWNER_PID=1 DB_APP_PWD=env_app DB_ADMIN_PWD=env_admin in_lib "${project}" \
+  'source_apply_env; validate_passes; echo "app=[${DB_APP_PWD}] admin=[${DB_ADMIN_PWD}]"')"
+assert_contains "a stale recording from a non-parent is ignored: the environment wins" \
+  "app=[env_app] admin=[env_admin]" "${out}"
+assert_contains "a stale recording from a non-parent is ignored: the override line names the environment values" \
+  "DB_APP_PWD, DB_ADMIN_PWD <- environment" "${out}"
+assert_eq "a stale recording from a non-parent is ignored: the environment values are not written back" \
+  $'DB_APP_PWD=\nDB_ADMIN_PWD=' "$(cat "${project}/apply.env")"
+
+project="$(make_project $'DB_APP_PWD=')"
+out="$(DBFLOW_ENV_NAMES=" PATH " DB_APP_PWD=env_app in_lib "${project}" 'source_apply_env; echo "app=[${DB_APP_PWD}]"')"
+assert_contains "a recording without an owner is ignored: the environment wins" "app=[env_app]" "${out}"
+
+# an interactive shell that sourced lib.sh does not hand its recording down:
+# what is exported there later is an environment value for the next run
+project="$(make_project $'DB_APP_PWD=')"
+cat > "${project}/child.sh" <<EOF
+source '${DBFLOW_DIR}/lib.sh'
+source_apply_env
+echo "child: pwd=[\${DB_APP_PWD}]"
+EOF
+out="$(cd "${project}" && unset DB_APP_PWD && bash --norc -i -c \
+  "source '${DBFLOW_DIR}/lib.sh'; set +o errexit; export DB_APP_PWD=later_export; bash ./child.sh; true" 2>&1 </dev/null)"
+assert_contains "an interactive shell that sourced lib.sh does not hand its recording down" \
+  "child: pwd=[later_export]" "${out}"
+
+#########################################
+# what children inherit
+#########################################
+
+out="$(DB_APP_PWD=env_secret in_lib "${PWD}" 'env')"
+assert_not_contains "the saved environment values are not exported to child processes" "DBFLOW_ENV_SAVED_" "${out}"
+
 #########################################
 # validate_passes
 #########################################
