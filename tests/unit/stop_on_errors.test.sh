@@ -132,7 +132,8 @@ LOG_PATH=_logs
 CLEAR_SCHEMA_ON_INIT=YES
 ENV
   local install="${dir}/stage/db/app/init_app_1.0.0.sql"
-  echo "WHENEVER SQLERROR EXIT SQL.SQLCODE" > "${install}"
+  # the error handling build.sh writes at the top of every install file
+  grep -m1 -o 'WHENEVER SQLERROR EXIT [A-Z.]*' "${DBFLOW_DIR}/build.sh" > "${install}"
   local f
   for f in "$@"; do
     echo "create table ${f} (id number);" > "${dir}/stage/db/app/tables/${f}.sql"
@@ -170,6 +171,23 @@ make_project "${project}" SQLNET t1
 result="$(run_apply "${project}")"
 assert_eq "SQLNET: a clean drop_all goes on with the deployment" "0" "${result%%|*}"
 assert_contains "SQLNET: drop_all is called without positional arguments" "RUN .dbFlow/lib/drop_all.sql ARGS "$'\n' "$(cat "${WORK}/stub.log")"$'\n'
+
+#########################################
+# Install files (SQLNET)
+#########################################
+
+# ORA-00942 (exit 174), ORA-00001 (exit 1: used to skip the failure handling)
+# and ORA-01536 (1536 % 256 = 0: used to look like success).
+for sqlcode in 942 1 1536; do
+  project="${WORK}/install_fails_${sqlcode}"
+  make_project "${project}" SQLNET t1 t2
+  result="$(STUB_SQL_FAIL=tables/t1.sql STUB_SQLCODE=${sqlcode} run_apply "${project}")"
+  assert_eq "SQLNET: an install file failing with ORA-${sqlcode} aborts the deployment with exit 1" "1" "${result%%|*}"
+  assert_contains "SQLNET: an install file failing with ORA-${sqlcode} names the install file" \
+    "ERROR when executing db/app/init_app_1.0.0.sql" "${result}"
+  assert_contains "SQLNET: an install file failing with ORA-${sqlcode} records the deployment as failure" \
+    "failure" "$(cat "${project}/version.md" 2>/dev/null)"
+done
 
 echo
 echo "${passes} passed, ${failures} failed"

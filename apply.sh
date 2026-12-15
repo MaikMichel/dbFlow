@@ -1533,10 +1533,11 @@ function install_db_schemas() {
 
         runfile=${db_install_file}
         AT_LEAST_ON_INSTALLFILE_STARTED="YES"
-        run_sql_file "${schema}" "${db_install_file}" true "${version}" "${mode}"
+        local install_rc=0
+        run_sql_file "${schema}" "${db_install_file}" true "${version}" "${mode}" || install_rc=$?
         runfile=""
 
-        if [[ $? -ne 0 ]]; then
+        if [[ ${install_rc} -ne 0 ]]; then
           timelog "ERROR when executing db/${schema}/${db_install_file}" "${failure}"
           manage_result "failure"
         fi
