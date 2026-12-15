@@ -86,6 +86,41 @@ assert_eq "a password whose base64 contains / is written back encoded" \
   'DB_APP_PWD="!Pz8/Cg=="' "$(cat "${project}/apply.env")"
 
 #########################################
+# values written by older versions
+#########################################
+
+# Older versions wrote `echo <pwd> | base64` unchanged: one line from BSD base64
+# and short passwords, wrapped after 76 characters (a quoted multi-line value)
+# from setup.sh with GNU base64.
+unwrapped="$(echo "${LONG_PWD}" | "${REAL_BASE64}" | tr -d '\n')"
+wrapped="$(echo "${LONG_PWD}" | "${REAL_BASE64}" | tr -d '\n' | fold -w 76)"
+project="$(make_project "DB_APP_PWD=\"!${unwrapped}\"
+DB_ADMIN_PWD=\"!${wrapped}\"
+DBFLOW_X_PWD=\"!$(echo file_x | "${REAL_BASE64}")\"")"
+before="$(cat "${project}/apply.env")"
+out="$(unset DB_APP_PWD DB_ADMIN_PWD DBFLOW_X_PWD; in_lib "${project}" \
+  'source_apply_env; validate_passes; echo "app=[${DB_APP_PWD}] admin=[${DB_ADMIN_PWD}] x=[${DBFLOW_X_PWD}]"')"
+assert_contains "older values decode: unwrapped, wrapped after 76 characters, short" \
+  "app=[${LONG_PWD}] admin=[${LONG_PWD}] x=[file_x]" "${out}"
+assert_eq "decoding older values leaves apply.env unchanged" "${before}" "$(cat "${project}/apply.env")"
+
+#########################################
+# setup.sh -g -w writes the passwords as one base64 line
+#########################################
+
+project="$(mktemp -d "${WORK}/project.XXXXXX")"
+ln -s "${DBFLOW_DIR}" "${project}/.dbFlow"
+(cd "${project}" && env -i PATH="${GNU_LIKE}:${PATH}" HOME="${HOME}" TERM=dumb \
+  wiz_project_mode=S wiz_db_app_user=foo wiz_db_app_pwd="${LONG_PWD}" wiz_db_admin_pwd="${LONG_PWD}" \
+  wiz_build_branch=develop wiz_create_changelogs=N wiz_depot_path=_depot wiz_stage=develop \
+  wiz_sqlcli=sqlplus wiz_logpath=_log wiz_clear_schema_on_init=NO \
+  wiz_conn_mode=SQLNET wiz_db_tns=localhost:1521/freepdb1 wiz_db_admin_user=sys \
+  bash .dbFlow/setup.sh -g foo -w >/dev/null 2>&1 </dev/null)
+assert_eq "setup.sh -g -w with GNU-like base64: each password is one line in apply.env" \
+  "DB_APP_PWD=\"!${unwrapped}\"|DB_ADMIN_PWD=\"!${unwrapped}\"" \
+  "$(grep -E '^DB_(APP|ADMIN)_PWD=' "${project}/apply.env" | paste -sd '|' -)"
+
+#########################################
 echo
 echo "${passes} passed, ${failures} failed"
 [[ ${failures} -eq 0 ]]

@@ -921,7 +921,7 @@ function write_apply() {
       echo "# Deployment User"
       echo "DB_APP_USER=${wiz_db_app_user}"
       if [[ ${wiz_db_app_pwd} != "" ]]; then
-        wiz_db_app_pwd=`echo "${wiz_db_app_pwd}" | base64`
+        wiz_db_app_pwd=$(echo "${wiz_db_app_pwd}" | base64 | tr -d '\n')
         echo "DB_APP_PWD=\"!${wiz_db_app_pwd}\""
       else
         echo "DB_APP_PWD="
@@ -930,7 +930,7 @@ function write_apply() {
       echo "# SYS/ADMIN Pass"
       echo "DB_ADMIN_USER=${wiz_db_admin_user}"
       if [[ ${wiz_db_admin_pwd} != "" ]]; then
-        wiz_db_admin_pwd=`echo "${wiz_db_admin_pwd}" | base64`
+        wiz_db_admin_pwd=$(echo "${wiz_db_admin_pwd}" | base64 | tr -d '\n')
         echo "DB_ADMIN_PWD=\"!${wiz_db_admin_pwd}\""
       else
         echo "DB_ADMIN_PWD="
