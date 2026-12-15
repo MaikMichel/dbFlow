@@ -75,7 +75,7 @@ THIS_OS=$(uname)
 # values. A recording that does not come from the parent is stale and ignored.
 function record_environment() {
   local name names=" "
-  unset DBFLOW_ENV_PRINTED
+  unset DBFLOW_ENV_PRINTED_NAMES
   for name in $(compgen -e); do
     if [[ ${name} == DBFLOW_ENV_* ]]; then continue; fi
     names="${names}${name} "
@@ -109,7 +109,7 @@ function reuse_environment() {
 function hand_down_environment() {
   DBFLOW_ENV_RECORDED_IN=$$
   if [[ $- == *i* ]]; then
-    export -n DBFLOW_ENV_NAMES DBFLOW_ENV_PRINTED 2>/dev/null
+    export -n DBFLOW_ENV_NAMES DBFLOW_ENV_PRINTED_NAMES 2>/dev/null
     unset DBFLOW_ENV_OWNER_PID
   else
     export DBFLOW_ENV_NAMES
@@ -137,12 +137,12 @@ function load_project_env() {
   fi
 }
 
-# source_build_env [file]
-# Sources build.env (default ./build.env) the way scripts did before they
-# sourced lib.sh first: without errexit, errtrace, pipefail and nullglob, and
-# DEBUG set in build.env enables xtrace.
+# source_build_env <file>
+# Sources build.env with errexit, errtrace, pipefail and nullglob switched off
+# (a failing command in build.env does not stop the script) and restores them
+# afterwards. DEBUG set in build.env enables xtrace.
 function source_build_env() {
-  local file=${1:-./build.env}
+  local file=$1
   local shellopts=":${SHELLOPTS}:" nullglob_was_on=""
   shopt -q nullglob && nullglob_was_on="yes"
 
@@ -182,10 +182,10 @@ function source_apply_env() {
   # print the line once per run, also when apply.env is sourced again or by a
   # dbFlow script started by this one
   names="${names%,}"
-  if [[ -n ${names} ]] && [[ ${names# } != "${DBFLOW_ENV_PRINTED:-}" ]]; then
-    DBFLOW_ENV_PRINTED="${names# }"
-    if [[ -n ${DBFLOW_ENV_OWNER_PID:-} ]]; then export DBFLOW_ENV_PRINTED; fi
-    echo_info "${DBFLOW_ENV_PRINTED} <- environment"
+  if [[ -n ${names} ]] && [[ ${names# } != "${DBFLOW_ENV_PRINTED_NAMES:-}" ]]; then
+    DBFLOW_ENV_PRINTED_NAMES="${names# }"
+    if [[ -n ${DBFLOW_ENV_OWNER_PID:-} ]]; then export DBFLOW_ENV_PRINTED_NAMES; fi
+    echo_info "${DBFLOW_ENV_PRINTED_NAMES} <- environment"
   fi
 }
 
