@@ -439,8 +439,14 @@ function check_params() {
       # Lokale Branches ermitteln, die diesen Commit enthalten
       TAG_BRANCHES=$(git branch --contains "$TAG_COMMIT")
 
-      read -r -p "$(echo -e "${BORANGE}Target Version: ${version} exists already on branch ${TAG_BRANCHES}.${NC}\nPress y to recreate tag on target branch ${RLS_TARGET_BRANCH}, otherwise abort release! (y/n)" ) " -n 1
-      echo    # (optional) move to a new line
+      if is_ci_mode; then
+        # no one to ask: move the tag to the target branch
+        echo_warning "Target Version: ${version} exists already on branch ${TAG_BRANCHES}. CI mode: the tag is moved to target branch ${RLS_TARGET_BRANCH}"
+        REPLY="y"
+      else
+        read -r -p "$(echo -e "${BORANGE}Target Version: ${version} exists already on branch ${TAG_BRANCHES}.${NC}\nPress y to recreate tag on target branch ${RLS_TARGET_BRANCH}, otherwise abort release! (y/n)" ) " -n 1
+        echo    # (optional) move to a new line
+      fi
       if [[ ! $REPLY =~ ^[Yy]$ ]]; then
         if [[ "$0" = "$BASH_SOURCE" ]]; then
           echo_error "Aborted... \nThe version tag: $version is already used. And commit of $version and $RLS_TARGET_BRANCH are not equal. So, please use another one!"

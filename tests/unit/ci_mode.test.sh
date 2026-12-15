@@ -191,6 +191,75 @@ out="$(run_bounded 10 run_setup -u DB_APP_PWD DB_ADMIN_USER=sys DB_ADMIN_PWD=x D
 assert_contains "setup.sh --install without DB_APP_PWD in CI mode names the variable" "DB_APP_PWD" "${out}"
 
 #########################################
+# release.sh: the version tag exists on another commit
+#########################################
+
+# A project repo with an origin. Tag 1.0.0 sits on an old master commit,
+# master has moved on, develop has a new commit. .dbFlow holds this
+# checkout's lib.sh and release.sh and a build.sh stub, so nothing is built.
+# Prints the commit 1.0.0 points to locally, at origin, and master's commit.
+make_release_repo() {
+  local repo=$1
+  local origin="${repo}.origin.git"
+  rm -rf "${repo}" "${origin}"
+  git init -q --bare "${origin}"
+  git init -q -b master "${repo}"
+  (
+    cd "${repo}" || exit 1
+    git config user.email test@example.com
+    git config user.name test
+    git config commit.gpgsign false
+    git config tag.gpgsign false
+    mkdir .dbFlow
+    ln -s "${DBFLOW_DIR}/lib.sh" .dbFlow/lib.sh
+    ln -s "${DBFLOW_DIR}/release.sh" .dbFlow/release.sh
+    printf '#!/usr/bin/env bash\necho "build stub $*"\n' > .dbFlow/build.sh
+    chmod +x .dbFlow/build.sh
+    printf '.dbFlow/\nrelease.log\n' > .gitignore
+    echo a > a.txt && git add . && git commit -q -m A
+    git tag 1.0.0
+    git remote add origin "${origin}"
+    git push -q -u origin master
+    git push -q origin 1.0.0
+    git checkout -q -b develop
+    echo b > b.txt && git add . && git commit -q -m B
+    git push -q -u origin develop
+    git checkout -q master
+    echo c > c.txt && git add . && git commit -q -m C
+    git push -q
+  ) >/dev/null 2>&1
+}
+
+release_tag_state() {
+  local repo=$1
+  echo "local=$(git -C "${repo}" rev-parse '1.0.0^{commit}')"
+  echo "origin=$(git -C "${repo}.origin.git" rev-parse '1.0.0^{commit}')"
+  echo "master=$(git -C "${repo}" rev-parse master)"
+}
+
+RELEASE_REPO="${WORK}/release_project"
+make_release_repo "${RELEASE_REPO}"
+old_tag="$(git -C "${RELEASE_REPO}" rev-parse '1.0.0^{commit}')"
+
+run_release() { (cd "${RELEASE_REPO}" && env -u DBFLOW_JENKINS .dbFlow/release.sh --source develop --target master --version 1.0.0); }
+
+out="$(run_bounded 20 run_release </dev/null)"
+assert_contains "release.sh in CI mode goes on when the tag exists on another commit" "rc=0" "${out}"
+state="$(release_tag_state "${RELEASE_REPO}")"
+master_now="$(git -C "${RELEASE_REPO}" rev-parse master)"
+assert_contains "release.sh in CI mode moves the local tag to the target branch" "local=${master_now}" "${state}"
+assert_contains "release.sh in CI mode moves the tag at origin" "origin=${master_now}" "${state}"
+assert_not_contains "release.sh in CI mode no longer points the tag at the old commit" "local=${old_tag}" "${state}"
+
+make_release_repo "${RELEASE_REPO}"
+old_tag="$(git -C "${RELEASE_REPO}" rev-parse '1.0.0^{commit}')"
+RELEASE_SNIPPET="${WORK}/release_tty.sh"
+printf '%s\n' "unset DBFLOW_JENKINS; cd '${RELEASE_REPO}' && .dbFlow/release.sh --source develop --target master --version 1.0.0" > "${RELEASE_SNIPPET}"
+out="$(run_bounded 20 on_tty "${RELEASE_SNIPPET}" 'n')"
+assert_contains "release.sh on a terminal still asks before moving the tag" "Press y to recreate tag" "${out}"
+assert_contains "release.sh on a terminal keeps the tag when answered n" "local=${old_tag}" "$(release_tag_state "${RELEASE_REPO}")"
+
+#########################################
 echo
 echo "${passes} passed, ${failures} failed"
 [[ ${failures} -eq 0 ]]
