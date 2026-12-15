@@ -460,7 +460,14 @@ function toUpperCase() {
 export NLS_LANG="GERMAN_GERMANY.AL32UTF8"
 export NLS_DATE_FORMAT="DD.MM.YYYY HH24:MI:SS"
 export JAVA_TOOL_OPTIONS="-Duser.language=en -Duser.region=US -Dfile.encoding=UTF-8"
-export LANG="de_DE.utf8"
+# byte-order collation, so sort gives the same file order on every machine
+# (docs/adr/0003); LC_ALL would override it, so its value becomes LANG
+if [[ -n "${LC_ALL:-}" ]]; then
+  export LANG="${LC_ALL}"
+  unset LC_ALL
+fi
+export LANG="${LANG:-C.UTF-8}"
+export LC_COLLATE=C
 case $(uname | tr '[:upper:]' '[:lower:]') in
 mingw64_nt-10*)
   chcp.com 65001 > /dev/null 2>&1

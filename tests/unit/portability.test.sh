@@ -121,6 +121,26 @@ assert_eq "setup.sh -g -w with GNU-like base64: each password is one line in app
   "$(grep -E '^DB_(APP|ADMIN)_PWD=' "${project}/apply.env" | paste -sd '|' -)"
 
 #########################################
+# locale: byte-order collation, the user's LANG is kept
+#########################################
+
+project="$(make_project 'DB_TNS=file_tns')"
+show_locale='echo "lang=[${LANG}] collate=[${LC_COLLATE}] all=[${LC_ALL:-}]"'
+
+out="$(unset LANG LC_ALL LC_COLLATE; in_lib "${project}" "${show_locale}")"
+assert_contains "without LANG: LANG defaults to C.UTF-8, LC_COLLATE is C" "lang=[C.UTF-8] collate=[C] all=[]" "${out}"
+
+out="$(unset LC_ALL; LANG=en_US.UTF-8 LC_COLLATE=de_DE.UTF-8 in_lib "${project}" "${show_locale}")"
+assert_contains "a LANG set by the user is kept, a user LC_COLLATE is replaced by C" "lang=[en_US.UTF-8] collate=[C] all=[]" "${out}"
+
+# LC_ALL would override LC_COLLATE: its value moves to LANG
+out="$(LANG=de_DE.UTF-8 LC_ALL=en_US.UTF-8 in_lib "${project}" "${show_locale}")"
+assert_contains "a user LC_ALL does not override LC_COLLATE, it becomes LANG" "lang=[en_US.UTF-8] collate=[C] all=[]" "${out}"
+
+out="$(LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 in_lib "${project}" "printf 'b\nB\na\nA\n_\n' | sort | paste -sd ' ' -")"
+assert_contains "sort uses byte order whatever the user's locale" "A B _ a b" "${out}"
+
+#########################################
 echo
 echo "${passes} passed, ${failures} failed"
 [[ ${failures} -eq 0 ]]
