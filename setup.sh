@@ -1168,14 +1168,11 @@ function generate() {
       sed "s/\^schema_name/${wiz_project_name}_logic/g" .dbFlow/scripts/setup/users/01_schema.sql > "${targetpath}/users/02_create_${wiz_project_name}_logic.sql"
       sed "s/\^schema_name/${wiz_project_name}_app/g" .dbFlow/scripts/setup/users/01_schema.sql > "${targetpath}/users/03_create_${wiz_project_name}_app.sql"
 
-      schema_file="${targetpath}/users/01_create_${wiz_project_name}_data.sql"
-      sed "s/\^wiz_db_app_user/${wiz_project_name}_depl/g" "${schema_file}" > "${schema_file}.tmp" && mv "${schema_file}.tmp" "${schema_file}"
-
-      schema_file="${targetpath}/users/02_create_${wiz_project_name}_logic.sql"
-      sed "s/\^wiz_db_app_user/${wiz_project_name}_depl/g" "${schema_file}" > "${schema_file}.tmp" && mv "${schema_file}.tmp" "${schema_file}"
-
-      schema_file="${targetpath}/users/03_create_${wiz_project_name}_app.sql"
-      sed "s/\^wiz_db_app_user/${wiz_project_name}_depl/g" "${schema_file}" > "${schema_file}.tmp" && mv "${schema_file}.tmp" "${schema_file}"
+      for schema_file in 01_create_${wiz_project_name}_data.sql \
+                         02_create_${wiz_project_name}_logic.sql \
+                         03_create_${wiz_project_name}_app.sql; do
+        rewrite_file "${targetpath}/users/${schema_file}" "s/\^wiz_db_app_user/${wiz_project_name}_depl/g"
+      done
 
     elif [[ $(toLowerCase "${wiz_project_mode}") == "s" ]]; then
       # SINGLE: the schema folder is only a label, so create and grant
@@ -1215,20 +1212,17 @@ function generate() {
 
     # workspace files
     if [[ $(toLowerCase "${wiz_project_mode}") != "f" ]]; then
-      workspace_file="${targetpath}/workspaces/${wiz_project_name}/create_00_workspace.sql"
-      sed "s/\^workspace/${wiz_project_name}/g" "${workspace_file}" > "${workspace_file}.tmp" && mv "${workspace_file}.tmp" "${workspace_file}"
-
-      wsadmin_file="${targetpath}/workspaces/${wiz_project_name}/create_01_user_wsadmin.sql"
-      sed "s/\^workspace/${wiz_project_name}/g" "${wsadmin_file}" > "${wsadmin_file}.tmp" && mv "${wsadmin_file}.tmp" "${wsadmin_file}"
-
+      local ws_app_schema="${wiz_project_name}_app"
       if [[ $(toLowerCase "${wiz_project_mode}") == "s" ]]; then
         # SINGLE: the workspace schema is DB_APP_USER, resolved from env.sql
-        sed "s/\^app_schema/^db_app_user/g" "${workspace_file}" > "${workspace_file}.tmp" && mv "${workspace_file}.tmp" "${workspace_file}"
-        sed "s/\^app_schema/^db_app_user/g" "${wsadmin_file}" > "${wsadmin_file}.tmp" && mv "${wsadmin_file}.tmp" "${wsadmin_file}"
-      else
-        sed "s/\^app_schema/${wiz_project_name}_app/g" "${workspace_file}" > "${workspace_file}.tmp" && mv "${workspace_file}.tmp" "${workspace_file}"
-        sed "s/\^app_schema/${wiz_project_name}_app/g" "${wsadmin_file}" > "${wsadmin_file}.tmp" && mv "${wsadmin_file}.tmp" "${wsadmin_file}"
+        ws_app_schema="^db_app_user"
       fi
+
+      # one rewrite per file, so a failure never leaves it half rewritten
+      for ws_file in create_00_workspace.sql create_01_user_wsadmin.sql; do
+        rewrite_file "${targetpath}/workspaces/${wiz_project_name}/${ws_file}" \
+          "s/\^workspace/${wiz_project_name}/g;s/\^app_schema/${ws_app_schema}/g"
+      done
     fi
   fi
 
@@ -1272,6 +1266,19 @@ EOF
 
 }
 
+# check_name <kind> <name>: exits 4 unless <name> is a valid schema name: a
+# letter, then letters, digits or _. Names become folder names and go into sed
+# replacements (rewrite_file), so /, & or \ must not get through (#98).
+function check_name() {
+  local kind=$1
+  local name=$2
+
+  if [[ ! "${name}" =~ ^[a-zA-Z][a-zA-Z0-9_]*$ ]]; then
+    printf "${RED}Invalid %s name '%s'! Use only letters, digits and _, starting with a letter.${NC}\n" "${kind}" "${name}" 1>&2
+    exit 4
+  fi
+}
+
 function add_workspace () {
   local workspace_name=${1}
 
@@ -1302,6 +1309,10 @@ function add_workspace () {
     done
   fi
 
+  # the folder name is the schema that replaces ^app_schema
+  schema_name=$(basename "${chosen_folder}")
+  check_name "schema" "${schema_name}"
+
   # add workspace folder to chosen folder
   mkdir -p "${chosen_folder}/${workspace_name}"
 
@@ -1313,12 +1324,10 @@ function add_workspace () {
   printf "see folder: ${BORANGE}${targetpath}/workspaces/${workspace_name}${NC}\n"
   ls -la "${targetpath}/workspaces/${workspace_name}"
 
-  schema_name=$(basename "${chosen_folder}")
   # loop through files and replace placeholders
   for file in "${targetpath}/workspaces/${workspace_name}"/*; do
     if [[ -f "${file}" ]]; then
-      sed "s/\^workspace/${workspace_name}/g" "${file}" > "${file}.tmp" && mv "${file}.tmp" "${file}"
-      sed "s/\^app_schema/${schema_name}/g" "${file}" > "${file}.tmp" && mv "${file}.tmp" "${file}"
+      rewrite_file "${file}" "s/\^workspace/${workspace_name}/g;s/\^app_schema/${schema_name}/g"
     fi
   done
 
@@ -1344,7 +1353,7 @@ function add_schema () {
   # edit files and replace placeholders
   schema_file="${targetpath}/users/${file_count}_create_${schema_name}.sql"
   sed "s/\^schema_name/${schema_name}/g" .dbFlow/scripts/setup/users/01_schema.sql > "${schema_file}"
-  sed "s/\^wiz_db_app_user/${schema_name}_depl/g" "${schema_file}" > "${schema_file}.tmp" && mv "${schema_file}.tmp" "${schema_file}"
+  rewrite_file "${schema_file}" "s/\^wiz_db_app_user/${schema_name}_depl/g"
 
   echo_success "Schema ${schema_name} added successfully, schema creation file ${schema_file} created, you can edit or run it now"
 
@@ -1458,40 +1467,28 @@ function check_params_and_run_command() {
 
     ####
   if [[ ${gen_project_option} == "YES" ]] && [[ ${#pname_argument} -gt 2 ]]; then
-    if [[ "${pname_argument}" =~ ^[a-zA-Z][a-zA-Z0-9_]*$ ]]; then
-      # Default: use wizard
-      if [[ ${wizard_option} != "YES" ]]; then
-        wizard ${pname_argument} ${envonly_option} "NO"
-      fi
-      # the arguments win over the environment (wiz_project_name, env_only)
-      wiz_project_name="${pname_argument}"
-      env_only="${envonly_option}"
-      generate
-      exit 0
-    else
-      printf "${RED}Invalid project name! Project name must be a valid schema name.${NC}\n" 1>&2
-      exit 4
+    check_name "project" "${pname_argument}"
+    # Default: use wizard
+    if [[ ${wizard_option} != "YES" ]]; then
+      wizard ${pname_argument} ${envonly_option} "NO"
     fi
+    # the arguments win over the environment (wiz_project_name, env_only)
+    wiz_project_name="${pname_argument}"
+    env_only="${envonly_option}"
+    generate
+    exit 0
   fi
 
   if [[ ${add_workspace_option} == "YES" ]] && [[ ${#pname_argument} -gt 2 ]]; then
-    if [[ "${pname_argument}" =~ ^[a-zA-Z][a-zA-Z0-9_]*$ ]]; then
-      add_workspace ${pname_argument}
-      exit 0
-    else
-      printf "${RED}Invalid workspace name!${NC}\n" 1>&2
-      exit 4
-    fi
+    check_name "workspace" "${pname_argument}"
+    add_workspace ${pname_argument}
+    exit 0
   fi
 
   if [[ ${add_schema_option} == "YES" ]] && [[ ${#pname_argument} -gt 2 ]]; then
-    if [[ "${pname_argument}" =~ ^[a-zA-Z][a-zA-Z0-9_]*$ ]]; then
-      add_schema ${pname_argument}
-      exit 0
-    else
-      printf "${RED}Invalid schema name!${NC}\n" 1>&2
-      exit 4
-    fi
+    check_name "schema" "${pname_argument}"
+    add_schema ${pname_argument}
+    exit 0
   fi
 
   if [[ ${copy_config_option} == "YES" ]] && [[ ${#folder_argument} -gt 2 ]]; then

@@ -275,7 +275,7 @@ function gen_changelog() {
 
   if [[ -n ${targetfile} ]]; then
     if [[ ${append_existing} == "YES" ]] && [[ -f ${targetfile} ]]; then
-      sed '1d' "${targetfile}" > "${targetfile}.tmp" && mv "${targetfile}.tmp" "${targetfile}"
+      rewrite_file "${targetfile}" '1d'
       cat "${targetfile}" >> "${logf}"
       rm "${targetfile}"
     fi
