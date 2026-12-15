@@ -26,10 +26,7 @@ curl -OL "https://github.com/OraOpenSource/Logger/raw/master/releases/logger_${t
 unzip logger_${tag_name}.zip -d logger
 rm logger_${tag_name}.zip
 
-if [[ -z "$DB_ADMIN_USER" ]]; then
-  read -p "Enter username of admin user (admin, sys, ...) [sys]: " DB_ADMIN_USER
-  DB_ADMIN_USER=${DB_ADMIN_USER:-"sys"}
-fi
+ask4admin_user
 
 if [[ $(toLowerCase $DB_ADMIN_USER) != "sys" ]]; then
   DBA_OPTION=""
@@ -37,7 +34,7 @@ if [[ $(toLowerCase $DB_ADMIN_USER) != "sys" ]]; then
 fi
 
 if [[ -z "$DB_ADMIN_PWD" ]]; then
-  ask4pwd "Enter password für user ${DB_ADMIN_USER}: "
+  ask4pwd "Enter password für user ${DB_ADMIN_USER}: " DB_ADMIN_PWD
   DB_ADMIN_PWD=${pass}
 fi
 
@@ -59,6 +56,9 @@ if [[ "${LOGGER_INSTALLED}" == *"true"* ]]
 then
   if [[ $yes == "YES" ]]; then
     reinstall="Y"
+  elif is_ci_mode; then
+    echo_warning "Logger is already installed and is kept (CI mode, use -f to reinstall)"
+    reinstall="N"
   else
     read -p "$(echo -e ${BWHITE}"Logger is allready installed. Would you like to reinstall? (Y/N) [Y]: "${NC})" reinstall
     reinstall=${reinstall:-"Y"}

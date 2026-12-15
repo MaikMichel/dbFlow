@@ -176,7 +176,7 @@ The apply.sh command applies a release to the respective configured database. Th
 
 
 
-By specifying the ``-i/--init`` flag, an init release is retrieved from the depot and then applied. Schema clearing is opt-in and requires ``CLEAR_SCHEMA_ON_INIT=YES`` in ``apply.env`` or the environment. If no password is stored in the apply.env (this is recommended), it will be requested at the very beginning. When you provide an environment variable called ``DBFLOW_JENKINS`` with any value the question is skipped.
+By specifying the ``-i/--init`` flag, an init release is retrieved from the depot and then applied. Schema clearing is opt-in and requires ``CLEAR_SCHEMA_ON_INIT=YES`` in ``apply.env`` or the environment. If no password is stored in the apply.env (this is recommended), it will be requested at the very beginning. Before an init release is applied, dbFlow asks you to confirm. In [CI mode](#ci-mode) this question is skipped.
 
 
 ```shell
@@ -227,6 +227,7 @@ $ .dbFlow/apply.sh --patch --version 1.1.0 --redolog ./_log_path/test/failure/20
 ### Interactive Execution
 
 By using the option `-s/--stepwise` you are able to run the execution stepwise. Before each section of execution you will be asked to proceed.
+In [CI mode](#ci-mode) no one can answer, so `apply.sh -s` stops with an error before anything is deployed.
 
 
 !!! note "Note"
@@ -294,6 +295,8 @@ Use the option `-t/--target <branch>` to specifiy to which branch the changes wi
 This option is required, when not running as nightly build tests (`-b/--build` ). You have to use semantinc naming conventions, which can be found here: [https://semver.org/](https://semver.org/).
 Since version 3 are allowed to place as argument on of the following constants: major|minor|patch . In this case dbFlow will calculate the next version number based on the last version tag. When this is not possible maybe due to a not present semver tag, dbFlow will cancel with an error.
 
+If the version tag already exists on another commit, dbFlow asks whether to recreate the tag on the target branch. In [CI mode](#ci-mode) the tag is moved without asking.
+
 ```shell
   .dbFlow/release.sh --source test --target master --version minor
 ```
@@ -332,6 +335,30 @@ $ .dbFlow/release.sh --source develop --target master --build --apply ../instanc
 - ***keep***
 
 The ``-k/--keep`` option prevents the working folders in the depot directory from being deleted.
+
+## CI mode
+
+A run is in **CI mode** when no one is at the keyboard: the environment variable `DBFLOW_JENKINS` is set (any value), or stdin is not a terminal (a CI/CD job, a coding agent, `</dev/null`, a pipe). In CI mode no dbFlow script waits for input. Each question either takes its default or stops the run with an error message and a non-zero exit code:
+
+| Situation | Interactive (terminal, no `DBFLOW_JENKINS`) | CI mode |
+|---|---|---|
+| A password is missing (`DB_APP_PWD`, `DB_ADMIN_PWD`) | asked for | stops, naming the variable to set. Passwords are never read from stdin |
+| `setup.sh --install` without `DB_ADMIN_USER` | asked for, default `sys` | stops, naming `DB_ADMIN_USER` |
+| `setup.sh --install`: a feature (logger, tapi, teplsql, utplsql) is already installed | asks to reinstall | keeps it with a warning (`-f` still reinstalls) |
+| `apply.sh -s/--stepwise` | asks before each step | stops during argument parsing, before anything is deployed |
+| `apply.sh --init` | asks to confirm | goes on, also without a terminal. Clearing the schemas still needs `CLEAR_SCHEMA_ON_INIT=YES` |
+| build and apply dbFlow versions differ | asks to proceed | goes on |
+| `REMIND_ME` is set | asks to proceed | prints the reminder as a warning and goes on |
+| `release.sh`: the version tag exists on another commit | asks to recreate the tag | moves the tag to the target branch |
+| `build.sh` on master/main | asks to commit, tag and push the version | skipped |
+
+One check is not CI mode: when the depot is a git repository with a remote, `build.sh` commits and pushes the artifact to it. Only `DBFLOW_JENKINS` skips that push, with an info line saying so. Runs without a terminal but without `DBFLOW_JENKINS` (an IDE extension, a coding agent) still push.
+
+So in CI/CD, provide every value dbFlow would otherwise ask for (passwords, `DB_ADMIN_USER`, ...) as environment variables or in `apply.env`.
+
+!!! note "Not covered"
+
+    `setup.sh --add_workspace` and the project wizard (`setup.sh --generate` without `-w`) are meant for development and still expect someone at the keyboard.
 
 ## APEX targets over SQLNET
 

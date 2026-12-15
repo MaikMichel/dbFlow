@@ -415,22 +415,19 @@ function install() {
     echo_warning "Force option detected!"
   fi
 
-  if [[ -z "$DB_ADMIN_USER" ]]; then
-    read -r -p "Enter username of admin user (admin, sys, ...) [sys]: " DB_ADMIN_USER
-    DB_ADMIN_USER=${DB_ADMIN_USER:-"sys"}
-  fi
+  ask4admin_user
 
   if [[ $(toLowerCase "${DB_ADMIN_USER}") != "sys" ]]; then
    DBA_OPTION=""
   fi
 
   if [[ -z "$DB_ADMIN_PWD" ]]; then
-    ask4pwd "Enter password für user ${DB_ADMIN_USER}: "
+    ask4pwd "Enter password für user ${DB_ADMIN_USER}: " DB_ADMIN_PWD
     DB_ADMIN_PWD="${pass}"
   fi
 
   if [[ -z "$DB_APP_PWD" ]]; then
-    ask4pwd "Enter password für user ${DB_APP_USER}: "
+    ask4pwd "Enter password für user ${DB_APP_USER}: " DB_APP_PWD
     DB_APP_PWD="${pass}"
   fi
 
@@ -624,6 +621,17 @@ function manage_agents_file() {
 }
 
 
+# wizard_ask4pwd <prompt>
+# The wizard's password questions are optional: blank means "asked for later".
+# In CI mode no one can answer, so they take that default without reading.
+function wizard_ask4pwd() {
+  if is_ci_mode; then
+    pass=""
+  else
+    ask4pwd "$1"
+  fi
+}
+
 function wizard() {
   wiz_project_name="${1}"
   env_only=${2}
@@ -696,17 +704,17 @@ function wizard() {
     read -r -p "$(printf "Enter username of admin user (${BUNLINE}admin${NC}, ${BUNLINE}sys${NC}, ...) [${BGRAY}${local_db_admin_user}${NC}]: ")" wiz_db_admin_user
     wiz_db_admin_user=${wiz_db_admin_user:-"${local_db_admin_user}"}
 
-    ask4pwd "$(printf "Enter password for ${BUNLINE}${wiz_db_admin_user}${NC} [${BGRAY}leave blank and you will be asked for${NC}]: ")"
+    wizard_ask4pwd "$(printf "Enter password for ${BUNLINE}${wiz_db_admin_user}${NC} [${BGRAY}leave blank and you will be asked for${NC}]: ")"
     if [[ ${pass} != "" ]]; then
       wiz_db_admin_pwd=`echo "${pass}"`
     fi
 
     if [[ $(toLowerCase "${wiz_project_mode}") != "s" ]]; then
       wiz_db_app_user=${DB_APP_USER-"${wiz_project_name}_depl"}
-      ask4pwd "$(printf "Enter password for deployment_user (proxyuser: ${BUNLINE}${wiz_db_app_user}${NC}) [${BGRAY}leave blank and you will be asked for${NC}]: ")"
+      wizard_ask4pwd "$(printf "Enter password for deployment_user (proxyuser: ${BUNLINE}${wiz_db_app_user}${NC}) [${BGRAY}leave blank and you will be asked for${NC}]: ")"
     else
       wiz_db_app_user=${DB_APP_USER-"${wiz_project_name}"}
-      ask4pwd "$(printf "Enter password for user ${BUNLINE}${wiz_db_app_user}${NC} [${BGRAY}leave blank and you will be asked for${NC}]: ")"
+      wizard_ask4pwd "$(printf "Enter password for user ${BUNLINE}${wiz_db_app_user}${NC} [${BGRAY}leave blank and you will be asked for${NC}]: ")"
     fi
     if [[ ${pass} != "" ]]; then
       wiz_db_app_pwd=`echo "${pass}"`

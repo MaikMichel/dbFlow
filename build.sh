@@ -1271,36 +1271,30 @@ function make_a_new_version() {
 function check_push_to_depot() {
   local current_path=$(pwd)
 
-  if [[ -z ${DBFLOW_JENKINS:-} ]]; then
-    # go to depot
-    cd "$(pwd)/$DEPOT_PATH"
+  # go to depot
+  cd "$(pwd)/$DEPOT_PATH"
 
-    # is this a git repot?
-    if [[ -d ".git" ]]; then
+  # is this a git repo with a remote?
+  if [[ -d ".git" ]] && [[ -n "$(git remote)" ]]; then
+    # Not CI mode on purpose: only a pipeline (DBFLOW_JENKINS) skips the push,
+    # runs without a terminal (IDE extensions, agents) still push (#52)
+    if [[ -n ${DBFLOW_JENKINS:-} ]]; then
+      echo_info "DBFLOW_JENKINS is set: the artifact is not pushed to the depot repository"
+    elif [[ -n $(git status -s) ]]; then
+      git pull
+      git add "${targetpath}.tar.gz"
+      git commit -m "Adds ${targetpath}.tar.gz"
+      git push
+    fi # git status
+  fi # git repo with remote
 
-      # is there a remote?
-      if [[ -n "$(git remote)" ]]; then
-
-        if [[ -n $(git status -s) ]]; then
-          git pull
-          git add "${targetpath}.tar.gz"
-          git commit -m "Adds ${targetpath}.tar.gz"
-          git push
-        fi # git status
-
-      fi # git remote
-
-    fi # git path
-
-    # and back to start
-    cd "${current_path}"
-
-  fi # DBFLOW_JENKINS
+  # and back to start
+  cd "${current_path}"
 }
 
 
 function check_make_new_version() {
-  if [[ -z ${DBFLOW_JENKINS:-} ]] && [[ -z ${DBFLOW_RELEASE_IS_RUNNUNG:-} ]]; then
+  if ! is_ci_mode && [[ -z ${DBFLOW_RELEASE_IS_RUNNUNG:-} ]]; then
     # on branch master ask if we should tag current version and conmmit
     prod_branches=( "master" "main" )
     if [[ " ${prod_branches[@]} " =~ " ${branch} " ]]; then
@@ -1323,7 +1317,7 @@ function check_make_new_version() {
       esac
 
     fi
-  fi # DBFLOW_JENKINS
+  fi # CI mode
 }
 
 

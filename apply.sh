@@ -1132,6 +1132,12 @@ function check_params() {
     usage 0
   fi
 
+  # stepwise asks before every step, so it needs someone at the keyboard
+  if [[ ${stepwise_option} == "YES" ]] && is_ci_mode; then
+    echo_error "CI mode: --stepwise asks before every step and no one can answer here. Run without -s / --stepwise"
+    exit 1
+  fi
+
   # Rule 1: init or patch
   if [[ ${init_option} == "NO" ]] && [[ ${patch_option} == "NO" ]]; then
     echo_error "Missing apply mode, init or patch using flags -i or -p"
@@ -1275,7 +1281,7 @@ function validate_dbflow_version() {
       timelog "Mismatched Versions build vs apply" "${warning}"
       timelog ":${version_apply}: != :${version_built}:" "${warning}"
 
-      if [[ -z ${DBFLOW_JENKINS:-} ]]; then
+      if ! is_ci_mode; then
         read -r -p "$(echo -e "${BORANGE}Version mismatch${NC} - Do you want to proceed? (y/n)" ) " -n 1
         echo    # (optional) move to a new line
         if [[ ! $REPLY =~ ^[Yy]$ ]]
@@ -1283,7 +1289,7 @@ function validate_dbflow_version() {
             [[ "$0" = "$BASH_SOURCE" ]] && exit 1 || return 1 # handle exits from shell or function but don't exit interactive shell
         fi
       else
-        timelog "Running different dbFlow version but JENKINS is set, so keep on running"
+        timelog "Running different dbFlow version in CI mode, so keep on running"
       fi
     fi
   fi
@@ -1292,17 +1298,17 @@ function validate_dbflow_version() {
 function validate_init_mode() {
   # init mode installs a full artifact; schema clearing is guarded separately.
   if [[ "${mode}" == "init" ]]; then
-    if [[ -z ${DBFLOW_JENKINS:-} ]] && [[ "${version}" != "install" ]]; then
+    if ! is_ci_mode && [[ "${version}" != "install" ]]; then
       timelog "You are using init mode. Schema clearing is disabled unless CLEAR_SCHEMA_ON_INIT=YES is set" "${warning}"
-      timelog "If you are running dbFLow inside CI/CD you can place DBFLOW_JENKINS as environment var with any value" "${warning}"
-      read -r -p "$(echo -e "${RED}CI/CD not set${NC} - Do you want to proceed? (y/n)" ) " -n 1
+      timelog "Inside CI/CD dbFlow runs in CI mode and does not ask: set DBFLOW_JENKINS (any value) or run without a terminal" "${warning}"
+      read -r -p "$(echo -e "${RED}Not in CI mode (DBFLOW_JENKINS set or no terminal)${NC} - Do you want to proceed? (y/n)" ) " -n 1
       echo    # (optional) move to a new line
       if [[ ! $REPLY =~ ^[Yy]$ ]]
       then
           [[ "$0" = "$BASH_SOURCE" ]] && exit 1 || return 1 # handle exits from shell or function but don't exit interactive shell
       fi
     else
-      timelog "Running init on JENKINS or version is install"
+      timelog "Running init without asking: CI mode (DBFLOW_JENKINS set or no terminal) or version is install"
     fi
   fi
 }
@@ -1408,7 +1414,7 @@ function prepare_redo() {
 function read_db_pass() {
   if [[ "${CONN_MODE}" == "SQLNET" ]]; then
     if [[ -z "$DB_APP_PWD" ]]; then
-      ask4pwd "Enter Password for deployment user ${DB_APP_USER} on ${DB_TNS}: "
+      ask4pwd "Enter Password for deployment user ${DB_APP_USER} on ${DB_TNS}: " DB_APP_PWD
       DB_APP_PWD=${pass}
     else
       timelog "Password has already been set"

@@ -58,9 +58,42 @@ NUMBERPATTERN='^[0-9]+$'
 THIS_OS=$(uname)
 
 
+# CI mode: no one is at the keyboard. On when DBFLOW_JENKINS is set or
+# stdin is not a terminal. In CI mode no script waits for input.
+function is_ci_mode() {
+  [[ -n ${DBFLOW_JENKINS:-} ]] || [[ ! -t 0 ]]
+}
+
+# ask4admin_user
+# Makes sure DB_ADMIN_USER is set. When it is missing, asks for it on the
+# terminal (default sys). In CI mode it never asks: it returns 1, which stops callers under errexit.
+function ask4admin_user() {
+  if [[ -n "${DB_ADMIN_USER:-}" ]]; then
+    return 0
+  fi
+
+  if is_ci_mode; then
+    echo_error "CI mode: no one can enter the admin user here. Set DB_ADMIN_USER (admin, sys, ...) in the environment or in apply.env"
+    [[ "$0" = "$BASH_SOURCE" ]] && exit 1 || return 1 # callers run under errexit, so they stop non-zero too
+  fi
+
+  read -r -p "Enter username of admin user (admin, sys, ...) [sys]: " DB_ADMIN_USER
+  DB_ADMIN_USER=${DB_ADMIN_USER:-"sys"}
+}
+
 pass=""
+# ask4pwd <prompt> [<variable>]
+# Reads a password from the terminal into $pass. In CI mode it never reads
+# (not even from stdin): it names <variable> to set and returns 1, which stops callers under errexit.
 function ask4pwd() {
   local prompt_text=$1
+  local var_name=${2:-}
+
+  if is_ci_mode; then
+    pass=""
+    echo_error "CI mode: no one can enter a password here. Set ${var_name:-the password variable} in the environment or in apply.env"
+    [[ "$0" = "$BASH_SOURCE" ]] && exit 1 || return 1 # callers run under errexit, so they stop non-zero too
+  fi
 
   unset CHARCOUNT
   PROMPT=""
@@ -688,6 +721,11 @@ function validate_passes() {
 
 function check_remind_me() {
   if [[ -n "${REMIND_ME}" ]]; then
+    if is_ci_mode; then
+      echo_warning "Remind me detected (CI mode, continuing) - ${REMIND_ME}"
+      return 0
+    fi
+
     read -r -p "$(echo -e "${BORANGE}Remind me detected${NC} - ${REMIND_ME} -> Proceed? (y/n)" ) " -n 1
 
     echo    # (optional) move to a new line
