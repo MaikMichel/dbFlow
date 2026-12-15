@@ -266,16 +266,15 @@ ln -s "${DBFLOW_DIR}" "${BUILD_PROJECT}/.dbFlow"
 depot_commits() { git -C "${BUILD_PROJECT}/_depot" rev-list --count HEAD; }
 
 before="$(depot_commits)"
-out="$(run_bounded 60 env -u DBFLOW_JENKINS bash -c "cd '${BUILD_PROJECT}' && .dbFlow/build.sh --init --version 1.0.0" </dev/null)"
-assert_contains "build.sh in CI mode builds the artifact" "rc=0" "${out}"
-assert_contains "build.sh in CI mode says it skips the depot push and why" "CI mode (DBFLOW_JENKINS set or no terminal): the artifact is not pushed to the depot" "${out}"
-assert_eq "build.sh in CI mode does not commit to the depot" "${before}" "$(depot_commits)"
+out="$(run_bounded 60 env DBFLOW_JENKINS=1 bash -c "cd '${BUILD_PROJECT}' && .dbFlow/build.sh --init --version 1.0.0" </dev/null)"
+assert_contains "build.sh with DBFLOW_JENKINS builds the artifact" "rc=0" "${out}"
+assert_contains "build.sh with DBFLOW_JENKINS says it skips the depot push and why" "DBFLOW_JENKINS is set: the artifact is not pushed to the depot" "${out}"
+assert_eq "build.sh with DBFLOW_JENKINS does not commit to the depot" "${before}" "$(depot_commits)"
 
-BUILD_SNIPPET="${WORK}/build_tty.sh"
-printf '%s\n' "unset DBFLOW_JENKINS; cd '${BUILD_PROJECT}' && .dbFlow/build.sh --init --version 1.0.1" > "${BUILD_SNIPPET}"
-out="$(run_bounded 60 on_tty "${BUILD_SNIPPET}")"
-assert_not_contains "build.sh on a terminal does not mention skipping the depot push" "not pushed to the depot" "${out}"
-assert_not_contains "build.sh on a terminal still pushes the artifact to the depot" "${before}" "$(depot_commits)"
+out="$(run_bounded 60 env -u DBFLOW_JENKINS bash -c "cd '${BUILD_PROJECT}' && .dbFlow/build.sh --init --version 1.0.1" </dev/null)"
+assert_contains "build.sh without a terminal builds the artifact" "rc=0" "${out}"
+assert_not_contains "build.sh without a terminal and without DBFLOW_JENKINS does not skip the depot push" "not pushed to the depot" "${out}"
+assert_not_contains "build.sh without a terminal and without DBFLOW_JENKINS still pushes the artifact to the depot" "${before}" "$(depot_commits)"
 
 #########################################
 # setup features: install_{logger,tapi,teplsql,utplsql}.sh

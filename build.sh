@@ -1276,8 +1276,10 @@ function check_push_to_depot() {
 
   # is this a git repo with a remote?
   if [[ -d ".git" ]] && [[ -n "$(git remote)" ]]; then
-    if is_ci_mode; then
-      echo_info "CI mode (DBFLOW_JENKINS set or no terminal): the artifact is not pushed to the depot repository"
+    # Not CI mode on purpose: only a pipeline (DBFLOW_JENKINS) skips the push,
+    # runs without a terminal (IDE extensions, agents) still push (#52)
+    if [[ -n ${DBFLOW_JENKINS:-} ]]; then
+      echo_info "DBFLOW_JENKINS is set: the artifact is not pushed to the depot repository"
     elif [[ -n $(git status -s) ]]; then
       git pull
       git add "${targetpath}.tar.gz"

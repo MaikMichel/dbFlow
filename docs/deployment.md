@@ -351,7 +351,8 @@ A run is in **CI mode** when no one is at the keyboard: the environment variable
 | `REMIND_ME` is set | asks to proceed | prints the reminder as a warning and goes on |
 | `release.sh`: the version tag exists on another commit | asks to recreate the tag | moves the tag to the target branch |
 | `build.sh` on master/main | asks to commit, tag and push the version | skipped |
-| `build.sh` with a git depot | pushes the artifact to the depot | skipped, with an info line saying it is skipped because of CI mode |
+
+One check is not CI mode: when the depot is a git repository with a remote, `build.sh` commits and pushes the artifact to it. Only `DBFLOW_JENKINS` skips that push, with an info line saying so. Runs without a terminal but without `DBFLOW_JENKINS` (an IDE extension, a coding agent) still push.
 
 So in CI/CD, provide every value dbFlow would otherwise ask for (passwords, `DB_ADMIN_USER`, ...) as environment variables or in `apply.env`.
 
