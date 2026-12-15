@@ -136,28 +136,45 @@ function print_rest_response_as_problem_lines() {
     return 0
   fi
 
-  # Return silently for successful JSON response
+  local is_success="false"
   if jq -e '(.success // false) == true' >/dev/null 2>&1 <<< "${json_response}"; then
-    return 0
+    is_success="true"
   fi
 
-  # 1) Primary path: parse detailed user_errors into matcher compatible lines
+  # 1) Primary path: parse detailed user_errors into matcher compatible lines.
+  #    They come with a real error (success:false) and with compile problems
+  #    (ORA-24344, success:true, entry status WARNING), see docs/adr/0004.
+  #    Entries with status WARNING but without user_errors get one line
+  #    from their error_message.
   local parsed_lines
+  local parse_rc=0
   parsed_lines=$(jq -r --arg default_file "${default_fileinfo}" '
-      [ .log_results[]?.user_errors[]? |
-        [
-          ((.attribute // "ERROR") | ascii_upcase),
-          (.typeid // "ORA-24344"),
-          (.fileinfo // $default_file),
-          ((.errtext // "Compilation error") | gsub("[\\r\\n]+"; " "))
-        ]
+      [ .log_results[]? |
+        if ((.user_errors // []) | length) > 0 then
+          .user_errors[] |
+          [
+            ((.attribute // "ERROR") | ascii_upcase),
+            (.typeid // "ORA-24344"),
+            (.fileinfo // $default_file),
+            ((.errtext // "Compilation error") | gsub("[\\r\\n]+"; " "))
+          ]
+        elif (.status // "") == "WARNING" then
+          [
+            "WARNING",
+            "ORA-24344",
+            $default_file,
+            ((.error_message // "Compilation error") | gsub("[\\r\\n]+"; " "))
+          ]
+        else
+          empty
+        end
       ]
       | .[]
       | @tsv
-    ' <<< "${json_response}" 2>/dev/null)
+    ' <<< "${json_response}" 2>/dev/null) || parse_rc=$?
 
-  if [[ $? -ne 0 ]]; then
-    # Fallback: at least emit raw response so user sees compile failure.
+  if [[ ${parse_rc} -ne 0 ]]; then
+    # Fallback: at least emit raw response so user sees the problem.
     [[ -z "${json_response}" ]] || echo "${json_response}"
     return 0
   fi
@@ -171,13 +188,31 @@ function print_rest_response_as_problem_lines() {
     return 0
   fi
 
+  [[ "${is_success}" == "false" ]] || return 0
+
   # 2) Secondary path: fallback from top-level/log_results message
   local fallback_code
   local fallback_message
-  fallback_code=$(jq -r 'if .code != null then (.code|tostring) else "ORA-ERROR" end' <<< "${json_response}" 2>/dev/null)
-  fallback_message=$(jq -r 'first([.log_results[]?.error_message?, .cause?, .message?] | map(select(. != null and . != ""))[]) // "Compilation error"' <<< "${json_response}" 2>/dev/null)
+  fallback_code=$(jq -r 'if .code != null then (.code|tostring) else "ORA-ERROR" end' <<< "${json_response}" 2>/dev/null) || true
+  fallback_message=$(jq -r 'first([.log_results[]?.error_message?, .cause?, .message?] | map(select(. != null and . != ""))[]) // "Compilation error"' <<< "${json_response}" 2>/dev/null) || true
   REST_ERRORS_FOUND=1
   print_problem_line "ERROR" "${fallback_code}" "${default_fileinfo}" "${fallback_message}"
+}
+
+# A rest_compile response counts as success only when it is JSON with
+# success:true. Anything else (success:false, an HTML error page, an empty
+# answer) is a real error and stops the deployment (docs/adr/0004).
+function rest_response_succeeded() {
+  local json_response="$1"
+
+  if command -v jq >/dev/null 2>&1; then
+    jq -e '(.success // false) == true' >/dev/null 2>&1 <<< "${json_response}"
+    return $?
+  fi
+
+  local compact_response
+  compact_response=$(echo "${json_response}" | tr -d '\r\n')
+  [[ "${compact_response}" =~ ^[[:space:]]*\{ ]] && [[ "${compact_response}" =~ \"success\"[[:space:]]*:[[:space:]]*true ]]
 }
 
 function ensure_rest_access_token() {
@@ -530,15 +565,17 @@ function run_sql_file_rest() {
     return ${curl_rc}
   fi
 
-  # Print response only when it is not JSON or JSON.success != true
+  # Print problem lines whenever there are any: real errors (success:false)
+  # and compile problems (ORA-24344, success:true). Only success:true goes on.
   if [[ "${curl_response}" =~ ^[[:space:]]*\{ ]]; then
-    local compact_response
-    compact_response=$(echo "${curl_response}" | tr -d '\r\n')
-    if [[ ! "${compact_response}" =~ \"success\"[[:space:]]*:[[:space:]]*true ]]; then
-      print_rest_response_as_problem_lines "${curl_response}" "${rel_file}"
-    fi
+    print_rest_response_as_problem_lines "${curl_response}" "${rel_file}"
   else
     [[ -z "${curl_response}" ]] || echo "${curl_response}"
+  fi
+
+  if ! rest_response_succeeded "${curl_response}"; then
+    timelog "REST execution of ${rel_file} failed" "${failure}"
+    return 1
   fi
 
   return 0
@@ -674,20 +711,15 @@ function run_app_import_rest() {
     return ${curl_rc}
   fi
 
-  # Print response only when it is not JSON or JSON.success != true
-  if [[ "${curl_response}" =~ ^[[:space:]]*\{ ]]; then
-    local compact_response
-    compact_response=$(echo "${curl_response}" | tr -d '\r\n')
-    if [[ ! "${compact_response}" =~ \"success\"[[:space:]]*:[[:space:]]*true ]]; then
-      echo_warning "${curl_response}"
-    fi
-  else
-    [[ -z "${curl_response}" ]] || echo_warning "${curl_response}"
-  fi
-
   rm -f "${expanded_tmp_sql}"
 
-  return 0
+  # Only success:true goes on; anything else stops the deployment (ADR 0004).
+  if rest_response_succeeded "${curl_response}"; then
+    return 0
+  fi
+
+  [[ -z "${curl_response}" ]] || echo_error "${curl_response}"
+  return 1
 }
 
 function run_sql_file() {
@@ -1449,19 +1481,18 @@ Prompt calling file ${runfile}
 @${runfile}
 EOF
 )
-          run_sql_block "${targetschema}" "${sql_block}" false "${runfile}"
+          local hook_rc=0
+          run_sql_block "${targetschema}" "${sql_block}" false "${runfile}" || hook_rc=$?
+          if [[ ${hook_rc} -ne 0 ]]; then
+            timelog "ERROR when executing ${runfile}" "${failure}"
+            manage_result "failure"
+          fi
 
         else
           timelog "no schema found to execute hook file ${runfile} target schema has to be a part of filename" "${warning}"
         fi
       fi
     done
-
-
-    if [[ $? -ne 0 ]]; then
-      timelog "ERROR when executing ${entrypath}/${file}" "${failure}"
-      manage_result "failure"
-    fi
   fi
 }
 
@@ -1961,8 +1992,9 @@ EOF
           run_sql_block "${app_connection}" "${sql_block}" true || import_rc=$?
         else
           timelog "Installing $line using REST API Num: ${target_app_id} Workspace: ${REST_WORKSPACE} Schema: ${REST_APP_SCHEMA} Original Num: ${original_app_id}"
-          run_app_import_rest "${REST_APP_SCHEMA}" "${REST_WORKSPACE}" "${target_app_id}" "${original_app_id}"
-          if [[ $? -ne 0 ]]; then
+          local rest_import_rc=0
+          run_app_import_rest "${REST_APP_SCHEMA}" "${REST_WORKSPACE}" "${target_app_id}" "${original_app_id}" || rest_import_rc=$?
+          if [[ ${rest_import_rc} -ne 0 ]]; then
             timelog "ERROR when executing ${line}" "${failure}"
             exit 3
           fi
@@ -2038,10 +2070,7 @@ Prompt calling file ${instfile}
 EOF
 )
 
-        run_sql_block "${appschema}" "${sql_block}" true
-
-
-        if [ $? -ne 0 ]
+        if ! run_sql_block "${appschema}" "${sql_block}" true
         then
           timelog "ERROR when executing $line" "${failure}"
           exit 1
@@ -2085,9 +2114,7 @@ Prompt executing changelog file ${chlfile}.sql
 
 EOF
 )
-        run_sql_block "${CHANGELOG_SCHEMA}" "${sql_block}" true
-
-        if [ $? -ne 0 ]
+        if ! run_sql_block "${CHANGELOG_SCHEMA}" "${sql_block}" true
         then
           timelog "ERROR when runnin ${chlfile}.sql" "${failure}"
           exit 1
@@ -2136,9 +2163,7 @@ Prompt executing release_notes file ${rlsnfile}.sql
 
 EOF
 )
-        run_sql_block "${RELEASENOTES_SCHEMA}" "${sql_block}" true
-
-        if [ $? -ne 0 ]
+        if ! run_sql_block "${RELEASENOTES_SCHEMA}" "${sql_block}" true
         then
           timelog "ERROR when runnin ${rlsnfile}.sql" "${failure}"
           exit 1

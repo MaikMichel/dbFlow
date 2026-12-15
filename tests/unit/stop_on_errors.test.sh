@@ -80,10 +80,12 @@ chmod +x "${STUB_BIN}/sqlplus"
 # Stub curl for the rest_compile endpoints. GET /compile (connection check)
 # answers success:true. A POST to /compile logs "POST <file_name>" and
 # answers STUB_REST_RESPONSE when file_name matches STUB_REST_MATCH, else
-# success:true.
+# success:true. A POST to /impapp logs "POST impapp" and answers
+# STUB_IMPAPP_RESPONSE (default success:true).
 cat > "${STUB_BIN}/curl" <<'STUB'
 #!/usr/bin/env bash
 method=GET file_name="" prev=""
+ok_response='{"success":true}'
 for a in "$@"; do
   [[ "${prev}" == "-X" ]] && method="${a}"
   [[ "${prev}" == "--header" && "${a}" == file_name:* ]] && file_name="${a#file_name:}"
@@ -95,6 +97,10 @@ if [[ "${method}" == GET ]]; then
   exit 0
 fi
 echo "POST ${url##*/} ${file_name}" >> "${STUB_LOG}"
+if [[ "${url}" == */impapp ]]; then
+  echo "${STUB_IMPAPP_RESPONSE:-${ok_response}}"
+  exit 0
+fi
 if [[ -n "${STUB_REST_MATCH:-}" && "${file_name}" == *"${STUB_REST_MATCH}"* ]]; then
   echo "${STUB_REST_RESPONSE}"
 else
@@ -139,7 +145,19 @@ ENV
     echo "create table ${f} (id number);" > "${dir}/stage/db/app/tables/${f}.sql"
     echo "@@tables/${f}.sql" >> "${install}"
   done
-  (cd "${dir}/stage" && tar -czf "${dir}/_depot/develop/init_1.0.0.tar.gz" db)
+  if [[ -n "${WITH_HOOKS:-}" ]]; then
+    mkdir -p "${dir}/stage/.hooks/pre"
+    for f in ${WITH_HOOKS}; do
+      echo "select 1 from dual;" > "${dir}/stage/.hooks/pre/${f}.sql"
+    done
+  fi
+  if [[ -n "${WITH_APP:-}" ]]; then
+    mkdir -p "${dir}/stage/apex/f1000/application"
+    echo "apex/f1000" > "${dir}/stage/apex_files_1.0.0.lst"
+    echo "@@application/set_environment.sql" > "${dir}/stage/apex/f1000/install.sql"
+    echo "p_default_application_id=>1000" > "${dir}/stage/apex/f1000/application/set_environment.sql"
+  fi
+  (cd "${dir}/stage" && tar -czf "${dir}/_depot/develop/init_1.0.0.tar.gz" .)
   rm -rf "${dir}/stage"
 }
 
@@ -188,6 +206,83 @@ for sqlcode in 942 1 1536; do
   assert_contains "SQLNET: an install file failing with ORA-${sqlcode} records the deployment as failure" \
     "failure" "$(cat "${project}/version.md" 2>/dev/null)"
 done
+
+#########################################
+# REST mode
+#########################################
+
+# Response shapes of rest_compile.pkb: build_error_response for a real error,
+# and success:true with a WARNING entry (ORA-24344) for a compile problem.
+REST_ERROR_RESPONSE='{"success":false,"error":true,"code":-942,"message":"ORA-00942: table or view does not exist",
+"log_results":[{"statement_type":"CREATE","status":"ERROR","error_message":"ORA-00942: table or view does not exist","user_errors":[]}]}'
+REST_WARNING_RESPONSE='{"success":true,"info":{"total_statements":2,"executed_count":2,"warning_count":1},
+"log_results":[{"statement_type":"CREATE","status":"WARNING","error_message":"ORA-24344: success with compilation error",
+"user_errors":[{"attribute":"ERROR","typeid":"ORA-00942","fileinfo":"db/app/views/v1.sql:3:8","errtext":"table or view does not exist"}]},
+{"statement_type":"GRANT","status":"SUCCESS","error_message":null}]}'
+REST_WARNING_NO_DETAILS='{"success":true,"info":{"warning_count":1},
+"log_results":[{"statement_type":"CREATE","status":"WARNING","error_message":"ORA-24344: success with compilation error","user_errors":[]}]}'
+
+project="${WORK}/rest_install_fails"
+make_project "${project}" REST t1 t2
+result="$(STUB_REST_MATCH=tables/t1.sql STUB_REST_RESPONSE="${REST_ERROR_RESPONSE}" run_apply "${project}")"
+assert_eq "REST: success:false from /compile aborts the deployment with exit 1" "1" "${result%%|*}"
+assert_not_contains "REST: success:false from /compile runs no further file" "tables/t2.sql" "$(cat "${WORK}/stub.log")"
+assert_contains "REST: success:false from /compile prints the error" "ORA-00942: table or view does not exist" "${result}"
+assert_contains "REST: success:false from /compile records the deployment as failure" \
+  "failure" "$(cat "${project}/version.md" 2>/dev/null)"
+
+project="${WORK}/rest_clear_fails"
+make_project "${project}" REST t1
+result="$(STUB_REST_MATCH=drop_all.sql STUB_REST_RESPONSE="${REST_ERROR_RESPONSE}" run_apply "${project}")"
+assert_eq "REST: a failing drop_all aborts the init deployment with exit 1" "1" "${result%%|*}"
+assert_not_contains "REST: a failing drop_all runs no install file" "tables/t1.sql" "$(cat "${WORK}/stub.log")"
+assert_contains "REST: a failing drop_all records the deployment as failure" \
+  "failure" "$(cat "${project}/version.md" 2>/dev/null)"
+
+project="${WORK}/rest_compile_warning"
+make_project "${project}" REST t1 t2
+result="$(STUB_REST_MATCH=tables/t1.sql STUB_REST_RESPONSE="${REST_WARNING_RESPONSE}" run_apply "${project}")"
+assert_eq "REST: a compile problem with success:true lets the deployment go on" "0" "${result%%|*}"
+assert_contains "REST: a compile problem with success:true still runs the next file" "tables/t2.sql" "$(cat "${WORK}/stub.log")"
+assert_contains "REST: a compile problem with success:true prints the problem line" "db/app/views/v1.sql:3:8" "${result}"
+assert_contains "REST: a compile problem with success:true prints the error text" "table or view does not exist" "${result}"
+
+project="${WORK}/rest_compile_warning_no_details"
+make_project "${project}" REST t1
+result="$(STUB_REST_MATCH=tables/t1.sql STUB_REST_RESPONSE="${REST_WARNING_NO_DETAILS}" run_apply "${project}")"
+assert_eq "REST: a warning without user_errors lets the deployment go on" "0" "${result%%|*}"
+assert_contains "REST: a warning without user_errors prints the statement's message" "ORA-24344" "${result}"
+
+project="${WORK}/rest_not_json"
+make_project "${project}" REST t1
+result="$(STUB_REST_MATCH=tables/t1.sql STUB_REST_RESPONSE="<html>502 Bad Gateway</html>" run_apply "${project}")"
+assert_eq "REST: a response that is not JSON aborts the deployment with exit 1" "1" "${result%%|*}"
+assert_contains "REST: a response that is not JSON is printed" "502 Bad Gateway" "${result}"
+
+# A failing hook that is not the last one in its folder used to get lost:
+# only the loop's last command decided.
+project="${WORK}/rest_hook_fails"
+WITH_HOOKS="10_app_fails 20_app_ok" make_project "${project}" REST t1
+result="$(STUB_REST_MATCH=10_app_fails STUB_REST_RESPONSE="${REST_ERROR_RESPONSE}" run_apply "${project}")"
+assert_eq "REST: a failing global hook aborts the deployment with exit 1" "1" "${result%%|*}"
+assert_not_contains "REST: a failing global hook runs no install file" "tables/t1.sql" "$(cat "${WORK}/stub.log")"
+assert_contains "REST: a failing global hook names the hook file" "ERROR when executing .hooks/pre/10_app_fails.sql" "${result}"
+assert_contains "REST: a failing global hook records the deployment as failure" \
+  "failure" "$(cat "${project}/version.md" 2>/dev/null)"
+
+project="${WORK}/rest_impapp_fails"
+WITH_APP=1 make_project "${project}" REST t1
+result="$(STUB_IMPAPP_RESPONSE='{"success":false,"error":true,"code":-20001,"message":"ORA-20001: workspace DEMO not found"}' run_apply "${project}")"
+assert_contains "REST: the app import is sent to /impapp" "POST impapp" "$(cat "${WORK}/stub.log")"
+assert_eq "REST: success:false from /impapp aborts the deployment with exit 1" "1" "${result%%|*}"
+assert_contains "REST: success:false from /impapp prints the error" "ORA-20001: workspace DEMO not found" "${result}"
+assert_contains "REST: success:false from /impapp records the deployment as failure" \
+  "failure" "$(cat "${project}/version.md" 2>/dev/null)"
+
+project="${WORK}/rest_impapp_ok"
+WITH_APP=1 make_project "${project}" REST t1
+result="$(run_apply "${project}")"
+assert_eq "REST: success:true from /impapp goes on with the deployment" "0" "${result%%|*}"
 
 echo
 echo "${passes} passed, ${failures} failed"
