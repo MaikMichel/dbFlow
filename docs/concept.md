@@ -167,7 +167,7 @@ alter table employees add (
     - Table scripts **==have to==** only contain the pure tables and comments. Constraints and indexes must be stored in the appropriate directories.
     - Files from the table directory are executed if it is a new installation (**==init==**) or if the table is to be newly created in this update (**==patch==**) or the table file is marked new in the target branch by git (*New in Version 3*).
     - Within the directories the files to be imported are sorted alphabetically, inside packages or types all files are sorted alphabetically too but grouped in chunk specs, bodies, sql-files directory.
-    - Alphabetically means byte order (`LC_COLLATE=C`), the same on every machine: digits before uppercase letters, uppercase letters before `_`, `_` before lowercase letters (*New in Version 4*).
+    - Alphabetically means byte order (`LC_COLLATE=C`), the same on every machine: digits before uppercase letters, uppercase letters before `_`, `_` before lowercase letters. Schema folders and REST folders are sorted ignoring case (`sort -f`, letters compared as uppercase), so there `_` comes after all letters (*New in Version 4*).
 
 
 #### init
