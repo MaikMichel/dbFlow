@@ -244,19 +244,27 @@ function remove2envsql() {
   rm -f "${basepath}/${targetpath}/env.sql"
 }
 
+# normalize_conn_mode <mode>
+# Prints SQLNET or REST (any case in, empty means CONN_MODE, else SQLNET).
+# Prints nothing for an unknown mode: the one list of valid connection modes.
 function normalize_conn_mode() {
   local raw_mode=${1:-"${CONN_MODE:-SQLNET}"}
 
   raw_mode=$(echo "${raw_mode}" | tr '[:lower:]' '[:upper:]')
-  raw_mode=${raw_mode:-"SQLNET"}
 
-  echo "${raw_mode}"
+  case "${raw_mode}" in
+    "SQLNET"|"REST")
+      echo "${raw_mode}"
+      ;;
+  esac
 }
 
+# normalize_project_mode <mode>
+# Prints SINGLE, MULTI or FLEX for S, M, F or the word (any case).
+# Prints nothing for an unknown or empty mode: the one list of valid project modes.
 function normalize_project_mode() {
-  local raw_mode=${1:-"${PROJECT_MODE:-SINGLE}"}
-
-  raw_mode=$(echo "${raw_mode}" | tr '[:lower:]' '[:upper:]')
+  local raw_mode
+  raw_mode=$(echo "${1}" | tr '[:lower:]' '[:upper:]')
 
   case "${raw_mode}" in
     "S"|"SINGLE")
@@ -268,10 +276,18 @@ function normalize_project_mode() {
     "F"|"FLEX")
       echo "FLEX"
       ;;
-    *)
-      echo "${raw_mode}"
-      ;;
   esac
+}
+
+# default_changelog_schema <project_mode> <project_name>
+# The schema changelogs are processed with when none is given:
+# SINGLE uses the one schema, MULTI and FLEX use <project_name>_app.
+function default_changelog_schema() {
+  if [[ $(toLowerCase "${1:0:1}") == "s" ]]; then
+    echo "${2}"
+  else
+    echo "${2}_app"
+  fi
 }
 
 function normalize_yes_no() {
@@ -367,11 +383,14 @@ function resolve_rest_url_prefix_default() {
   echo ""
 }
 
+# ensure_rest_single_mode <project_mode> [<conn_mode>]
+# Without a conn_mode it is taken from wiz_conn_mode, CONN_MODE or SQLNET.
 function ensure_rest_single_mode() {
-  local effective_project_mode
-  effective_project_mode=$(normalize_project_mode "${1}")
+  local effective_project_mode effective_conn_mode
+  effective_project_mode=$(normalize_project_mode "${1:-${PROJECT_MODE:-SINGLE}}")
+  effective_conn_mode=${2:-$(normalize_conn_mode "${wiz_conn_mode:-${CONN_MODE:-SQLNET}}")}
 
-  if [[ $(normalize_conn_mode "${wiz_conn_mode:-${CONN_MODE:-SQLNET}}") == "REST" ]] && [[ ${effective_project_mode} != "SINGLE" ]]; then
+  if [[ ${effective_conn_mode} == "REST" ]] && [[ ${effective_project_mode} != "SINGLE" ]]; then
     echo_error "CONN_MODE=REST is only supported when PROJECT_MODE=SINGLE"
     exit 1
   fi
@@ -649,7 +668,7 @@ function wizard() {
   read -r -p "$(printf "Which connection mode should be used? ${BUNLINE}SQLNET${NC} or ${BUNLINE}REST${NC} [${BGRAY}${local_conn_mode}${NC}]: ")" wiz_conn_mode
   wiz_conn_mode=$(normalize_conn_mode "${wiz_conn_mode:-${local_conn_mode}}")
 
-  if [[ ${wiz_conn_mode} != "SQLNET" ]] && [[ ${wiz_conn_mode} != "REST" ]]; then
+  if [[ -z ${wiz_conn_mode} ]]; then
     echo_error "CONN_MODE must be SQLNET or REST"
     exit 1
   fi
@@ -679,13 +698,13 @@ function wizard() {
     if [[ $(toLowerCase "${wiz_create_changelogs:-${local_gen_chlog_yn}}") == "y" ]]; then
       if [[ $(toLowerCase "${wiz_project_mode}") == "s" ]]; then
         # when SingleSchema then there is only one possibility
-        wiz_chl_schema=${wiz_project_name}
+        wiz_chl_schema=$(default_changelog_schema "${wiz_project_mode}" "${wiz_project_name}")
       elif [[ $(toLowerCase "${wiz_project_mode}") == "f" ]]; then
-        local_default_chlog_schema=${CHANGELOG_SCHEMA:-"${wiz_project_name}_app"}
+        local_default_chlog_schema=${CHANGELOG_SCHEMA:-$(default_changelog_schema "${wiz_project_mode}" "${wiz_project_name}")}
         read -r -p "$(printf "What is the schema name the changelog is processed with [${BGRAY}${local_default_chlog_schema}${NC}]: ")" wiz_chl_schema
         wiz_chl_schema=${wiz_chl_schema:-"${local_default_chlog_schema}"}
       elif [[ $(toLowerCase "${wiz_project_mode}") == "m" ]]; then
-        local_default_chlog_schema=${CHANGELOG_SCHEMA:-"${wiz_project_name}_app"}
+        local_default_chlog_schema=${CHANGELOG_SCHEMA:-$(default_changelog_schema "${wiz_project_mode}" "${wiz_project_name}")}
         read -r -p "$(printf "What is the schema the changelog is processed with (${BUNLINE}${wiz_project_name}_data${NC}, ${BUNLINE}${wiz_project_name}_logic${NC}, ${BUNLINE}${wiz_project_name}_app${NC}) [${BGRAY}${local_default_chlog_schema}${NC}]: ")" wiz_chl_schema
         wiz_chl_schema=${wiz_chl_schema:-"${local_default_chlog_schema}"}
       fi
@@ -829,24 +848,26 @@ function require_wiz_vars() {
 
 # check_apply_wiz_vars <conn_mode> <project_mode>
 # Validates the modes and the wiz_* variables apply.env is written from.
+# The modes as normalize_conn_mode and normalize_project_mode print them:
+# empty means unknown.
 function check_apply_wiz_vars() {
   local conn_mode=$1
   local project_mode=$2
 
-  if [[ ${conn_mode} != "SQLNET" ]] && [[ ${conn_mode} != "REST" ]]; then
-    echo_error "unknown connection mode ${conn_mode}, use SQLNET or REST"
+  if [[ -z ${conn_mode} ]]; then
+    echo_error "unknown connection mode, use SQLNET or REST"
     exit 1
   fi
 
-  if [[ ${project_mode} != "SINGLE" ]] && [[ ${project_mode} != "MULTI" ]] && [[ ${project_mode} != "FLEX" ]]; then
-    echo_error "unknown project mode ${project_mode}, use S(INGLE), M(ULTI) or F(LEX)"
+  if [[ -z ${project_mode} ]]; then
+    echo_error "unknown or empty project mode, use S(INGLE), M(ULTI) or F(LEX)"
     exit 1
   fi
 
   require_wiz_vars wiz_depot_path wiz_stage wiz_sqlcli wiz_logpath wiz_clear_schema_on_init
 
   if [[ ${conn_mode} == "REST" ]]; then
-    ensure_rest_single_mode "${project_mode}"
+    ensure_rest_single_mode "${project_mode}" "${conn_mode}"
     require_wiz_vars wiz_rest_sql_url wiz_rest_app_schema wiz_rest_workspace \
                      wiz_rest_oauth_token_url wiz_rest_oauth_basic_b64
   else
@@ -854,16 +875,18 @@ function check_apply_wiz_vars() {
   fi
 }
 
+# write_apply [<conn_mode>]
+# Without an argument (setup.sh -a) the modes are resolved and validated here.
+# generate passes the connection mode it has already validated.
 function write_apply() {
-  local effective_conn_mode
-  local effective_project_mode
+  local effective_conn_mode=${1:-}
   local effective_app_id_map
 
-  effective_conn_mode=$(normalize_conn_mode "${wiz_conn_mode:-${CONN_MODE:-SQLNET}}")
-  effective_project_mode=$(normalize_project_mode "${wiz_project_mode:-${PROJECT_MODE:-SINGLE}}")
+  if [[ -z ${effective_conn_mode} ]]; then
+    effective_conn_mode=$(normalize_conn_mode "${wiz_conn_mode:-${CONN_MODE:-SQLNET}}")
+    check_apply_wiz_vars "${effective_conn_mode}" "$(normalize_project_mode "${wiz_project_mode:-${PROJECT_MODE:-SINGLE}}")"
+  fi
   effective_app_id_map=${wiz_app_id_map:-$(resolve_app_id_map_default)}
-
-  check_apply_wiz_vars "${effective_conn_mode}" "${effective_project_mode}"
 
   # apply.env
   {
@@ -945,23 +968,16 @@ function write_apply() {
 }
 
 function generate() {
-  local effective_conn_mode
+  local effective_conn_mode effective_project_mode
   effective_conn_mode=$(normalize_conn_mode "${wiz_conn_mode:-${CONN_MODE:-SQLNET}}")
 
   # validate everything before the first file is written
-  require_wiz_vars wiz_project_name wiz_project_mode wiz_build_branch wiz_create_changelogs
-  check_apply_wiz_vars "${effective_conn_mode}" "$(normalize_project_mode "${wiz_project_mode}")"
+  require_wiz_vars wiz_project_mode wiz_build_branch wiz_create_changelogs
+  effective_project_mode=$(normalize_project_mode "${wiz_project_mode}")
+  check_apply_wiz_vars "${effective_conn_mode}" "${effective_project_mode}"
   # S, M or F from here on, whether given as letter or word
-  wiz_project_mode=$(normalize_project_mode "${wiz_project_mode}")
-  wiz_project_mode=${wiz_project_mode:0:1}
-  # same defaults as the wizard: SINGLE uses the one schema, else <name>_app
-  if [[ -z ${wiz_chl_schema:-} ]]; then
-    if [[ ${wiz_project_mode} == "S" ]]; then
-      wiz_chl_schema=${wiz_project_name}
-    else
-      wiz_chl_schema="${wiz_project_name}_app"
-    fi
-  fi
+  wiz_project_mode=${effective_project_mode:0:1}
+  wiz_chl_schema=${wiz_chl_schema:-$(default_changelog_schema "${wiz_project_mode}" "${wiz_project_name}")}
   # SINGLE: the users script is named after DB_APP_USER, not the folder
   local single_users_file="${targetpath}/users/00_create_${wiz_db_app_user:-${wiz_project_name}}.sql"
 
@@ -1096,7 +1112,7 @@ function generate() {
     echo ""
   } > build.env
 
-  write_apply
+  write_apply "${effective_conn_mode}"
 
   if [[ ${effective_conn_mode} == "REST" ]]; then
     copy_rest_compile_setup_files

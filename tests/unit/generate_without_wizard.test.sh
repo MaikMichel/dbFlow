@@ -187,13 +187,11 @@ assert_no_paths "-g foo with wiz_project_name=bar creates nothing named bar" "${
 
 # every required variable, left out one at a time, fails before anything is written
 sqlnet_all=( wiz_project_mode=S wiz_db_app_user=foo "${REQUIRED_COMMON[@]}" "${REQUIRED_SQLNET[@]}" )
-for missing in wiz_project_mode wiz_build_branch wiz_create_changelogs wiz_conn_mode wiz_depot_path \
+for missing in wiz_project_mode wiz_build_branch wiz_create_changelogs wiz_depot_path \
                wiz_stage wiz_sqlcli wiz_logpath wiz_clear_schema_on_init \
                wiz_db_tns wiz_db_app_user wiz_db_admin_user; do
   vars=()
   for v in "${sqlnet_all[@]}"; do [[ ${v%%=*} == "${missing}" ]] || vars+=( "${v}" ); done
-  # without wiz_conn_mode the default is SQLNET, so it is not required
-  [[ ${missing} == wiz_conn_mode ]] && continue
   project="$(make_project)"
   run_setup "${project}" "${vars[@]}" -- -g foo -w
   assert_ne "SQLNET without ${missing} exits non-zero" "0" "${rc}"
@@ -215,6 +213,17 @@ run_setup "${project}" wiz_project_mode=X wiz_db_app_user=foo "${REQUIRED_COMMON
 assert_ne "an unknown wiz_project_mode exits non-zero" "0" "${rc}"
 assert_no_paths "an unknown wiz_project_mode writes nothing" "${project}" build.env apply.env db
 
+# required means a value: an empty wiz_project_mode does not fall back to SINGLE
+project="$(make_project)"
+run_setup "${project}" wiz_project_mode= wiz_db_app_user=foo "${REQUIRED_COMMON[@]}" "${REQUIRED_SQLNET[@]}" -- -g foo -w
+assert_ne "an empty wiz_project_mode exits non-zero" "0" "${rc}"
+assert_no_paths "an empty wiz_project_mode writes nothing" "${project}" build.env apply.env db
+
+project="$(make_project)"
+run_setup "${project}" wiz_project_mode= wiz_db_app_user=foo "${REQUIRED_COMMON[@]}" "${REQUIRED_SQLNET[@]}" -- -g foo -w -e
+assert_ne "an empty wiz_project_mode with -e exits non-zero" "0" "${rc}"
+assert_no_paths "an empty wiz_project_mode with -e writes nothing" "${project}" build.env apply.env
+
 project="$(make_project)"
 run_setup "${project}" wiz_project_mode=X wiz_db_app_user=foo "${REQUIRED_COMMON[@]}" "${REQUIRED_SQLNET[@]}" -- -g foo -w -e
 assert_ne "an unknown wiz_project_mode with -e exits non-zero" "0" "${rc}"
@@ -225,6 +234,20 @@ run_setup "${project}" wiz_conn_mode=HTTP wiz_project_mode=S wiz_db_app_user=foo
   wiz_db_tns=x wiz_db_admin_user=sys -- -g foo -w
 assert_ne "an unknown wiz_conn_mode exits non-zero" "0" "${rc}"
 assert_no_paths "an unknown wiz_conn_mode writes nothing" "${project}" build.env apply.env db
+
+# -a -w writes apply.env alone and validates on its own
+project="$(make_project)"
+run_setup "${project}" wiz_project_mode=M wiz_db_app_user=foo_depl "${REQUIRED_COMMON[@]}" "${REQUIRED_SQLNET[@]}" -- -g foo -w -e
+rm -f "${project}/apply.env"
+run_setup "${project}" wiz_conn_mode=HTTP "${REQUIRED_COMMON[@]}" wiz_db_tns=x wiz_db_admin_user=sys wiz_db_app_user=foo_depl -- -a -w
+assert_ne "-a -w with an unknown wiz_conn_mode exits non-zero" "0" "${rc}"
+assert_no_paths "-a -w with an unknown wiz_conn_mode writes no apply.env" "${project}" apply.env
+run_setup "${project}" "${REQUIRED_COMMON[@]}" "${REQUIRED_REST[@]}" -- -a -w
+assert_ne "-a -w with REST in a MULTI project exits non-zero" "0" "${rc}"
+assert_no_paths "-a -w with REST in a MULTI project writes no apply.env" "${project}" apply.env
+run_setup "${project}" "${REQUIRED_COMMON[@]}" "${REQUIRED_SQLNET[@]}" wiz_db_app_user=foo_depl -- -a -w
+assert_eq "-a -w with valid wiz_* exits 0" "0" "${rc}"
+assert_line "-a -w writes apply.env" "${project}/apply.env" "DB_TNS=localhost:1521/freepdb1"
 
 project="$(make_project)"
 run_setup "${project}" wiz_project_mode=M "${REQUIRED_COMMON[@]}" "${REQUIRED_REST[@]}" -- -g foo -w

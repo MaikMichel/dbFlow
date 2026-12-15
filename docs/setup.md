@@ -145,13 +145,13 @@ This is especially useful if you want to build such a project scripted via a CI/
 
 - The project name is always the one given with `--generate`. A `wiz_project_name` in the environment is ignored.
 - `--envonly` (`-e`) decides whether only the environment files are written. An `env_only` variable in the environment is ignored.
-- All variables and modes are checked before the first file is written. A missing required variable (the error names it) or an unknown mode exits with `1` and writes nothing. Set but empty counts as set.
+- All variables and modes are checked before the first file is written. A missing required variable (the error names it) or an unknown mode exits with `1` and writes nothing. Set but empty counts as set, except for `wiz_project_mode`: an empty project mode is unknown.
 
 The `wiz_*` variables are the public interface for generating a project non-interactively:
 
 | Variable | Meaning | Default | Used by |
 |----------|---------|---------|---------|
-| `wiz_project_mode` | Project type: `S`, `M`, `F` or `SINGLE`, `MULTI`, `FLEX` (any case) (see: [project-types]) | **required** | all |
+| `wiz_project_mode` | Project type: `S`, `M`, `F` or `SINGLE`, `MULTI`, `FLEX` (any case) (see: [project-types]). Must not be empty | **required** | all |
 | `wiz_conn_mode` | Connection mode `SQLNET` or `REST`, `CONN_MODE` in `apply.env`. `REST` only works with `SINGLE` | `SQLNET` | all |
 | `wiz_build_branch` | Branch for release tests, `BUILD_BRANCH` in `build.env` | **required** | all |
 | `wiz_create_changelogs` | `Y` writes the changelog settings to `build.env` and copies the template to `reports/changelog` (see: [changelog]) | **required** | all |
