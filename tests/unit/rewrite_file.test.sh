@@ -66,6 +66,16 @@ assert_eq "success: the file holds the rewritten content" "one
 two" "$(cat "${dir}/file.txt")"
 assert_no_tmp "success: no file.txt.tmp is left behind" "${dir}"
 
+# two expressions joined by ; in one call, as setup.sh does for ^workspace
+# and ^app_schema
+dir="$(make_dir "^workspace uses ^app_schema
+^app_schema in ^workspace")"
+in_lib "${dir}" 'rewrite_file file.txt "s/\^workspace/ws1/g;s/\^app_schema/bar/g"' >/dev/null
+assert_eq "combined: rewrite_file returns 0" "0" "$?"
+assert_eq "combined: both placeholders are replaced" "ws1 uses bar
+bar in ws1" "$(cat "${dir}/file.txt")"
+assert_no_tmp "combined: no file.txt.tmp is left behind" "${dir}"
+
 #########################################
 # rewrite_file: failure
 #########################################
@@ -84,6 +94,14 @@ in_lib "${dir}" 'name="a/b"; rewrite_file file.txt "s/\^workspace/${name}/g"' >/
 assert_ne "value with /: rewrite_file returns non-zero" "0" "$?"
 assert_eq "value with /: the file stays unchanged" "^workspace" "$(cat "${dir}/file.txt")"
 assert_no_tmp "value with /: no file.txt.tmp is left behind" "${dir}"
+
+# the first expression is fine, the second ends early: nothing is written,
+# so the file is never half rewritten
+dir="$(make_dir "^workspace uses ^app_schema")"
+in_lib "${dir}" 'name="a/b"; rewrite_file file.txt "s/\^workspace/ws1/g;s/\^app_schema/${name}/g"' >/dev/null
+assert_ne "combined, second fails: rewrite_file returns non-zero" "0" "$?"
+assert_eq "combined, second fails: the file stays unchanged" "^workspace uses ^app_schema" "$(cat "${dir}/file.txt")"
+assert_no_tmp "combined, second fails: no file.txt.tmp is left behind" "${dir}"
 
 dir="$(mktemp -d "${WORK}/dir.XXXXXX")"
 in_lib "${dir}" 'rewrite_file missing.txt "s/a/b/"' >/dev/null
@@ -166,6 +184,23 @@ assert_eq "-p ws1 with apex folder bar: exits 0" "0" "${rc}"
 assert_eq "-p ws1 with apex folder bar: placeholders are replaced" "" \
   "$(grep -l '\^workspace\|\^app_schema' "${project}/db/_setup/workspaces/ws1/"* 2>/dev/null)"
 assert_no_tmp "-p ws1 with apex folder bar: no *.tmp is left behind" "${project}"
+
+# generate: workspace and user scripts have every placeholder replaced
+# (FLEX writes no workspace scripts)
+for mode in M S; do
+  project="$(mktemp -d "${WORK}/project.XXXXXX")"
+  ln -s "${DBFLOW_DIR}" "${project}/.dbFlow"
+  (cd "${project}" && env -i PATH="${PATH}" HOME="${HOME}" TERM=dumb \
+    wiz_project_mode=${mode} wiz_db_app_user=foo_depl wiz_build_branch=develop wiz_create_changelogs=N \
+    wiz_depot_path=_depot wiz_stage=develop wiz_sqlcli=sqlplus wiz_logpath=_log \
+    wiz_clear_schema_on_init=NO wiz_conn_mode=SQLNET wiz_db_tns=localhost:1521/freepdb1 wiz_db_admin_user=sys \
+    bash .dbFlow/setup.sh -g foo -w >/dev/null 2>&1 </dev/null)
+  assert_eq "-g foo in mode ${mode}: writes the workspace script" "yes" \
+    "$([[ -f "${project}/db/_setup/workspaces/foo/create_00_workspace.sql" ]] && echo yes)"
+  assert_eq "-g foo in mode ${mode}: workspace and user scripts have no placeholders left" "" \
+    "$(grep -l '\^workspace\|\^app_schema\|\^schema_name\|\^wiz_db_app_user' "${project}/db/_setup/workspaces/foo/"* "${project}/db/_setup/users/"* 2>/dev/null)"
+  assert_no_tmp "-g foo in mode ${mode}: no *.tmp is left behind" "${project}"
+done
 
 #########################################
 echo

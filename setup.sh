@@ -1168,14 +1168,11 @@ function generate() {
       sed "s/\^schema_name/${wiz_project_name}_logic/g" .dbFlow/scripts/setup/users/01_schema.sql > "${targetpath}/users/02_create_${wiz_project_name}_logic.sql"
       sed "s/\^schema_name/${wiz_project_name}_app/g" .dbFlow/scripts/setup/users/01_schema.sql > "${targetpath}/users/03_create_${wiz_project_name}_app.sql"
 
-      schema_file="${targetpath}/users/01_create_${wiz_project_name}_data.sql"
-      rewrite_file "${schema_file}" "s/\^wiz_db_app_user/${wiz_project_name}_depl/g"
-
-      schema_file="${targetpath}/users/02_create_${wiz_project_name}_logic.sql"
-      rewrite_file "${schema_file}" "s/\^wiz_db_app_user/${wiz_project_name}_depl/g"
-
-      schema_file="${targetpath}/users/03_create_${wiz_project_name}_app.sql"
-      rewrite_file "${schema_file}" "s/\^wiz_db_app_user/${wiz_project_name}_depl/g"
+      for schema_file in 01_create_${wiz_project_name}_data.sql \
+                         02_create_${wiz_project_name}_logic.sql \
+                         03_create_${wiz_project_name}_app.sql; do
+        rewrite_file "${targetpath}/users/${schema_file}" "s/\^wiz_db_app_user/${wiz_project_name}_depl/g"
+      done
 
     elif [[ $(toLowerCase "${wiz_project_mode}") == "s" ]]; then
       # SINGLE: the schema folder is only a label, so create and grant
@@ -1215,20 +1212,17 @@ function generate() {
 
     # workspace files
     if [[ $(toLowerCase "${wiz_project_mode}") != "f" ]]; then
-      workspace_file="${targetpath}/workspaces/${wiz_project_name}/create_00_workspace.sql"
-      rewrite_file "${workspace_file}" "s/\^workspace/${wiz_project_name}/g"
-
-      wsadmin_file="${targetpath}/workspaces/${wiz_project_name}/create_01_user_wsadmin.sql"
-      rewrite_file "${wsadmin_file}" "s/\^workspace/${wiz_project_name}/g"
-
+      local ws_app_schema="${wiz_project_name}_app"
       if [[ $(toLowerCase "${wiz_project_mode}") == "s" ]]; then
         # SINGLE: the workspace schema is DB_APP_USER, resolved from env.sql
-        rewrite_file "${workspace_file}" "s/\^app_schema/^db_app_user/g"
-        rewrite_file "${wsadmin_file}" "s/\^app_schema/^db_app_user/g"
-      else
-        rewrite_file "${workspace_file}" "s/\^app_schema/${wiz_project_name}_app/g"
-        rewrite_file "${wsadmin_file}" "s/\^app_schema/${wiz_project_name}_app/g"
+        ws_app_schema="^db_app_user"
       fi
+
+      # one rewrite per file, so a failure never leaves it half rewritten
+      for ws_file in create_00_workspace.sql create_01_user_wsadmin.sql; do
+        rewrite_file "${targetpath}/workspaces/${wiz_project_name}/${ws_file}" \
+          "s/\^workspace/${wiz_project_name}/g;s/\^app_schema/${ws_app_schema}/g"
+      done
     fi
   fi
 
@@ -1333,8 +1327,7 @@ function add_workspace () {
   # loop through files and replace placeholders
   for file in "${targetpath}/workspaces/${workspace_name}"/*; do
     if [[ -f "${file}" ]]; then
-      rewrite_file "${file}" "s/\^workspace/${workspace_name}/g"
-      rewrite_file "${file}" "s/\^app_schema/${schema_name}/g"
+      rewrite_file "${file}" "s/\^workspace/${workspace_name}/g;s/\^app_schema/${schema_name}/g"
     fi
   done
 
