@@ -826,9 +826,10 @@ function decode_or_write_back_pwd() {
   if [[ $var_content == !* ]]; then
     printf -v "${var}" '%s' "$(echo "${var_content:1}" | base64 --decode)"
   elif [[ -n $var_content ]] && ! is_from_environment "${var}"; then
-    pwd_enc=$(echo "${var_content}" | base64)
+    # one line on GNU (wraps after 76 chars) and BSD; | is not in the base64 alphabet, / is
+    pwd_enc=$(echo "${var_content}" | base64 | tr -d '\n')
 
-    sed "/^$var=/s/=.*/=\"\!$pwd_enc\"/" "./apply.env" > "apply.env.tmp" && mv "apply.env.tmp" "apply.env"
+    sed "/^$var=/s|=.*|=\"\!$pwd_enc\"|" "./apply.env" > "apply.env.tmp" && mv "apply.env.tmp" "apply.env"
   fi
 }
 
