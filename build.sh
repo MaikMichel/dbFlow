@@ -1271,7 +1271,7 @@ function make_a_new_version() {
 function check_push_to_depot() {
   local current_path=$(pwd)
 
-  if [[ -z ${DBFLOW_JENKINS:-} ]]; then
+  if ! is_ci_mode; then
     # go to depot
     cd "$(pwd)/$DEPOT_PATH"
 
@@ -1295,12 +1295,12 @@ function check_push_to_depot() {
     # and back to start
     cd "${current_path}"
 
-  fi # DBFLOW_JENKINS
+  fi # CI mode
 }
 
 
 function check_make_new_version() {
-  if [[ -z ${DBFLOW_JENKINS:-} ]] && [[ -z ${DBFLOW_RELEASE_IS_RUNNUNG:-} ]]; then
+  if ! is_ci_mode && [[ -z ${DBFLOW_RELEASE_IS_RUNNUNG:-} ]]; then
     # on branch master ask if we should tag current version and conmmit
     prod_branches=( "master" "main" )
     if [[ " ${prod_branches[@]} " =~ " ${branch} " ]]; then
@@ -1323,7 +1323,7 @@ function check_make_new_version() {
       esac
 
     fi
-  fi # DBFLOW_JENKINS
+  fi # CI mode
 }
 
 
