@@ -1271,31 +1271,23 @@ function make_a_new_version() {
 function check_push_to_depot() {
   local current_path=$(pwd)
 
-  if ! is_ci_mode; then
-    # go to depot
-    cd "$(pwd)/$DEPOT_PATH"
+  # go to depot
+  cd "$(pwd)/$DEPOT_PATH"
 
-    # is this a git repot?
-    if [[ -d ".git" ]]; then
+  # is this a git repo with a remote?
+  if [[ -d ".git" ]] && [[ -n "$(git remote)" ]]; then
+    if is_ci_mode; then
+      echo_info "CI mode (DBFLOW_JENKINS set or no terminal): the artifact is not pushed to the depot repository"
+    elif [[ -n $(git status -s) ]]; then
+      git pull
+      git add "${targetpath}.tar.gz"
+      git commit -m "Adds ${targetpath}.tar.gz"
+      git push
+    fi # git status
+  fi # git repo with remote
 
-      # is there a remote?
-      if [[ -n "$(git remote)" ]]; then
-
-        if [[ -n $(git status -s) ]]; then
-          git pull
-          git add "${targetpath}.tar.gz"
-          git commit -m "Adds ${targetpath}.tar.gz"
-          git push
-        fi # git status
-
-      fi # git remote
-
-    fi # git path
-
-    # and back to start
-    cd "${current_path}"
-
-  fi # CI mode
+  # and back to start
+  cd "${current_path}"
 }
 
 
