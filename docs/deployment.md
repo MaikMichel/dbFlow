@@ -363,6 +363,7 @@ Every variable that exists in the environment when a dbFlow script starts wins o
 - The rule covers `apply.env` only. `build.env` is versioned project configuration and is not affected; a variable set in `build.env` does not count as an environment value.
 - Each run prints one line with the **names** (never the values) of the variables taken from the environment, e.g. `DB_TNS, DB_APP_PWD <- environment`. Without such a variable there is no line. Watch out for a variable still exported in your shell from another project (`DB_TNS`, for example): it silently changes the target, the line tells you.
 - Passwords that came from the environment are never written to `apply.env`. Only passwords from `apply.env` itself are written back obfuscated.
+- The environment is the one the first dbFlow script started with. The feature scripts `setup.sh --install` runs reuse it, so variables `setup.sh` exports itself do not count as environment values, and the line is printed once. `scripts/setup/rest_compile/test_endpoints.sh` follows the same rule when it loads `apply.env`.
 
 !!! note "Not covered"
 
