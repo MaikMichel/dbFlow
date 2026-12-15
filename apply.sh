@@ -1107,7 +1107,7 @@ function check_params() {
 
   # stepwise asks before every step, so it needs someone at the keyboard
   if [[ ${stepwise_option} == "YES" ]] && is_ci_mode; then
-    echo_error "CI mode: --stepwise asks before every step and no one can answer here. Run without -s / --stepwise" >&2
+    echo_error "CI mode: --stepwise asks before every step and no one can answer here. Run without -s / --stepwise"
     exit 1
   fi
 
