@@ -58,6 +58,58 @@ NUMBERPATTERN='^[0-9]+$'
 THIS_OS=$(uname)
 
 
+# Environment overrides (docs/adr/0002-environment-overrides-apply-env.md):
+# every variable that exists in the environment when a script starts wins over
+# the same variable in apply.env, even when it is empty.
+#
+# record_environment saves the names and values of all variables in the
+# environment. lib.sh calls it once when it is sourced, so scripts source
+# lib.sh before build.env: a value from build.env is not an environment value.
+function record_environment() {
+  local name saved
+  DBFLOW_ENV_NAMES=" "
+  for name in $(compgen -e); do
+    DBFLOW_ENV_NAMES="${DBFLOW_ENV_NAMES}${name} "
+    saved="DBFLOW_ENV_SAVED_${name}"
+    printf -v "${saved}" '%s' "${!name}"
+  done
+}
+
+# is_from_environment <name>: true when <name> was in the environment at start
+function is_from_environment() {
+  [[ ${DBFLOW_ENV_NAMES:-} == *" $1 "* ]]
+}
+
+# source_apply_env [file]
+# Sources apply.env (default ./apply.env), then puts back the environment value
+# of every variable the file defines that was in the environment at start.
+# Prints the names (never the values) of those variables in one line.
+function source_apply_env() {
+  local file=${1:-./apply.env}
+  local name saved names=""
+
+  # shellcheck source=/dev/null
+  source "${file}"
+
+  for name in $(sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' "${file}"); do
+    if is_from_environment "${name}" && [[ ${names} != *" ${name},"* ]]; then
+      saved="DBFLOW_ENV_SAVED_${name}"
+      printf -v "${name}" '%s' "${!saved}"
+      names="${names} ${name},"
+    fi
+  done
+
+  if [[ -n ${names} ]]; then
+    names="${names%,}"
+    echo_info "${names# } <- environment"
+  fi
+}
+
+if [[ -z ${DBFLOW_ENV_NAMES+x} ]]; then
+  record_environment
+fi
+
+
 # CI mode: no one is at the keyboard. On when DBFLOW_JENKINS is set or
 # stdin is not a terminal. In CI mode no script waits for input.
 function is_ci_mode() {
