@@ -1,0 +1,144 @@
+# Builds the paired test images (DB+APEX, ORDS, runner) for amd64 and arm64 and
+# publishes them to GHCR under one tag plus latest. A pull request into develop
+# builds and smoke-tests both architectures but pushes nothing; re-run it from
+# the PR's checks to test again. Publishing happens on the push to develop.
+# See docs/adr/0006-prebuilt-paired-test-images.md. Every version, tag and
+# password comes from tests/versions.env, through tests/images/build.sh.
+name: test-images
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild and overwrite TEST_IMAGES_TAG even if it is already published
+        type: boolean
+        default: false
+  push:
+    branches:
+      - develop
+    paths:
+      - tests/versions.env
+      - tests/images/**/Dockerfile
+      - tests/images/**/*.sh
+      - .github/workflows/test-images.yml
+  pull_request:
+    branches:
+      - develop
+    paths:
+      - tests/versions.env
+      - tests/images/**/Dockerfile
+      - tests/images/**/*.sh
+      - .github/workflows/test-images.yml
+
+permissions:
+  contents: read
+  packages: write
+
+# Runs on develop queue behind each other; a pull request gets its own group.
+concurrency:
+  group: test-images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # A published tag is never overwritten: an image change has to bump
+  # TEST_IMAGES_TAG (its -rN suffix) in tests/versions.env.
+  check:
+    name: check the tag is new
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+
+      - name: Refuse to overwrite a published TEST_IMAGES_TAG
+        id: tag
+        env:
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
+        run: |
+          tag="$(tests/images/build.sh --tag)"
+          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+          prefix="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dbflow-test-"
+          for image in $(tests/images/build.sh --images); do
+            if docker manifest inspect "${prefix}${image}:${tag}" > /dev/null 2>&1; then
+              if [[ "${FORCE}" == "true" ]]; then
+                echo "::warning::${prefix}${image}:${tag} is already published, overwriting it (force)"
+              else
+                echo "::error::${prefix}${image}:${tag} is already published. Bump TEST_IMAGES_TAG in tests/versions.env, or run the workflow by hand with force."
+                exit 1
+              fi
+            fi
+          done
+
+  build:
+    name: build (${{ matrix.arch }})
+    needs: check
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          # native arm64 runner: the APEX install under emulation takes far too long
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift
+          docker system prune --all --force
+          df -h /
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+
+      - name: Image names for ${{ matrix.arch }}
+        run: |
+          echo "IMAGE_PREFIX=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dbflow-test-" >> "${GITHUB_ENV}"
+          echo "TAG_SUFFIX=-${{ matrix.arch }}" >> "${GITHUB_ENV}"
+
+      - name: Build the ${{ matrix.arch }} images
+        run: tests/images/build.sh all
+
+      # Nothing is pushed unless the three images run together: APEX, the ORDS
+      # schema and utPLSQL in the DB, ORDS serving APEX, sqlplus and SQLcl in
+      # the runner connecting, /licenses/ and the licence label.
+      - name: Smoke-test the ${{ matrix.arch }} images
+        run: tests/images/smoke.sh
+
+      - name: Push the ${{ matrix.arch }} images
+        if: github.event_name != 'pull_request'
+        run: tests/images/build.sh --push all
+
+  publish:
+    name: publish multi-arch tags
+    needs: [check, build]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+
+      - name: Merge amd64 and arm64 into TEST_IMAGES_TAG plus latest
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          prefix="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dbflow-test-"
+          for image in $(tests/images/build.sh --images); do
+            docker buildx imagetools create \
+              --tag "${prefix}${image}:${TAG}" \
+              --tag "${prefix}${image}:latest" \
+              "${prefix}${image}:${TAG}-amd64" \
+              "${prefix}${image}:${TAG}-arm64"
+          done
+          echo "Published TEST_IMAGES_TAG ${TAG}" >> "${GITHUB_STEP_SUMMARY}"
