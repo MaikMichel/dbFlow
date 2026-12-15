@@ -962,6 +962,28 @@ end;
     ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, 'end;', 1, 1)).to_be_greater_than(0);
   end;
 
+  procedure collects_local_function_before_outer_begin is
+    l_script clob;
+    l_stmts  rest_compile.t_statement_list;
+  begin
+    l_script :=
+      to_clob('declare' || chr(10) ||
+              '  function f return number is' || chr(10) ||
+              '  begin' || chr(10) ||
+              '    return 1;' || chr(10) ||
+              '  end;' || chr(10) ||
+              'begin' || chr(10) ||
+              '  dbms_output.put_line(f);' || chr(10) ||
+              'end;' || chr(10) ||
+              '/' || chr(10) ||
+              'select 1 from dual;' || chr(10));
+
+    l_stmts := rest_compile.split_into_statements(l_script);
+    ut.expect(l_stmts.count).to_equal(2);
+    ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, 'function f', 1, 1)).to_be_greater_than(0);
+    ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, 'put_line(f)', 1, 1)).to_be_greater_than(0);
+  end;
+
   procedure collects_nested_anonymous_block is
     l_script clob;
     l_stmts  rest_compile.t_statement_list;
@@ -1390,6 +1412,73 @@ end;
     ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('false');
     ut.expect(json_value_varchar2(l_result, '$.message')).to_be_not_null;
   end;
+  procedure compile_error_is_warning_and_next_statement_runs is
+    l_script      clob;
+    l_result      json_object_t;
+    l_grant_count number;
+    l_info        json_object_t;
+    l_logs        json_array_t;
+    l_warning     json_object_t;
+    l_grant       json_object_t;
+    l_problem     json_object_t;
+
+    procedure drop_fixtures is
+    begin
+      begin
+        execute immediate 'drop view rc_broken_v';
+      exception
+        when others then
+          if sqlcode != -942 then raise; end if;
+      end;
+      begin
+        execute immediate 'drop table rc_broken_v_t purge';
+      exception
+        when others then
+          if sqlcode != -942 then raise; end if;
+      end;
+    end;
+  begin
+    drop_fixtures;
+    execute immediate 'create table rc_broken_v_t (id number)';
+
+    -- one file: a view with a compile error, followed by a grant
+    l_script :=
+      to_clob('create or replace force view rc_broken_v as' || chr(10) ||
+              '  select no_such_column from rc_broken_v_t' || chr(10) ||
+              '/' || chr(10) ||
+              'grant select on rc_broken_v_t to public;' || chr(10));
+
+    l_result := rest_compile.run_payload(p_request_name => 'db/ati/views/rc_broken_v.sql',
+                                         p_payload      => clob_to_blob_utf8(l_script),
+                                         p_content_type => 'text/plain');
+
+    select count(*)
+      into l_grant_count
+      from user_tab_privs_made
+     where table_name = 'RC_BROKEN_V_T'
+       and grantee    = 'PUBLIC'
+       and privilege  = 'SELECT';
+
+    drop_fixtures;
+
+    l_info    := l_result.get_object('info');
+    l_logs    := l_result.get_array('log_results');
+    l_warning := treat(l_logs.get(0) as json_object_t);
+    l_grant   := treat(l_logs.get(1) as json_object_t);
+    l_problem := treat(l_warning.get_array('user_errors').get(0) as json_object_t);
+
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('true');
+    ut.expect(l_info.get_number('total_statements')).to_equal(2);
+    ut.expect(l_info.get_number('executed_count')).to_equal(2);
+    ut.expect(l_info.get_number('warning_count')).to_equal(1);
+    ut.expect(l_warning.get_string('status')).to_equal('WARNING');
+    ut.expect(l_warning.get_string('error_message')).to_be_like('ORA-24344%');
+    ut.expect(l_problem.get_string('attribute')).to_equal('ERROR');
+    ut.expect(l_problem.get_string('fileinfo')).to_be_like('db/ati/views/rc_broken_v.sql:%');
+    ut.expect(l_grant.get_string('status')).to_equal('SUCCESS');
+    ut.expect(l_grant_count).to_equal(1);
+  end;
+
     ------
 
    procedure test_multiline_comment_slashs is

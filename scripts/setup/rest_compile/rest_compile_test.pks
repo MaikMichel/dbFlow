@@ -127,6 +127,9 @@ create or replace package rest_compile_test is
   --%test(rejects invalid zip payloads declared as zip)
   procedure rejects_invalid_zip_payload;
 
+  --%test(a compile error (ORA-24344) is a warning: the next statement still runs and the response is success with the compile problems)
+  procedure compile_error_is_warning_and_next_statement_runs;
+
   ----
   --%test(runs json fixtures)
   procedure run_all;
