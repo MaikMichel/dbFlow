@@ -1412,6 +1412,7 @@ end;
     ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('false');
     ut.expect(json_value_varchar2(l_result, '$.message')).to_be_not_null;
   end;
+
   procedure compile_error_is_warning_and_next_statement_runs is
     l_script      clob;
     l_result      json_object_t;
