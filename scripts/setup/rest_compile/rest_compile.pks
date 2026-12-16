@@ -5,11 +5,12 @@ create or replace package rest_compile is
         -- INCOMPLETE and BLOCK_OVERRUN only: the file whose end the statement
         -- was open at, from the file-end marker; null otherwise
         file_name      varchar2(4000),
-        -- INCOMPLETE and BLOCK_OVERRUN only: the line that ended the buffer,
-        -- '/' or '.'; null at the end of the payload or at a file-end marker
+        -- INCOMPLETE, BLOCK_OVERRUN and a block that took in code: the line
+        -- that ended the buffer, '/' or '.'; null at the end of the payload
+        -- or at a file-end marker
         ended_by       varchar2(1),
-        -- BLOCK_OVERRUN only: the first lines of code the block took in
-        -- after its END;, joined with ' | '
+        -- an anonymous block that took in code after its END; (BLOCK_OVERRUN,
+        -- or ended by '/'): the first lines of code it took in, ' | ' joined
         took_in        varchar2(4000)
     );
 
@@ -25,9 +26,14 @@ create or replace package rest_compile is
 
     -- stmt_type of an anonymous PL/SQL block without a '/' line that took in
     -- further code after its outermost END; (the SQL*Plus buffer keeps
-    -- taking in lines up to the next '/' line). run_content does not run it,
-    -- logs an ERROR and stops the run (success:false, #103, docs/adr/0004).
-    -- The stmt_text is the block up to the line of its END;.
+    -- taking in lines up to the next '/' line) and whose buffer was ended
+    -- by the end of the payload, a file-end marker or a '.' line.
+    -- run_content does not run it, logs an ERROR and stops the run
+    -- (success:false, #103, docs/adr/0004). The stmt_text is the block up to
+    -- the line of its END;. Ended by a '/' line, such a block keeps its type
+    -- and whole buffer and runs, with ended_by and took_in set: if it fails,
+    -- the ERROR is logged as BLOCK_OVERRUN with what it took in.
+    -- Also the statement_type of those ERROR log entries.
     c_stmt_block_overrun constant varchar2(30) := 'BLOCK_OVERRUN';
 
     -- stmt_type of an anonymous PL/SQL block (DECLARE/BEGIN/<<label>>) and of

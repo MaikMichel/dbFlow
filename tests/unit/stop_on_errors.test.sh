@@ -322,11 +322,13 @@ assert_not_contains "REST: an unterminated statement in an included file does no
 # Issue #103: an anonymous block without "/" took in the code after its
 # END;. rest_compile does not run it and answers with an error
 # (build_error_response, success:false) whose log entry names the included
-# file the block is in (file_name) when it is known.
+# file the block is in (file_name) when it is known. Ended by a later "/"
+# line, the buffer ran and failed to parse (PLS-00103); the error names the
+# lines taken in, and the file sent.
 REST_ERROR_BLOCK_OVERRUN_INCLUDED='{"success":false,"error":true,"code":-20103,"message":"ORA-20103: Anonymous block in db/app/tables/t1_part.sql has no \"/\" line after its END; and took in the lines after it up to the end of the file, so it was not run. Add a \"/\" line after the block. Lines taken in: insert into t1 values (1);",
 "log_results":[{"statement_type":"BLOCK_OVERRUN","status":"ERROR","error_message":"Anonymous block in db/app/tables/t1_part.sql has no \"/\" line after its END; and took in the lines after it up to the end of the file, so it was not run. Add a \"/\" line after the block. Lines taken in: insert into t1 values (1);","duration_ms":0,"file_name":"db/app/tables/t1_part.sql","statement_preview":["begin","  null;","end;"]}]}'
-REST_ERROR_BLOCK_OVERRUN='{"success":false,"error":true,"code":-20103,"message":"ORA-20103: Anonymous block in db/app/tables/t1.sql has no \"/\" line after its END; and took in the lines after it up to the next \"/\" line, so it was not run. Add a \"/\" line after the block. Lines taken in: insert into t1 values (1);",
-"log_results":[{"statement_type":"BLOCK_OVERRUN","status":"ERROR","error_message":"Anonymous block in db/app/tables/t1.sql has no \"/\" line after its END; and took in the lines after it up to the next \"/\" line, so it was not run. Add a \"/\" line after the block. Lines taken in: insert into t1 values (1);","duration_ms":0,"statement_preview":["begin","  null;","end;"]}]}'
+REST_ERROR_BLOCK_OVERRUN='{"success":false,"error":true,"code":-6550,"message":"ORA-06550: line 4, column 1:\nPLS-00103: Encountered the symbol \"INSERT\"",
+"log_results":[{"statement_type":"BLOCK_OVERRUN","status":"ERROR","error_message":"Anonymous block in db/app/tables/t1.sql has no \"/\" line after its END; and took in the lines after it up to the next \"/\" line, which ran them as one block. Add a \"/\" line after the block. Lines taken in: insert into t1 values (1); - ORA-06550: line 4, column 1:\nPLS-00103: Encountered the symbol \"INSERT\"","duration_ms":0,"user_errors":[],"statement_preview":["begin","  null;","end;","insert into t1 values (1);"]}]}'
 
 project="${WORK}/rest_block_overrun_included"
 make_project "${project}" REST t1 t2

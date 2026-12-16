@@ -466,8 +466,9 @@ create or replace package body rest_compile is
         --     finalize on ';', like SQL*Plus
         --   * anonymous PL/SQL block (DECLARE/BEGIN/<<label>> ... END;): finalize
         --     on slash line '/', like SQL*Plus. Lines after its END; stay in
-        --     the buffer; if any of them is code, the block is returned with
-        --     stmt_type c_stmt_block_overrun, which run_content never runs
+        --     the buffer; if any of them is code, the block gets took_in. At
+        --     its '/' line it is returned to run as is; open at the end, a
+        --     marker or a '.' line it becomes c_stmt_block_overrun, never run
         --   * a statement still open at the end of the script, at a file-end
         --     marker line (c_file_end_marker) or at a '.' line is returned with
         --     stmt_type c_stmt_incomplete; run_content reports it, never runs it
@@ -525,6 +526,12 @@ create or replace package body rest_compile is
         l_case_scopes        t_case_stack;
         l_case_top           pls_integer := 0;
         l_prev_word          varchar2(30);     -- word read before, END for END CASE
+
+        -- A local PROCEDURE/FUNCTION header was read, its IS/AS not yet; with
+        -- the bracket depth (l_stack_top) the header started at, so that an
+        -- IS in a parameter default does not count.
+        l_subprog_pending    boolean := false;
+        l_subprog_stack_top  pls_integer;
 
         procedure pop_case is
         begin
@@ -730,8 +737,7 @@ create or replace package body rest_compile is
                 handle_begin_keyword;
                 l_stmt.stmt_type := nvl(l_stmt.stmt_type, c_stmt_plsql);
 
-            elsif regexp_like(l_up,
-                              '^[[:space:]]*(PROCEDURE|FUNCTION)[[:space:]]+[A-Z_0-9$#]+.*[[:space:]](IS|AS)([[:space:]]|$)') then
+            elsif regexp_like(l_up, '^[[:space:]]*(PROCEDURE|FUNCTION)[[:space:]]+[A-Z_0-9$#"]') then
                 -- Local subprogram declaration inside DECLARE/BEGIN blocks.
                 -- Example:
                 --   declare
@@ -745,8 +751,11 @@ create or replace package body rest_compile is
                 --
                 -- Without this, END; from local subprograms could close the outer block
                 -- too early and split one statement into multiple fragments.
+                -- The header's IS/AS (also on a later line) opens the scope; a
+                -- ';' first makes it a forward declaration, which opens none.
                 if l_plsql_block_depth > 0 then
-                    open_plsql_scope(p_requires_begin => true);
+                    l_subprog_pending   := true;
+                    l_subprog_stack_top := l_stack_top;
                 end if;
             end if;
         end;
@@ -881,6 +890,8 @@ create or replace package body rest_compile is
             l_case_scopes.delete;
             l_case_top           := 0;
             l_prev_word          := null;
+            l_subprog_pending    := false;
+            l_subprog_stack_top  := null;
         end reset_state;
 
         procedure finalize_statement is
@@ -920,13 +931,16 @@ create or replace package body rest_compile is
             finalize_statement;
         end end_buffer_without_running;
 
-        -- At the slash line of an anonymous block that took in code after
-        -- its END;: the block is returned as c_stmt_block_overrun, not run.
+        -- At the slash line. The buffer runs as it is, as in SQL*Plus, also
+        -- when it is an anonymous block that took in code after its END;:
+        -- that fails to parse, so nothing of it runs, and run_content adds
+        -- what was taken in to the error. If it runs fine, the END; was
+        -- miscounted and it was no overrun.
         procedure end_buffer_at_slash is
         begin
             if l_took_in is not null then
-                l_stmt.stmt_type := c_stmt_block_overrun;
-                l_stmt.ended_by  := '/';
+                l_stmt.ended_by := '/';
+                l_stmt.took_in  := l_took_in;
             end if;
             finalize_statement;
         end end_buffer_at_slash;
@@ -1177,6 +1191,11 @@ create or replace package body rest_compile is
                             elsif not l_first_word and not l_anon_block_closed and l_word = 'DECLARE'
                                   and l_plsql_block_depth > 0 then
                                 open_plsql_scope(p_requires_begin => true);
+                            elsif l_subprog_pending and l_word in ('IS', 'AS')
+                                  and l_stack_top = l_subprog_stack_top then
+                                -- IS/AS of a local subprogram header
+                                open_plsql_scope(p_requires_begin => true);
+                                l_subprog_pending := false;
                             elsif l_word = 'CASE' and nvl(l_prev_word, '-') != 'END' then
                                 l_case_top := l_case_top + 1;
                                 l_case_scopes(l_case_top) := l_plsql_scope_top;
@@ -1204,6 +1223,11 @@ create or replace package body rest_compile is
                     -- Statement terminator ;
                     if l_ch = ';' then
                         l_prev_word := null;  -- "end; case x" is no END CASE
+
+                        -- ';' before IS/AS: a forward declaration
+                        if l_subprog_pending and l_stack_top = l_subprog_stack_top then
+                            l_subprog_pending := false;
+                        end if;
 
                         if l_end_keyword_seen and l_plsql_block_depth > 0 then
                             close_plsql_scope;
@@ -1279,6 +1303,24 @@ create or replace package body rest_compile is
         return l_stmt;
     end strip_trailing_sql_terminator;
 
+    -- Error message for an anonymous block without '/' that took in code
+    -- after its END; (#103, docs/adr/0004)
+    function block_overrun_message(p_fname in varchar2,
+                                   p_stmt  in r_statement) return varchar2 is
+    begin
+        return substrb('Anonymous block in '
+                       || nvl(p_stmt.file_name, p_fname)
+                       || ' has no "/" line after its END; and took in the lines after it up to '
+                       || case p_stmt.ended_by
+                            when '/' then 'the next "/" line, which ran them as one block'
+                            when '.' then 'a "." line, so it was not run'
+                            else 'the end of the file, so it was not run'
+                          end
+                       || '. Add a "/" line after the block. Lines taken in: '
+                       || p_stmt.took_in,
+                       1, 2000);
+    end block_overrun_message;
+
     procedure execute_statement(p_fname in varchar2,
                                 p_stmt in r_statement) is
         l_start     number := dbms_utility.get_time;
@@ -1308,9 +1350,14 @@ create or replace package body rest_compile is
                        p_user_errors => get_user_errors(p_file_name => p_fname),
                        p_duration_ms => (dbms_utility.get_time - l_start) * 10);
         when others then
-            log_result(p_type => p_stmt.stmt_type,
+            -- an anonymous block that took in code up to its '/' line fails
+            -- to parse: say what it took in (#103)
+            log_result(p_type => case when p_stmt.took_in is not null
+                                      then c_stmt_block_overrun else p_stmt.stmt_type end,
                        p_status => 'ERROR',
-                       p_msg => sqlerrm,
+                       p_msg => case when p_stmt.took_in is not null
+                                     then substrb(block_overrun_message(p_fname, p_stmt) || ' - ' || sqlerrm, 1, 4000)
+                                     else sqlerrm end,
                        p_stmt => p_stmt.stmt_text,
                        p_user_errors => get_user_errors(p_file_name => p_fname),
                        p_duration_ms => (dbms_utility.get_time - l_start) * 10);
@@ -1367,30 +1414,16 @@ create or replace package body rest_compile is
                            p_file_name => l_statements(i).file_name);
             elsif l_statements(i).stmt_type = c_stmt_block_overrun then
                 -- an anonymous block without '/' took in the code after its
-                -- END;: SQL*Plus would run (and fail) it all as one block.
-                -- Not run; an error that stops the run (#103, docs/adr/0004).
-                declare
-                    l_msg varchar2(4000);
-                begin
-                    l_msg := substrb('Anonymous block in '
-                                    || nvl(l_statements(i).file_name, p_fname)
-                                    || ' has no "/" line after its END; and took in the lines after it up to '
-                                    || case l_statements(i).ended_by
-                                         when '/' then 'the next "/" line'
-                                         when '.' then 'a "." line'
-                                         else 'the end of the file'
-                                       end
-                                    || ', so it was not run. Add a "/" line after the block. Lines taken in: '
-                                    || l_statements(i).took_in,
-                                    1, 2000);
-                    log_result(p_type => c_stmt_block_overrun,
-                               p_status => 'ERROR',
-                               p_msg => l_msg,
-                               p_stmt => l_statements(i).stmt_text,
-                               p_duration_ms => 0,
-                               p_file_name => l_statements(i).file_name);
-                    raise_application_error(-20103, l_msg);
-                end;
+                -- END; up to the end of the file or a '.' line: SQL*Plus does
+                -- not run it either. An error that stops the run (#103,
+                -- docs/adr/0004).
+                log_result(p_type => c_stmt_block_overrun,
+                           p_status => 'ERROR',
+                           p_msg => block_overrun_message(p_fname, l_statements(i)),
+                           p_stmt => l_statements(i).stmt_text,
+                           p_duration_ms => 0,
+                           p_file_name => l_statements(i).file_name);
+                raise_application_error(-20103, block_overrun_message(p_fname, l_statements(i)));
             else
                 execute_statement(p_fname, l_statements(i));
                 l_executed := l_executed + 1;

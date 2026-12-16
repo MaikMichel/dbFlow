@@ -172,7 +172,7 @@ create or replace package rest_compile_test is
   --%test(an anonymous block without a slash line that takes in further code after its END; is marked BLOCK_OVERRUN)
   procedure anonymous_block_taking_in_code_is_block_overrun;
 
-  --%test(an anonymous block without a slash line that took in code up to a later slash line is not run: ERROR, success false, the run stops)
+  --%test(an anonymous block without a slash line that took in code up to a later slash line runs as one buffer and fails: ERROR with the taken-in lines, success false, the run stops)
   procedure anonymous_block_taking_in_code_up_to_slash_fails;
 
   --%test(an anonymous block without a slash line that took in code up to a file-end marker is not run: ERROR with the file name, success false)
@@ -183,6 +183,12 @@ create or replace package rest_compile_test is
 
   --%test(a block that starts with a <<label>> is an anonymous block and needs the slash line)
   procedure labeled_block_needs_slash;
+
+  --%test(local subprograms with IS/AS on a later line, forward declarations and nested local functions do not close an anonymous block)
+  procedure local_subprogram_headers_do_not_close_block;
+
+  --%test(a valid block with a slash line runs even when the splitter miscounts its END)
+  procedure block_miscounted_but_slashed_runs;
 
   --%test(the END of a CASE expression or statement does not close an anonymous block)
   procedure case_expression_does_not_close_block;
