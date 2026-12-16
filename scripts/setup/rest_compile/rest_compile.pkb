@@ -179,7 +179,8 @@ create or replace package body rest_compile is
                          p_msg         in varchar2,
                          p_stmt        in clob,
                          p_user_errors in json_array_t default null,
-                         p_duration_ms in number) is
+                         p_duration_ms in number,
+                         p_file_name   in varchar2 default null) is
         l_entry json_object_t := json_object_t();
     begin
 
@@ -187,6 +188,12 @@ create or replace package body rest_compile is
         l_entry.put('status', p_status);
         l_entry.put('error_message', p_msg);
         l_entry.put('duration_ms', p_duration_ms);
+
+        -- the @/@@ included file the entry belongs to (#102), when it is
+        -- not the file sent; apply.sh prints it as the problem's file
+        if p_file_name is not null then
+            l_entry.put('file_name', p_file_name);
+        end if;
 
         if p_stmt is not null then
             l_entry.put('statement_preview', to_json_array_t(p_stmt));
@@ -457,7 +464,8 @@ create or replace package body rest_compile is
         --     line '/'
         --   * any other CREATE [OR REPLACE] (table, view, synonym, mle env, ...):
         --     finalize on ';', like SQL*Plus
-        --   * a statement still open at the end of the script is returned with
+        --   * a statement still open at the end of the script, or at a
+        --     file-end marker line (c_file_end_marker), is returned with
         --     stmt_type c_stmt_incomplete; run_content reports it, never runs it
         -- Parsing guards ensure ';' in strings/comments and END IF/LOOP/CASE do not
         -- prematurely terminate outer blocks.
@@ -789,17 +797,8 @@ create or replace package body rest_compile is
             end if;
         end resolve_create_kind;
 
-        procedure finalize_statement is
-            l_idx pls_integer;
+        procedure reset_state is
         begin
-            if l_stmt.stmt_text is null then
-                return;
-            end if;
-
-            l_idx := nvl(l_result.last, 0) + 1;
-            l_result(l_idx) := l_stmt;
-
-            -- reset state for next statement
             l_stmt := null;
             l_stack.delete;
             l_stack_top := 0;
@@ -815,7 +814,33 @@ create or replace package body rest_compile is
             l_plsql_block_depth   := 0;
             l_plsql_scopes.delete;
             l_plsql_scope_top    := 0;
-        end;
+        end reset_state;
+
+        procedure finalize_statement is
+            l_idx pls_integer;
+        begin
+            if l_stmt.stmt_text is null then
+                return;
+            end if;
+
+            l_idx := nvl(l_result.last, 0) + 1;
+            l_result(l_idx) := l_stmt;
+
+            reset_state;
+        end finalize_statement;
+
+        -- A file-end marker line: the file ends here, as a script in SQL*Plus.
+        -- An open statement is not run; the next file starts from scratch.
+        procedure end_file_at_marker(p_file_name in varchar2) is
+        begin
+            if l_stmt.stmt_text is not null then
+                l_stmt.stmt_type := c_stmt_incomplete;
+                l_stmt.file_name := p_file_name;
+                finalize_statement;
+            else
+                reset_state;  -- e.g. an open block comment before any statement
+            end if;
+        end end_file_at_marker;
 
     begin -- split_into_statements
         if p_script is null then
@@ -836,6 +861,12 @@ create or replace package body rest_compile is
                 l_line_skipped       boolean := false;
                 l_is_slash_line boolean;
             begin
+                -- checked first: ends the file even inside a comment or string
+                if substr(l_line, 1, length(c_file_end_marker) + 1) = c_file_end_marker || ' ' then
+                    end_file_at_marker(trim(substr(l_line, length(c_file_end_marker) + 2)));
+                    continue;
+                end if;
+
                 if l_stmt.stmt_text is null then
                     skip_leading_block_comments(p_line => l_line,
                                                 p_line_skipped => l_line_skipped);
@@ -1168,10 +1199,12 @@ create or replace package body rest_compile is
                 g_warning_count := g_warning_count + 1;
                 log_result(p_type => c_stmt_incomplete,
                            p_status => 'WARNING',
-                           p_msg => 'Statement at the end of ' || p_fname || ' is not terminated'
+                           p_msg => 'Statement at the end of '
+                                    || nvl(l_statements(i).file_name, p_fname) || ' is not terminated'
                                     || ' (no ";" or "/" line) and was not run',
                            p_stmt => l_statements(i).stmt_text,
-                           p_duration_ms => 0);
+                           p_duration_ms => 0,
+                           p_file_name => l_statements(i).file_name);
             else
                 execute_statement(p_fname, l_statements(i));
                 l_executed := l_executed + 1;

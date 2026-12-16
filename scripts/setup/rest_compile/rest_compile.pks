@@ -1,7 +1,10 @@
 create or replace package rest_compile is
     type r_statement is record (
         stmt_type      varchar2(30),
-        stmt_text      clob
+        stmt_text      clob,
+        -- INCOMPLETE only: the file whose end the statement was open at, from
+        -- the file-end marker; null at the end of the payload
+        file_name      varchar2(4000)
     );
 
     type t_array is table of varchar2(32767) index by binary_integer;
@@ -11,6 +14,23 @@ create or replace package rest_compile is
     -- stmt_type of a statement split_into_statements found unterminated at the
     -- end of the script. run_content reports it as a WARNING and does not run it.
     c_stmt_incomplete constant varchar2(30) := 'INCOMPLETE';
+
+    -- File-end marker (#102). apply.sh expands the @/@@ includes of a file
+    -- into one payload and writes, on a line of its own after the text of
+    -- every file (included ones and the master file),
+    --   -- dbflow:end-of-file <file>
+    -- with <file> relative to the project root. split_into_statements ends the
+    -- file there, as SQL*Plus ends each script: a statement still open
+    -- (also inside a comment or string) becomes INCOMPLETE with file_name
+    -- <file>, and the next file starts with an empty buffer. run_content
+    -- reports it as a WARNING whose log entry carries file_name <file>, which
+    -- apply.sh prints as the problem's file (an older apply.sh ignores the
+    -- field and names the file sent). The marker is
+    -- never part of a statement. Only a line that starts with the marker in
+    -- column 1, followed by a blank, counts. It is a SQL line comment, so an
+    -- older rest_compile ignores it, and a payload without markers (older
+    -- apply.sh, dbFlux) is split as before.
+    c_file_end_marker constant varchar2(30) := '-- dbflow:end-of-file';
 
 
     function run_payload(p_request_name in varchar2,
