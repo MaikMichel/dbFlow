@@ -1,6 +1,6 @@
 -- Auto-generated install script
--- Source definition: .dbFlow/scripts/setup/rest_compile/install_no_oauth.def
--- Generated at: 2026-12-15 12:38:07 +0100
+-- Source definition: scripts/setup/rest_compile/install_no_oauth.def
+-- Generated at: 2026-12-16 13:40:53 +0100
 
 set define off
 
@@ -36,6 +36,10 @@ create or replace package rest_compile is
 
     type t_array is table of varchar2(32767) index by binary_integer;
     type t_statement_list is table of r_statement index by binary_integer;
+
+    -- stmt_type of a statement split_into_statements found unterminated at the
+    -- end of the script. run_content reports it as a WARNING and does not run it.
+    c_stmt_incomplete constant varchar2(30) := 'INCOMPLETE';
     type t_file_list is table of varchar2(32767) index by binary_integer;
 
 
@@ -575,7 +579,12 @@ create or replace package body rest_compile is
         -- Stateful SQL/PLSQL parser that splits one deployment script into executable
         -- statements while preserving statement text. Terminator handling:
         --   * simple DDL: finalize on ';'
-        --   * CREATE OR REPLACE units: finalize on slash line '/'
+        --   * CREATE OR REPLACE PL/SQL units (package, procedure, function,
+        --     trigger, type, library, java, mle): finalize on slash line '/'
+        --   * any other CREATE OR REPLACE (view, synonym, ...): finalize on ';',
+        --     like SQL*Plus
+        --   * a statement still open at the end of the script is returned with
+        --     stmt_type c_stmt_incomplete; run_content reports it, never runs it
         -- Parsing guards ensure ';' in strings/comments and END IF/LOOP/CASE do not
         -- prematurely terminate outer blocks.
         l_lines      t_array;
@@ -595,6 +604,7 @@ create or replace package body rest_compile is
         l_in_line_comment    boolean := false;  -- inside -- ...
         l_in_block_comment   boolean := false;  -- inside /* ... */
         l_expect_slash_end   boolean := false;  -- CREATE OR REPLACE requires '/' line to finish
+        l_cor_kind_pending   boolean := false;  -- CREATE OR REPLACE seen, object kind not read yet
         l_end_keyword_seen   boolean := false;  -- saw END keyword; close a PL/SQL scope on ';'
         l_plsql_block_depth  pls_integer := 0;  -- active PL/SQL scopes closed by END;
         -- Each PL/SQL scope records whether its own header still needs a BEGIN.
@@ -742,20 +752,12 @@ create or replace package body rest_compile is
             l_up varchar2(32767) := upper(p_line);
         begin
             if regexp_like(l_up, '^[[:space:]]*CREATE[[:space:]]+OR[[:space:]]+REPLACE([[:space:]]|$)') then
+                -- Treated as a PL/SQL unit until resolve_cor_kind has read the
+                -- object kind, which may be on a later line.
                 l_expect_slash_end := true;
+                l_cor_kind_pending := true;
                 open_plsql_scope(p_requires_begin => true);
-
-                if regexp_like(l_up, 'CREATE[[:space:]]+OR[[:space:]]+REPLACE[[:space:]]+PACKAGE[[:space:]]+BODY([[:space:]]|$)') then
-                    l_stmt.stmt_type := 'PACKAGE_BODY';
-                elsif regexp_like(l_up, 'CREATE[[:space:]]+OR[[:space:]]+REPLACE[[:space:]]+PACKAGE([[:space:]]|$)') then
-                    l_stmt.stmt_type := 'PACKAGE';
-                elsif regexp_like(l_up, 'CREATE[[:space:]]+OR[[:space:]]+REPLACE[[:space:]]+PROCEDURE([[:space:]]|$)') then
-                    l_stmt.stmt_type := 'PROCEDURE';
-                elsif regexp_like(l_up, 'CREATE[[:space:]]+OR[[:space:]]+REPLACE[[:space:]]+FUNCTION([[:space:]]|$)') then
-                    l_stmt.stmt_type := 'FUNCTION';
-                else
-                    l_stmt.stmt_type := 'OTHER';
-                end if;
+                l_stmt.stmt_type := 'OTHER';
 
             elsif regexp_like(l_up, '^[[:space:]]*CREATE([[:space:]]|$)') then
                 push('SEMICOLON'); -- ends with ;
@@ -794,6 +796,49 @@ create or replace package body rest_compile is
             end if;
         end;
 
+        -- Reads the object kind of a CREATE OR REPLACE statement from its text
+        -- so far. Only PL/SQL units wait for the slash line; everything else
+        -- (view, synonym, ...) ends at ';' like a simple DDL statement.
+        procedure resolve_cor_kind is
+            l_header varchar2(32767);
+            l_kind   varchar2(200);
+        begin
+            l_header := dbms_lob.substr(l_stmt.stmt_text, 4000, 1);
+            l_header := regexp_replace(l_header, '--[^' || chr(10) || ']*', ' ');
+            l_header := upper(translate(l_header, chr(9) || chr(10) || chr(13), '   '));
+
+            l_kind := regexp_substr(l_header,
+                                    '^[[:space:]]*CREATE[[:space:]]+OR[[:space:]]+REPLACE'
+                                    || '([[:space:]]+(EDITIONABLE|NONEDITIONABLE|EDITIONING|FORCE|NOFORCE|NO[[:space:]]+FORCE'
+                                    || '|AND[[:space:]]+RESOLVE|AND[[:space:]]+COMPILE))*'
+                                    || '[[:space:]]+([A-Z_]+([[:space:]]+BODY)?)[[:space:]]',
+                                    1, 1, null, 3);
+
+            -- kind not on the lines read so far; a modifier at the end of the
+            -- text so far (e.g. "create or replace editionable") is no kind
+            if l_kind is null
+               or l_kind in ('EDITIONABLE', 'NONEDITIONABLE', 'EDITIONING', 'FORCE', 'NOFORCE', 'NO', 'AND') then
+                return;
+            end if;
+
+            l_cor_kind_pending := false;
+            l_kind := regexp_replace(l_kind, '[[:space:]]+', ' ');
+
+            if l_kind in ('PACKAGE BODY', 'PACKAGE', 'PROCEDURE', 'FUNCTION') then
+                l_stmt.stmt_type := replace(l_kind, ' ', '_');
+            elsif l_kind in ('TRIGGER', 'TYPE', 'TYPE BODY', 'LIBRARY', 'JAVA', 'MLE') then
+                l_stmt.stmt_type := 'OTHER';
+            else
+                -- not a PL/SQL unit: end at ';' like simple DDL
+                l_expect_slash_end  := false;
+                l_plsql_block_depth := 0;
+                l_plsql_scopes.delete;
+                l_plsql_scope_top   := 0;
+                l_stmt.stmt_type    := null;
+                push('SEMICOLON');
+            end if;
+        end resolve_cor_kind;
+
         procedure finalize_statement is
             l_idx pls_integer;
         begin
@@ -813,6 +858,7 @@ create or replace package body rest_compile is
             l_in_line_comment     := false;
             l_in_block_comment    := false;
             l_expect_slash_end    := false;
+            l_cor_kind_pending    := false;
             l_end_keyword_seen    := false;
             l_plsql_block_depth   := 0;
             l_plsql_scopes.delete;
@@ -917,6 +963,10 @@ create or replace package body rest_compile is
 
                 -- Append original line to statement text
                 clob_append_line(l_stmt.stmt_text, l_line);
+
+                if l_cor_kind_pending then
+                    resolve_cor_kind;
+                end if;
 
                 -- Parse characters to maintain stack and detect completion
                 l_i := 1;
@@ -1051,8 +1101,14 @@ create or replace package body rest_compile is
             end;
         end loop;
 
-        -- If something remains without terminator, return it as "incomplete"?
-        -- Here: we only return complete statements; leftover is ignored.
+        -- A statement still open at the end has no terminator. SQL*Plus would
+        -- not run it either; return it marked, so that it is reported and
+        -- never dropped silently.
+        if l_stmt.stmt_text is not null then
+            l_stmt.stmt_type := c_stmt_incomplete;
+            l_result(nvl(l_result.last, 0) + 1) := l_stmt;
+        end if;
+
         return l_result;
     end split_into_statements;
 
@@ -1152,8 +1208,19 @@ create or replace package body rest_compile is
         l_total      := l_statements.count;
 
         for i in 1 .. l_statements.count loop
-            execute_statement(p_fname, l_statements(i));
-            l_executed := l_executed + 1;
+            if l_statements(i).stmt_type = c_stmt_incomplete then
+                -- no ';' or '/' line at the end of the file: not run, as in SQL*Plus
+                g_warning_count := g_warning_count + 1;
+                log_result(p_type => c_stmt_incomplete,
+                           p_status => 'WARNING',
+                           p_msg => 'Statement at the end of ' || p_fname || ' is not terminated'
+                                    || ' (no ";" or "/" line) and was not run',
+                           p_stmt => l_statements(i).stmt_text,
+                           p_duration_ms => 0);
+            else
+                execute_statement(p_fname, l_statements(i));
+                l_executed := l_executed + 1;
+            end if;
         end loop;
 
         return build_response_info(l_total,

@@ -130,6 +130,18 @@ create or replace package rest_compile_test is
   --%test(a compile error (ORA-24344) is a warning: the next statement still runs and the response is success with the compile problems)
   procedure compile_error_is_warning_and_next_statement_runs;
 
+  --%test(ends create or replace view/synonym at the semicolon, without a slash line, like SQL*Plus)
+  procedure splits_cor_non_plsql_units_on_semicolon;
+
+  --%test(create or replace PL/SQL units still need the slash line)
+  procedure cor_plsql_units_still_need_slash;
+
+  --%test(create or replace view ending with a semicolon and no slash line creates the view)
+  procedure runs_cor_view_without_slash;
+
+  --%test(an unterminated statement at the end of a file is not run but reported as a warning)
+  procedure reports_unterminated_leftover;
+
   ----
   --%test(runs json fixtures)
   procedure run_all;

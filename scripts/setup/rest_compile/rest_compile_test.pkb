@@ -1480,6 +1480,146 @@ end;
     ut.expect(l_grant_count).to_equal(1);
   end;
 
+  procedure splits_cor_non_plsql_units_on_semicolon is
+    l_script clob;
+    l_stmts  rest_compile.t_statement_list;
+  begin
+    l_script :=
+      to_clob('create or replace view rc_v1 as select 1 x from dual;' || chr(10) ||
+              'create or replace editionable view rc_v2 as' || chr(10) ||
+              '  select 2 x from dual;' || chr(10) ||
+              'create or replace' || chr(10) ||
+              '  force view rc_v3 as select 3 x from dual;' || chr(10) ||
+              'create or replace synonym rc_s1 for dual;' || chr(10));
+
+    l_stmts := rest_compile.split_into_statements(l_script);
+
+    ut.expect(l_stmts.count).to_equal(4);
+    ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, 'rc_v1', 1, 1)).to_be_greater_than(0);
+    ut.expect(dbms_lob.instr(l_stmts(2).stmt_text, 'rc_v2', 1, 1)).to_be_greater_than(0);
+    ut.expect(dbms_lob.instr(l_stmts(3).stmt_text, 'rc_v3', 1, 1)).to_be_greater_than(0);
+    ut.expect(dbms_lob.instr(l_stmts(4).stmt_text, 'rc_s1', 1, 1)).to_be_greater_than(0);
+  end;
+
+  procedure cor_plsql_units_still_need_slash is
+    l_script clob;
+    l_stmts  rest_compile.t_statement_list;
+  begin
+    l_script :=
+      to_clob('create or replace type rc_t1 as object (x number);' || chr(10) ||
+              '/' || chr(10) ||
+              'create or replace editionable trigger rc_trg1' || chr(10) ||
+              '  before insert on rc_x for each row' || chr(10) ||
+              'begin' || chr(10) ||
+              '  null;' || chr(10) ||
+              'end;' || chr(10) ||
+              '/' || chr(10) ||
+              'create or replace noneditionable procedure rc_p1 is' || chr(10) ||
+              'begin' || chr(10) ||
+              '  null;' || chr(10) ||
+              'end;' || chr(10) ||
+              '/' || chr(10) ||
+              'create or replace editionable' || chr(10) ||
+              '  package rc_pkg1 is' || chr(10) ||
+              '  procedure x;' || chr(10) ||
+              'end;' || chr(10) ||
+              '/' || chr(10));
+
+    l_stmts := rest_compile.split_into_statements(l_script);
+
+    ut.expect(l_stmts.count).to_equal(4);
+    ut.expect(l_stmts(4).stmt_type).to_equal('PACKAGE');
+    ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, 'rc_t1', 1, 1)).to_be_greater_than(0);
+    ut.expect(dbms_lob.instr(l_stmts(2).stmt_text, 'end;', 1, 1)).to_be_greater_than(0);
+    ut.expect(dbms_lob.instr(l_stmts(3).stmt_text, 'rc_p1', 1, 1)).to_be_greater_than(0);
+  end;
+
+  procedure runs_cor_view_without_slash is
+    l_script     clob;
+    l_result     json_object_t;
+    l_info       json_object_t;
+    l_view_count number;
+
+    procedure drop_fixtures is
+    begin
+      for v in (select view_name from user_views where view_name in ('RC_NOSLASH_V1', 'RC_NOSLASH_V2')) loop
+        execute immediate 'drop view ' || v.view_name;
+      end loop;
+    end;
+  begin
+    drop_fixtures;
+
+    l_script :=
+      to_clob('create or replace view rc_noslash_v1 as select 1 x from dual;' || chr(10) ||
+              'create or replace force view rc_noslash_v2 as' || chr(10) ||
+              '  select x from rc_noslash_v1;' || chr(10));
+
+    l_result := rest_compile.run_payload(p_request_name => 'db/ati/views/rc_noslash_v.sql',
+                                         p_payload      => clob_to_blob_utf8(l_script),
+                                         p_content_type => 'text/plain');
+
+    select count(*)
+      into l_view_count
+      from user_views
+     where view_name in ('RC_NOSLASH_V1', 'RC_NOSLASH_V2');
+
+    drop_fixtures;
+
+    l_info := l_result.get_object('info');
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('true');
+    ut.expect(l_info.get_number('total_statements')).to_equal(2);
+    ut.expect(l_info.get_number('executed_count')).to_equal(2);
+    ut.expect(l_info.get_number('warning_count')).to_equal(0);
+    ut.expect(l_view_count).to_equal(2);
+  end;
+
+  procedure reports_unterminated_leftover is
+    l_script    clob;
+    l_result    json_object_t;
+    l_info      json_object_t;
+    l_logs      json_array_t;
+    l_leftover  json_object_t;
+    l_pkg_count number;
+  begin
+    begin
+      execute immediate 'drop package rc_leftover_p';
+    exception
+      when others then
+        if sqlcode != -4043 then raise; end if;
+    end;
+
+    -- the package has no slash line: SQL*Plus would not run it either
+    l_script :=
+      to_clob('begin null; end;' || chr(10) ||
+              '/' || chr(10) ||
+              'create or replace package rc_leftover_p is' || chr(10) ||
+              '  procedure x;' || chr(10) ||
+              'end;' || chr(10));
+
+    l_result := rest_compile.run_payload(p_request_name => 'db/ati/sources/packages/rc_leftover_p.pks',
+                                         p_payload      => clob_to_blob_utf8(l_script),
+                                         p_content_type => 'text/plain');
+
+    select count(*)
+      into l_pkg_count
+      from user_objects
+     where object_name = 'RC_LEFTOVER_P';
+
+    l_info     := l_result.get_object('info');
+    l_logs     := l_result.get_array('log_results');
+    l_leftover := treat(l_logs.get(1) as json_object_t);
+
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('true');
+    ut.expect(l_info.get_number('total_statements')).to_equal(2);
+    ut.expect(l_info.get_number('executed_count')).to_equal(1);
+    ut.expect(l_info.get_number('warning_count')).to_equal(1);
+    ut.expect(l_logs.get_size).to_equal(2);
+    ut.expect(l_leftover.get_string('status')).to_equal('WARNING');
+    ut.expect(l_leftover.get_string('error_message')).to_be_like('%not terminated%');
+    ut.expect(l_leftover.get_array('statement_preview').to_clob).to_be_like('%rc_leftover_p%');
+    ut.expect(l_pkg_count).to_equal(0);
+  end;
+
     ------
 
    procedure test_multiline_comment_slashs is

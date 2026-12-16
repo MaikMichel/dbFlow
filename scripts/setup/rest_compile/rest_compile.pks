@@ -6,6 +6,10 @@ create or replace package rest_compile is
 
     type t_array is table of varchar2(32767) index by binary_integer;
     type t_statement_list is table of r_statement index by binary_integer;
+
+    -- stmt_type of a statement split_into_statements found unterminated at the
+    -- end of the script. run_content reports it as a WARNING and does not run it.
+    c_stmt_incomplete constant varchar2(30) := 'INCOMPLETE';
     type t_file_list is table of varchar2(32767) index by binary_integer;
 
 
