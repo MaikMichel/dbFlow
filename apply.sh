@@ -122,6 +122,14 @@ function print_rest_response_as_problem_lines() {
       msg_fg="${color_orange}"
     fi
 
+    if [[ -z "${code}" || "${code}" == "-" ]]; then
+      printf "%b%s%b %b%s%b\n%b%s%b\n" \
+        "${sev_bg}" "${severity}" "${color_off}" \
+        "${color_dgray}" "${fileinfo}" "${color_off}" \
+        "${msg_fg}" "${message}" "${color_off}"
+      return
+    fi
+
     printf "%b%s%b %b%s%b %b%s%b\n%b%s%b\n" \
       "${sev_bg}" "${severity}" "${color_off}" \
       "${sev_fg}" "${code}" "${color_off}" \
@@ -139,7 +147,9 @@ function print_rest_response_as_problem_lines() {
   #    They come with a real error (success:false) and with compile problems
   #    (ORA-24344, success:true, entry status WARNING), see docs/adr/0004.
   #    Entries with status WARNING but without user_errors get one line
-  #    from their error_message.
+  #    from their error_message, labeled with the ORA code it starts with
+  #    (none for a statement left unterminated at the end of a file, #91;
+  #    "-" stands for no code, as read would merge two tabs in a row).
   local parsed_lines
   if ! parsed_lines=$(jq -r --arg default_file "${default_fileinfo}" '
       [ .log_results[]? |
@@ -154,7 +164,7 @@ function print_rest_response_as_problem_lines() {
         elif (.status // "") == "WARNING" then
           [
             "WARNING",
-            "ORA-24344",
+            (((.error_message // "") | capture("^(?<code>ORA-[0-9]+)").code) // "-"),
             $default_file,
             ((.error_message // "Compilation error") | gsub("[\\r\\n]+"; " "))
           ]

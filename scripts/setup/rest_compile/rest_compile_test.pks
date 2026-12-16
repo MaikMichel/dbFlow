@@ -131,16 +131,34 @@ create or replace package rest_compile_test is
   procedure compile_error_is_warning_and_next_statement_runs;
 
   --%test(ends create or replace view/synonym at the semicolon, without a slash line, like SQL*Plus)
-  procedure splits_cor_non_plsql_units_on_semicolon;
+  procedure splits_create_non_plsql_units_on_semicolon;
 
   --%test(create or replace PL/SQL units still need the slash line)
-  procedure cor_plsql_units_still_need_slash;
+  procedure create_plsql_units_still_need_slash;
 
   --%test(create or replace view ending with a semicolon and no slash line creates the view)
-  procedure runs_cor_view_without_slash;
+  procedure runs_create_view_without_slash;
 
   --%test(an unterminated statement at the end of a file is not run but reported as a warning)
   procedure reports_unterminated_leftover;
+
+  --%test(a view with a WITH FUNCTION/PROCEDURE clause waits for the slash line, like SQL*Plus)
+  procedure view_with_plsql_declarations_needs_slash;
+
+  --%test(a view with a WITH FUNCTION clause and a slash line creates the view)
+  procedure runs_view_with_plsql_declarations;
+
+  --%test(block comments in the create header do not hide the object kind)
+  procedure create_kind_ignores_block_comments;
+
+  --%test(create or replace package at the end of a line and body on the next is a package body)
+  procedure package_body_keyword_on_next_line;
+
+  --%test(only create mle module needs the slash line, create mle env ends at the semicolon)
+  procedure only_mle_module_needs_slash;
+
+  --%test(plain create of PL/SQL units (no or replace) also needs the slash line)
+  procedure plain_create_plsql_units_need_slash;
 
   ----
   --%test(runs json fixtures)

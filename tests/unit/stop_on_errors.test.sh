@@ -288,6 +288,20 @@ result="$(STUB_REST_MATCH=tables/t1.sql STUB_REST_RESPONSE="${REST_WARNING_NO_DE
 assert_eq "REST: a warning without user_errors lets the deployment go on" "0" "${result%%|*}"
 assert_contains "REST: a warning without user_errors prints the statement's message" "ORA-24344" "${result}"
 
+# A statement left open at the end of a file (issue #91): a WARNING with
+# success:true that is no compile problem, so it has no ORA-24344 label.
+REST_WARNING_INCOMPLETE='{"success":true,"info":{"total_statements":1,"executed_count":0,"warning_count":1},
+"log_results":[{"statement_type":"INCOMPLETE","status":"WARNING","error_message":"Statement at the end of tables/t1.sql is not terminated (no \";\" or \"/\" line) and was not run"}]}'
+
+project="${WORK}/rest_warning_incomplete"
+make_project "${project}" REST t1 t2
+result="$(STUB_REST_MATCH=tables/t1.sql STUB_REST_RESPONSE="${REST_WARNING_INCOMPLETE}" run_apply "${project}")"
+assert_eq "REST: an unterminated statement warning lets the deployment go on" "0" "${result%%|*}"
+assert_contains "REST: an unterminated statement warning prints its message" "is not terminated" "${result}"
+assert_not_contains "REST: an unterminated statement warning has no ORA-24344 label" "ORA-24344" "${result}"
+assert_not_contains "REST: an unterminated statement warning prints its message on the line after WARNING and the file" \
+  "WARNING" "$(grep -a 'is not terminated' <<< "${result}")"
+
 project="${WORK}/rest_not_json"
 make_project "${project}" REST t1
 result="$(STUB_REST_MATCH=tables/t1.sql STUB_REST_RESPONSE="<html>502 Bad Gateway</html>" run_apply "${project}")"

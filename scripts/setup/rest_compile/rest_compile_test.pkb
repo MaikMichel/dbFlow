@@ -1480,7 +1480,7 @@ end;
     ut.expect(l_grant_count).to_equal(1);
   end;
 
-  procedure splits_cor_non_plsql_units_on_semicolon is
+  procedure splits_create_non_plsql_units_on_semicolon is
     l_script clob;
     l_stmts  rest_compile.t_statement_list;
   begin
@@ -1490,18 +1490,26 @@ end;
               '  select 2 x from dual;' || chr(10) ||
               'create or replace' || chr(10) ||
               '  force view rc_v3 as select 3 x from dual;' || chr(10) ||
-              'create or replace synonym rc_s1 for dual;' || chr(10));
+              'create or replace synonym rc_s1 for dual;' || chr(10) ||
+              'create or replace view rc_v4 (a,' || chr(10) ||
+              '  b) as select 1, 2 from dual;' || chr(10) ||
+              'create or' || chr(10) ||
+              '  replace view rc_v5 as select 5 x from dual;' || chr(10));
 
     l_stmts := rest_compile.split_into_statements(l_script);
 
-    ut.expect(l_stmts.count).to_equal(4);
+    ut.expect(l_stmts.count).to_equal(6);
+    ut.expect(dbms_lob.instr(l_stmts(5).stmt_text, 'rc_v4', 1, 1)).to_be_greater_than(0);
+    ut.expect(l_stmts(5).stmt_type).to_be_null();
+    ut.expect(dbms_lob.instr(l_stmts(6).stmt_text, 'rc_v5', 1, 1)).to_be_greater_than(0);
+    ut.expect(l_stmts(6).stmt_type).to_be_null();
     ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, 'rc_v1', 1, 1)).to_be_greater_than(0);
     ut.expect(dbms_lob.instr(l_stmts(2).stmt_text, 'rc_v2', 1, 1)).to_be_greater_than(0);
     ut.expect(dbms_lob.instr(l_stmts(3).stmt_text, 'rc_v3', 1, 1)).to_be_greater_than(0);
     ut.expect(dbms_lob.instr(l_stmts(4).stmt_text, 'rc_s1', 1, 1)).to_be_greater_than(0);
   end;
 
-  procedure cor_plsql_units_still_need_slash is
+  procedure create_plsql_units_still_need_slash is
     l_script clob;
     l_stmts  rest_compile.t_statement_list;
   begin
@@ -1534,7 +1542,7 @@ end;
     ut.expect(dbms_lob.instr(l_stmts(3).stmt_text, 'rc_p1', 1, 1)).to_be_greater_than(0);
   end;
 
-  procedure runs_cor_view_without_slash is
+  procedure runs_create_view_without_slash is
     l_script     clob;
     l_result     json_object_t;
     l_info       json_object_t;
@@ -1618,6 +1626,173 @@ end;
     ut.expect(l_leftover.get_string('error_message')).to_be_like('%not terminated%');
     ut.expect(l_leftover.get_array('statement_preview').to_clob).to_be_like('%rc_leftover_p%');
     ut.expect(l_pkg_count).to_equal(0);
+  end;
+
+  procedure view_with_plsql_declarations_needs_slash is
+    l_script clob;
+    l_stmts  rest_compile.t_statement_list;
+  begin
+    l_script :=
+      to_clob('create or replace view rc_wf_v1 as' || chr(10) ||
+              'with function f return number is' || chr(10) ||
+              'begin' || chr(10) ||
+              '  return 1;' || chr(10) ||
+              'end;' || chr(10) ||
+              'select f() x from dual;' || chr(10) ||
+              '/' || chr(10) ||
+              'create or replace view rc_wf_v2 as with procedure p is begin null; end; select 2 x from dual;' || chr(10) ||
+              '/' || chr(10) ||
+              'create or replace view rc_wf_v3 (x)' || chr(10) ||
+              'as' || chr(10) ||
+              '  with q as (select 3 x from dual) select x from q;' || chr(10));
+
+    l_stmts := rest_compile.split_into_statements(l_script);
+
+    ut.expect(l_stmts.count).to_equal(3);
+    ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, 'select f() x from dual', 1, 1)).to_be_greater_than(0);
+    ut.expect(dbms_lob.instr(l_stmts(2).stmt_text, 'select 2 x from dual', 1, 1)).to_be_greater_than(0);
+    ut.expect(dbms_lob.instr(l_stmts(3).stmt_text, 'rc_wf_v3', 1, 1)).to_be_greater_than(0);
+    ut.expect(l_stmts(3).stmt_type).to_be_null();
+  end;
+
+  procedure runs_view_with_plsql_declarations is
+    l_script     clob;
+    l_result     json_object_t;
+    l_info       json_object_t;
+    l_view_count number;
+
+    procedure drop_fixture is
+    begin
+      for v in (select view_name from user_views where view_name = 'RC_WF_RUN_V') loop
+        execute immediate 'drop view ' || v.view_name;
+      end loop;
+    end;
+  begin
+    drop_fixture;
+
+    l_script :=
+      to_clob('create or replace view rc_wf_run_v as' || chr(10) ||
+              'with function f return number is' || chr(10) ||
+              'begin' || chr(10) ||
+              '  return 1;' || chr(10) ||
+              'end;' || chr(10) ||
+              'select f() x from dual;' || chr(10) ||
+              '/' || chr(10));
+
+    l_result := rest_compile.run_payload(p_request_name => 'db/ati/views/rc_wf_run_v.sql',
+                                         p_payload      => clob_to_blob_utf8(l_script),
+                                         p_content_type => 'text/plain');
+
+    select count(*) into l_view_count from user_views where view_name = 'RC_WF_RUN_V';
+    drop_fixture;
+
+    l_info := l_result.get_object('info');
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('true');
+    ut.expect(l_info.get_number('total_statements')).to_equal(1);
+    ut.expect(l_info.get_number('executed_count')).to_equal(1);
+    ut.expect(l_info.get_number('warning_count')).to_equal(0);
+    ut.expect(l_view_count).to_equal(1);
+  end;
+
+  procedure create_kind_ignores_block_comments is
+    l_script clob;
+    l_stmts  rest_compile.t_statement_list;
+  begin
+    l_script :=
+      to_clob('create or replace /* x */ view rc_bc_v1 as select 1 x from dual;' || chr(10) ||
+              'create /* a */ or replace /* b -- c */' || chr(10) ||
+              '  view rc_bc_v2 as select 2 x from dual;' || chr(10) ||
+              'create or replace /* a view' || chr(10) ||
+              '   in a comment */ package rc_bc_p is' || chr(10) ||
+              '  procedure x;' || chr(10) ||
+              'end;' || chr(10) ||
+              '/' || chr(10));
+
+    l_stmts := rest_compile.split_into_statements(l_script);
+
+    ut.expect(l_stmts.count).to_equal(3);
+    ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, 'rc_bc_v1', 1, 1)).to_be_greater_than(0);
+    ut.expect(l_stmts(1).stmt_type).to_be_null();
+    ut.expect(dbms_lob.instr(l_stmts(2).stmt_text, 'rc_bc_v2', 1, 1)).to_be_greater_than(0);
+    ut.expect(l_stmts(2).stmt_type).to_be_null();
+    ut.expect(l_stmts(3).stmt_type).to_equal('PACKAGE');
+  end;
+
+  procedure package_body_keyword_on_next_line is
+    l_script clob;
+    l_stmts  rest_compile.t_statement_list;
+  begin
+    l_script :=
+      to_clob('create or replace package' || chr(10) ||
+              '  body rc_nl_p is' || chr(10) ||
+              '  procedure x is' || chr(10) ||
+              '  begin' || chr(10) ||
+              '    null;' || chr(10) ||
+              '  end;' || chr(10) ||
+              'end;' || chr(10) ||
+              '/' || chr(10) ||
+              'create or replace package' || chr(10) ||
+              '  rc_nl_p is' || chr(10) ||
+              '  procedure x;' || chr(10) ||
+              'end;' || chr(10) ||
+              '/' || chr(10));
+
+    l_stmts := rest_compile.split_into_statements(l_script);
+
+    ut.expect(l_stmts.count).to_equal(2);
+    ut.expect(l_stmts(1).stmt_type).to_equal('PACKAGE_BODY');
+    ut.expect(l_stmts(2).stmt_type).to_equal('PACKAGE');
+  end;
+
+  procedure only_mle_module_needs_slash is
+    l_script clob;
+    l_stmts  rest_compile.t_statement_list;
+  begin
+    l_script :=
+      to_clob('create or replace mle env rc_env1;' || chr(10) ||
+              'create or replace mle module rc_mod1 language javascript as' || chr(10) ||
+              'export function f() { return 1; }' || chr(10) ||
+              '/' || chr(10) ||
+              'create or replace mle' || chr(10) ||
+              '  env rc_env2;' || chr(10));
+
+    l_stmts := rest_compile.split_into_statements(l_script);
+
+    ut.expect(l_stmts.count).to_equal(3);
+    ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, 'rc_env1', 1, 1)).to_be_greater_than(0);
+    ut.expect(l_stmts(1).stmt_type).to_be_null();
+    ut.expect(dbms_lob.instr(l_stmts(2).stmt_text, 'return 1;', 1, 1)).to_be_greater_than(0);
+    ut.expect(l_stmts(3).stmt_type).to_be_null();
+  end;
+
+  procedure plain_create_plsql_units_need_slash is
+    l_script clob;
+    l_stmts  rest_compile.t_statement_list;
+  begin
+    l_script :=
+      to_clob('create table rc_pc_t (x number);' || chr(10) ||
+              'create package rc_pc_p is' || chr(10) ||
+              '  procedure x;' || chr(10) ||
+              'end;' || chr(10) ||
+              '/' || chr(10) ||
+              'create editionable type rc_pc_t1 as object (x number);' || chr(10) ||
+              '/' || chr(10) ||
+              'create procedure rc_pc_pr is' || chr(10) ||
+              'begin' || chr(10) ||
+              '  null;' || chr(10) ||
+              'end;' || chr(10) ||
+              '/' || chr(10) ||
+              'create view rc_pc_v as select 1 x from dual;' || chr(10));
+
+    l_stmts := rest_compile.split_into_statements(l_script);
+
+    ut.expect(l_stmts.count).to_equal(5);
+    ut.expect(l_stmts(1).stmt_type).to_be_null();
+    ut.expect(l_stmts(2).stmt_type).to_equal('PACKAGE');
+    ut.expect(dbms_lob.instr(l_stmts(2).stmt_text, 'end;', 1, 1)).to_be_greater_than(0);
+    ut.expect(dbms_lob.instr(l_stmts(3).stmt_text, 'rc_pc_t1', 1, 1)).to_be_greater_than(0);
+    ut.expect(l_stmts(4).stmt_type).to_equal('PROCEDURE');
+    ut.expect(l_stmts(5).stmt_type).to_be_null();
   end;
 
     ------

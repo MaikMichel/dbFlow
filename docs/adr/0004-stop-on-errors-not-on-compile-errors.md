@@ -14,3 +14,7 @@ Until now a failing schema clearing, a failing install file or a failing REST ca
 - Taking APEX apps and REST modules offline before the deployment, and publishing the REST modules after it, follow the same rule: a SQL error stops the deployment (#89). Setting the apps available again is cleanup at the very end: an error there is logged as a failure line and the deployment goes on. A missing workspace, app or REST module (no_data_found) is still only reported.
 - An abort while taking apps and REST modules offline leaves the system half offline: apps disabled before the failing one stay UNAVAILABLE and modules stay NOT_PUBLISHED, because the deployment stops before `set_apps_available` and the final publish run. They have to be re-enabled by hand (or by a successful redeploy). An abort when publishing at the end means the deployment itself is installed and only the REST modules are unpublished; the failure line says so.
 - The rest_compile response contract changes (compile problems arrive with `success:true`), which is covered by the `api_level` 4 minimum.
+
+## Amendment: unterminated statement at the end of a file (#91)
+
+In REST mode, a statement still open at the end of a file (no `;` or `/` line where it needs one) is not run, because SQL*Plus does not run it either. rest_compile reports it as a `WARNING` (statement type `INCOMPLETE`) and keeps `success:true`, so the deployment goes on as it does in SQLNET mode. `apply.sh` prints that warning without the ORA-24344 label, as it is no compile problem.
