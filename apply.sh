@@ -193,12 +193,19 @@ function print_rest_response_as_problem_lines() {
 
   [[ "${succeeded}" == "false" ]] || return 0
 
-  # 2) Secondary path: fallback from top-level/log_results message
+  # 2) Secondary path: fallback from top-level/log_results message. The line
+  #    points to the file_name of the first ERROR entry that has one (an
+  #    anonymous block without "/" in an @/@@ included file, #103), else to
+  #    the file sent.
   local fallback_code
   local fallback_message
+  local fallback_fileinfo
   fallback_code=$(jq -r 'if .code != null then (.code|tostring) else "ORA-ERROR" end' <<< "${json_response}" 2>/dev/null) || true
   fallback_message=$(jq -r 'first([.log_results[]?.error_message?, .cause?, .message?] | map(select(. != null and . != ""))[]) // "Compilation error"' <<< "${json_response}" 2>/dev/null) || true
-  print_problem_line "ERROR" "${fallback_code}" "${default_fileinfo}" "${fallback_message}"
+  fallback_fileinfo=$(jq -r --arg default_file "${default_fileinfo}" '
+      first(.log_results[]? | select((.status // "") == "ERROR" and (.file_name // "") != "") | .file_name + ":1:1")
+      // $default_file' <<< "${json_response}" 2>/dev/null) || fallback_fileinfo="${default_fileinfo}"
+  print_problem_line "ERROR" "${fallback_code}" "${fallback_fileinfo:-${default_fileinfo}}" "${fallback_message}"
 }
 
 # A rest_compile response counts as success only when it is JSON with

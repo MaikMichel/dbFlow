@@ -2,9 +2,15 @@ create or replace package rest_compile is
     type r_statement is record (
         stmt_type      varchar2(30),
         stmt_text      clob,
-        -- INCOMPLETE only: the file whose end the statement was open at, from
-        -- the file-end marker; null at the end of the payload
-        file_name      varchar2(4000)
+        -- INCOMPLETE and BLOCK_OVERRUN only: the file whose end the statement
+        -- was open at, from the file-end marker; null otherwise
+        file_name      varchar2(4000),
+        -- INCOMPLETE and BLOCK_OVERRUN only: the line that ended the buffer,
+        -- '/' or '.'; null at the end of the payload or at a file-end marker
+        ended_by       varchar2(1),
+        -- BLOCK_OVERRUN only: the first lines of code the block took in
+        -- after its END;, joined with ' | '
+        took_in        varchar2(4000)
     );
 
     type t_array is table of varchar2(32767) index by binary_integer;
@@ -13,7 +19,20 @@ create or replace package rest_compile is
 
     -- stmt_type of a statement split_into_statements found unterminated at the
     -- end of the script. run_content reports it as a WARNING and does not run it.
+    -- A '.' line on its own also ends the buffer without running it, as in
+    -- SQL*Plus; the statement is then INCOMPLETE with ended_by '.'.
     c_stmt_incomplete constant varchar2(30) := 'INCOMPLETE';
+
+    -- stmt_type of an anonymous PL/SQL block without a '/' line that took in
+    -- further code after its outermost END; (the SQL*Plus buffer keeps
+    -- taking in lines up to the next '/' line). run_content does not run it,
+    -- logs an ERROR and stops the run (success:false, #103, docs/adr/0004).
+    -- The stmt_text is the block up to the line of its END;.
+    c_stmt_block_overrun constant varchar2(30) := 'BLOCK_OVERRUN';
+
+    -- stmt_type of an anonymous PL/SQL block (DECLARE/BEGIN/<<label>>) and of
+    -- an exec/execute line
+    c_stmt_plsql constant varchar2(30) := 'PLSQL';
 
     -- File-end marker (#102). apply.sh expands the @/@@ includes of a file
     -- into one payload and writes, on a line of its own after the text of
