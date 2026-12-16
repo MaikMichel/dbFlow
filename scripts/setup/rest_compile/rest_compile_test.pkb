@@ -10,7 +10,8 @@ create or replace package body rest_compile_test is
           "  l_test number := 1;",
           "begin",
           "  null;",
-          "end;"
+          "end;",
+          "/"
         ]
       },
       {
@@ -649,6 +650,15 @@ end;
       end case;
     end;
 
+    -- drops the tables RC_AB_T1 .. RC_AB_T9 the anonymous block tests
+    -- (#103) create
+    procedure drop_rc_ab_tables is
+    begin
+      for t in (select table_name from user_tables where regexp_like(table_name, '^RC_AB_T[0-9]$')) loop
+        execute immediate 'drop table ' || t.table_name || ' purge';
+      end loop;
+    end;
+
     --%test(runs json fixtures)
   procedure run_all is
 begin
@@ -954,10 +964,12 @@ end;
               '  l_test number := 1;' || chr(10) ||
               'begin' || chr(10) ||
               '  dbms_output.put_line(l_test);' || chr(10) ||
-              'end;' || chr(10));
+              'end;' || chr(10) ||
+              '/' || chr(10));
 
     l_stmts := rest_compile.split_into_statements(l_script);
     ut.expect(l_stmts.count).to_equal(1);
+    ut.expect(l_stmts(1).stmt_type).to_equal('PLSQL');
     ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, 'declare', 1, 1)).to_be_greater_than(0);
     ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, 'end;', 1, 1)).to_be_greater_than(0);
   end;
@@ -1068,11 +1080,13 @@ end;
       to_clob('declare' || chr(10) ||
               'begin' || chr(10) ||
               '  dbms_output.put_line(''a;b;c'');' || chr(10) ||
-              'end;' || chr(10));
+              'end;' || chr(10) ||
+              '/' || chr(10));
 
     l_stmts := rest_compile.split_into_statements(l_script);
 
     ut.expect(l_stmts.count).to_equal(1);
+    ut.expect(l_stmts(1).stmt_type).to_equal('PLSQL');
     ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, '''a;b;c''', 1, 1)).to_be_greater_than(0);
     ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, 'end;', 1, 1)).to_be_greater_than(0);
   end;
@@ -1086,11 +1100,13 @@ end;
               begin
                 dbms_output.put_line('a;b;c');
                 dbms_output.put_line('a;b;c');
-              end;~');
+              end;
+              /~');
 
     l_stmts := rest_compile.split_into_statements(l_script);
 
     ut.expect(l_stmts.count).to_equal(1);
+    ut.expect(l_stmts(1).stmt_type).to_equal('PLSQL');
     ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, '''a;b;c''', 1, 1)).to_be_greater_than(0);
     ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, 'end;', 1, 1)).to_be_greater_than(0);
   end;
@@ -1881,6 +1897,609 @@ end;
     for i in 1 .. l_stmts.count loop
       ut.expect(dbms_lob.instr(l_stmts(i).stmt_text, rest_compile.c_file_end_marker, 1, 1)).to_equal(0);
     end loop;
+  end;
+
+  procedure anonymous_block_without_slash_at_end_is_incomplete is
+    l_stmts rest_compile.t_statement_list;
+  begin
+    l_stmts := rest_compile.split_into_statements(
+      to_clob('begin' || chr(10) ||
+              '  null;' || chr(10) ||
+              'end;' || chr(10)));
+
+    ut.expect(l_stmts.count).to_equal(1);
+    ut.expect(l_stmts(1).stmt_type).to_equal('INCOMPLETE');
+
+    l_stmts := rest_compile.split_into_statements(
+      to_clob('declare' || chr(10) ||
+              '  l_n number;' || chr(10) ||
+              'begin' || chr(10) ||
+              '  l_n := 1;' || chr(10) ||
+              'end;' || chr(10)));
+
+    ut.expect(l_stmts.count).to_equal(1);
+    ut.expect(l_stmts(1).stmt_type).to_equal('INCOMPLETE');
+  end;
+
+  procedure anonymous_block_taking_in_code_is_block_overrun is
+    l_stmts rest_compile.t_statement_list;
+  begin
+    -- SQL*Plus: after END; the buffer stays open until the slash line, so
+    -- the select is taken into the block, and the whole buffer runs at the
+    -- slash line, as in SQL*Plus. rest_compile marks what it took in, for
+    -- the error message.
+    l_stmts := rest_compile.split_into_statements(
+      to_clob('begin null; end;' || chr(10) ||
+              '-- a comment' || chr(10) ||
+              'select 1 from dual;' || chr(10) ||
+              '/' || chr(10) ||
+              'select 2 from dual;' || chr(10)));
+
+    ut.expect(l_stmts.count).to_equal(2);
+    ut.expect(l_stmts(1).stmt_type).to_equal(rest_compile.c_stmt_plsql);
+    ut.expect(l_stmts(1).ended_by).to_equal('/');
+    ut.expect(l_stmts(1).took_in).to_equal('select 1 from dual;');
+    ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, 'begin null; end;', 1, 1)).to_equal(1);
+    ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, 'select 1 from dual', 1, 1)).to_be_greater_than(0);
+    ut.expect(dbms_lob.instr(l_stmts(2).stmt_text, 'select 2 from dual', 1, 1)).to_equal(1);
+    ut.expect(l_stmts(2).took_in).to_be_null();
+
+    -- open up to the end of the payload
+    l_stmts := rest_compile.split_into_statements(
+      to_clob('declare' || chr(10) ||
+              '  l_n number;' || chr(10) ||
+              'begin' || chr(10) ||
+              '  l_n := 1;' || chr(10) ||
+              'end;' || chr(10) ||
+              '' || chr(10) ||
+              'insert into t values (1);' || chr(10) ||
+              'insert into t values (2);' || chr(10) ||
+              'insert into t values (3);' || chr(10) ||
+              'insert into t values (4);' || chr(10)));
+
+    ut.expect(l_stmts.count).to_equal(1);
+    ut.expect(l_stmts(1).stmt_type).to_equal(rest_compile.c_stmt_block_overrun);
+    ut.expect(l_stmts(1).ended_by).to_be_null();
+    ut.expect(l_stmts(1).took_in).to_equal('insert into t values (1); | insert into t values (2); | insert into t values (3);');
+  end;
+
+  procedure anonymous_block_taking_in_code_up_to_slash_fails is
+    l_script clob;
+    l_result json_object_t;
+    l_logs   json_array_t;
+    l_first  json_object_t;
+    l_block  json_object_t;
+    l_count  number;
+  begin
+    drop_rc_ab_tables;
+
+    l_script :=
+      to_clob('create table rc_ab_t1 (id number);' || chr(10) ||
+              'begin' || chr(10) ||
+              '  execute immediate ''create table rc_ab_t2 (id number)'';' || chr(10) ||
+              'end;' || chr(10) ||
+              'create table rc_ab_t3 (id number);' || chr(10) ||
+              'insert into rc_ab_t1 values (1);' || chr(10) ||
+              '/' || chr(10) ||
+              'create table rc_ab_t4 (id number);' || chr(10));
+
+    l_result := rest_compile.run_payload(p_request_name => 'db/app/dml/blocks.sql',
+                                         p_payload      => clob_to_blob_utf8(l_script),
+                                         p_content_type => 'text/plain');
+
+    l_logs  := l_result.get_array('log_results');
+    l_first := treat(l_logs.get(0) as json_object_t);
+    l_block := treat(l_logs.get(1) as json_object_t);
+
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('false');
+    ut.expect(l_logs.get_size).to_equal(2);
+    ut.expect(l_first.get_string('status')).to_equal('SUCCESS');
+    ut.expect(l_block.get_string('status')).to_equal('ERROR');
+    ut.expect(l_block.get_string('statement_type')).to_equal(rest_compile.c_stmt_block_overrun);
+    ut.expect(l_block.get_string('error_message')).to_be_like('Anonymous block in %Lines taken in: % - ORA-06550%PLS-00103%');
+    ut.expect(l_block.get_string('error_message')).to_be_like('%db/app/dml/blocks.sql%no "/" line%next "/" line%');
+    ut.expect(l_block.get_string('error_message')).to_be_like('%create table rc_ab_t3 (id number); | insert into rc_ab_t1 values (1);%');
+    ut.expect(l_block.get_array('statement_preview').to_clob).to_be_like('%rc_ab_t2%');
+    ut.expect(json_value_varchar2(l_result, '$.message')).to_be_like('%PLS-00103%');
+
+    select count(*) into l_count from user_tables where table_name = 'RC_AB_T1';
+    ut.expect(l_count).to_equal(1);
+    select count(*) into l_count from user_tables where table_name in ('RC_AB_T2', 'RC_AB_T3', 'RC_AB_T4');
+    ut.expect(l_count).to_equal(0);
+
+    drop_rc_ab_tables;
+  end;
+
+  procedure anonymous_block_taking_in_code_at_marker_fails is
+    l_script clob;
+    l_result json_object_t;
+    l_logs   json_array_t;
+    l_block  json_object_t;
+    l_count  number;
+  begin
+    drop_rc_ab_tables;
+
+    -- master.sql includes b.sql: its block has no '/' and is followed by
+    -- an insert, so the block takes in the insert up to the end of b.sql
+    l_script :=
+      to_clob('begin' || chr(10) ||
+              '  execute immediate ''create table rc_ab_t1 (id number)'';' || chr(10) ||
+              'end;' || chr(10) ||
+              '-- then fill it' || chr(10) ||
+              'insert into rc_ab_t1 values (1);' || chr(10) ||
+              rest_compile.c_file_end_marker || ' db/app/dml/b.sql' || chr(10) ||
+              'create table rc_ab_t2 (id number);' || chr(10) ||
+              rest_compile.c_file_end_marker || ' db/app/master.sql' || chr(10));
+
+    l_result := rest_compile.run_payload(p_request_name => 'db/app/master.sql',
+                                         p_payload      => clob_to_blob_utf8(l_script),
+                                         p_content_type => 'text/plain');
+
+    l_logs  := l_result.get_array('log_results');
+    l_block := treat(l_logs.get(0) as json_object_t);
+
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('false');
+    ut.expect(l_logs.get_size).to_equal(1);
+    ut.expect(l_block.get_string('status')).to_equal('ERROR');
+    ut.expect(l_block.get_string('statement_type')).to_equal(rest_compile.c_stmt_block_overrun);
+    ut.expect(l_block.get_string('file_name')).to_equal('db/app/dml/b.sql');
+    ut.expect(l_block.get_string('error_message')).to_be_like('%db/app/dml/b.sql%no "/" line%end of the file%');
+    ut.expect(l_block.get_string('error_message')).to_be_like('%insert into rc_ab_t1 values (1);%');
+    ut.expect(l_block.get_string('error_message')).not_to_be_like('%then fill it%');
+    ut.expect(l_block.get_array('statement_preview').to_clob).to_be_like('%rc_ab_t1 (id number)%');
+
+    select count(*) into l_count from user_tables where table_name in ('RC_AB_T1', 'RC_AB_T2');
+    ut.expect(l_count).to_equal(0);
+
+    drop_rc_ab_tables;
+  end;
+
+  procedure create_after_unslashed_block_does_not_end_it is
+    l_stmts rest_compile.t_statement_list;
+  begin
+    l_stmts := rest_compile.split_into_statements(
+      to_clob('begin' || chr(10) ||
+              '  null;' || chr(10) ||
+              'end;' || chr(10) ||
+              'create table rc_ab_t1 (id number);' || chr(10) ||
+              'select 1 from dual;' || chr(10) ||
+              '/' || chr(10) ||
+              'begin null; end;' || chr(10) ||
+              'create or replace view rc_ab_v1 as select 1 x from dual;' || chr(10) ||
+              'select 2 from dual;' || chr(10)));
+
+    ut.expect(l_stmts.count).to_equal(2);
+    ut.expect(l_stmts(1).stmt_type).to_equal(rest_compile.c_stmt_plsql);
+    ut.expect(l_stmts(1).took_in).to_equal('create table rc_ab_t1 (id number); | select 1 from dual;');
+    ut.expect(l_stmts(2).stmt_type).to_equal(rest_compile.c_stmt_block_overrun);
+    ut.expect(l_stmts(2).took_in).to_equal('create or replace view rc_ab_v1 as select 1 x from dual; | select 2 from dual;');
+  end;
+
+  procedure labeled_block_needs_slash is
+    l_stmts rest_compile.t_statement_list;
+  begin
+    -- label on its own line before BEGIN
+    l_stmts := rest_compile.split_into_statements(
+      to_clob('<<outer>>' || chr(10) ||
+              'begin' || chr(10) ||
+              '  null;' || chr(10) ||
+              'end outer;' || chr(10)));
+
+    ut.expect(l_stmts.count).to_equal(1);
+    ut.expect(l_stmts(1).stmt_type).to_equal(rest_compile.c_stmt_incomplete);
+
+    -- label and DECLARE on one line, a nested labeled block, with slash line
+    l_stmts := rest_compile.split_into_statements(
+      to_clob('<<outer>> declare' || chr(10) ||
+              '  l_n number;' || chr(10) ||
+              'begin' || chr(10) ||
+              '  <<inner>> begin' || chr(10) ||
+              '    l_n := 1;' || chr(10) ||
+              '  end inner;' || chr(10) ||
+              'end outer;' || chr(10) ||
+              '/' || chr(10) ||
+              '<<l>> begin null; end;' || chr(10) ||
+              'select 1 from dual;' || chr(10)));
+
+    ut.expect(l_stmts.count).to_equal(2);
+    ut.expect(l_stmts(1).stmt_type).to_equal(rest_compile.c_stmt_plsql);
+    ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, 'end outer;', 1, 1)).to_be_greater_than(0);
+    ut.expect(l_stmts(2).stmt_type).to_equal(rest_compile.c_stmt_block_overrun);
+    ut.expect(l_stmts(2).took_in).to_equal('select 1 from dual;');
+  end;
+
+  procedure local_subprogram_headers_do_not_close_block is
+    l_script clob;
+    l_stmts  rest_compile.t_statement_list;
+  begin
+    l_script :=
+      to_clob('declare' || chr(10) ||
+              '  procedure p(' || chr(10) ||
+              '    p_x in number' || chr(10) ||
+              '  )' || chr(10) ||
+              '  is' || chr(10) ||
+              '  begin' || chr(10) ||
+              '    null;' || chr(10) ||
+              '  end p;' || chr(10) ||
+              '  function f' || chr(10) ||
+              '    return number' || chr(10) ||
+              '  as' || chr(10) ||
+              '  begin' || chr(10) ||
+              '    return 1;' || chr(10) ||
+              '  end f;' || chr(10) ||
+              '  procedure q;' || chr(10) ||
+              '  function g(p_n in number) return number;' || chr(10) ||
+              '  procedure q' || chr(10) ||
+              '  is' || chr(10) ||
+              '    function inner return number' || chr(10) ||
+              '    is' || chr(10) ||
+              '    begin' || chr(10) ||
+              '      return 2;' || chr(10) ||
+              '    end inner;' || chr(10) ||
+              '  begin' || chr(10) ||
+              '    null;' || chr(10) ||
+              '  end q;' || chr(10) ||
+              '  function g(p_n in number) return number is begin return p_n; end g;' || chr(10) ||
+              'begin' || chr(10) ||
+              '  p(1);' || chr(10) ||
+              '  q;' || chr(10) ||
+              'end;' || chr(10));
+
+    -- with the slash line: one block, nothing taken in
+    l_stmts := rest_compile.split_into_statements(l_script || '/' || chr(10));
+    ut.expect(l_stmts.count).to_equal(1);
+    ut.expect(l_stmts(1).stmt_type).to_equal(rest_compile.c_stmt_plsql);
+    ut.expect(l_stmts(1).took_in).to_be_null();
+
+    -- without it: a lone block at the end of the file, INCOMPLETE
+    l_stmts := rest_compile.split_into_statements(l_script);
+    ut.expect(l_stmts.count).to_equal(1);
+    ut.expect(l_stmts(1).stmt_type).to_equal(rest_compile.c_stmt_incomplete);
+  end;
+
+  procedure block_miscounted_but_slashed_runs is
+    l_result json_object_t;
+    l_info   json_object_t;
+    l_logs   json_array_t;
+    l_entry  json_object_t;
+    l_count  number;
+  begin
+    drop_rc_ab_tables;
+    execute immediate 'create table rc_ab_t1 (id number)';
+
+    -- the quoted identifier "end" makes the heuristic see the block's end
+    -- too early; the block is valid and has its slash line, so it runs
+    l_result := rest_compile.run_payload(
+      p_request_name => 'db/app/dml/miscount.sql',
+      p_payload      => clob_to_blob_utf8(to_clob(
+                          'begin' || chr(10) ||
+                          '  for r in (select 1 "end" from dual) loop null; end loop;' || chr(10) ||
+                          '  insert into rc_ab_t1 values (1);' || chr(10) ||
+                          'end;' || chr(10) ||
+                          '/' || chr(10))),
+      p_content_type => 'text/plain');
+
+    l_info  := l_result.get_object('info');
+    l_logs  := l_result.get_array('log_results');
+    l_entry := treat(l_logs.get(0) as json_object_t);
+
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('true');
+    ut.expect(l_info.get_number('executed_count')).to_equal(1);
+    ut.expect(l_info.get_number('warning_count')).to_equal(0);
+    ut.expect(l_entry.get_string('status')).to_equal('SUCCESS');
+    ut.expect(l_entry.get_string('statement_type')).to_equal(rest_compile.c_stmt_plsql);
+
+    execute immediate 'select count(*) from rc_ab_t1' into l_count;
+    ut.expect(l_count).to_equal(1);
+
+    drop_rc_ab_tables;
+  end;
+
+  procedure case_expression_does_not_close_block is
+    l_stmts rest_compile.t_statement_list;
+  begin
+    -- the END of a CASE expression is no block end: the lines after it are
+    -- part of the block, not code taken in after its END;
+    l_stmts := rest_compile.split_into_statements(
+      to_clob('declare' || chr(10) ||
+              '  l_n number;' || chr(10) ||
+              'begin' || chr(10) ||
+              '  l_n := case when 1 = 1 then 1 else 2 end;' || chr(10) ||
+              '  case l_n' || chr(10) ||
+              '    when 1 then begin null; end;' || chr(10) ||
+              '    else l_n := case l_n when 2 then 3 end;' || chr(10) ||
+              '  end case;' || chr(10) ||
+              '  l_n := l_n + 1;' || chr(10) ||
+              'end;' || chr(10) ||
+              '/' || chr(10) ||
+              'select case when 1 = 1 then 1 end x from dual;' || chr(10)));
+
+    ut.expect(l_stmts.count).to_equal(2);
+    ut.expect(l_stmts(1).stmt_type).to_equal(rest_compile.c_stmt_plsql);
+    ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, 'l_n := l_n + 1;', 1, 1)).to_be_greater_than(0);
+    ut.expect(l_stmts(2).stmt_type).to_be_null();
+
+    -- a nested BEGIN or DECLARE that is not at the start of its line
+    l_stmts := rest_compile.split_into_statements(
+      to_clob('begin' || chr(10) ||
+              '  if 1 = 1 then begin null; end; end if;' || chr(10) ||
+              '  for i in 1 .. 2 loop declare l_x number; begin l_x := i; end; end loop;' || chr(10) ||
+              '  null;' || chr(10) ||
+              'end;' || chr(10) ||
+              '/' || chr(10)));
+
+    ut.expect(l_stmts.count).to_equal(1);
+    ut.expect(l_stmts(1).stmt_type).to_equal(rest_compile.c_stmt_plsql);
+    ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, 'null;' || chr(10) || 'end;', 1, 1)).to_be_greater_than(0);
+  end;
+
+  procedure case_after_end_of_case_expression_is_tracked is
+    l_stmts rest_compile.t_statement_list;
+
+    -- p_body as the body of a block without a slash line at the end of
+    -- the payload, with a statement after it in the block
+    function split_block(p_body in varchar2) return rest_compile.t_statement_list is
+    begin
+      return rest_compile.split_into_statements(
+        to_clob('declare' || chr(10) ||
+                '  v1 number;' || chr(10) ||
+                '  v2 number;' || chr(10) ||
+                'begin' || chr(10) ||
+                p_body || chr(10) ||
+                '  v1 := v1 + 1;' || chr(10) ||
+                'end;' || chr(10)));
+    end;
+  begin
+    -- the block is left open at the end of the payload, nothing taken in
+    l_stmts := split_block('  select case when 1 = 1 then 1 end, case when 1 = 1 then 2 end into v1, v2 from dual;');
+    ut.expect(l_stmts.count).to_equal(1);
+    ut.expect(l_stmts(1).stmt_type).to_equal(rest_compile.c_stmt_incomplete);
+
+    l_stmts := split_block('  select case when 1 = 1 then 1 end,' || chr(10) ||
+                           '         case when 1 = 1 then 2 end into v1, v2 from dual;');
+    ut.expect(l_stmts.count).to_equal(1);
+    ut.expect(l_stmts(1).stmt_type).to_equal(rest_compile.c_stmt_incomplete);
+
+    l_stmts := split_block('  v1 := case when 1 = 1 then 1 end || case when 1 = 1 then 2 end;');
+    ut.expect(l_stmts.count).to_equal(1);
+    ut.expect(l_stmts(1).stmt_type).to_equal(rest_compile.c_stmt_incomplete);
+
+    l_stmts := split_block('  v1 := nvl(max(case when 1 = 1 then 1 end), 0) + case when 1 = 1 then 2 end;');
+    ut.expect(l_stmts.count).to_equal(1);
+    ut.expect(l_stmts(1).stmt_type).to_equal(rest_compile.c_stmt_incomplete);
+
+    -- END CASE across a line break is still END CASE
+    l_stmts := split_block('  case v1' || chr(10) ||
+                           '    when 1 then null;' || chr(10) ||
+                           '    else null;' || chr(10) ||
+                           '  end' || chr(10) ||
+                           '  case;');
+    ut.expect(l_stmts.count).to_equal(1);
+    ut.expect(l_stmts(1).stmt_type).to_equal(rest_compile.c_stmt_incomplete);
+  end;
+
+  procedure begin_identifier_in_sql_opens_no_block is
+    l_stmts  rest_compile.t_statement_list;
+    l_result json_object_t;
+    l_info   json_object_t;
+    l_count  number;
+
+    -- p_sql followed by another statement splits into both, none left open
+    procedure expect_two_statements(p_sql in varchar2) is
+    begin
+      l_stmts := rest_compile.split_into_statements(
+        to_clob(p_sql || chr(10) || 'select 2 from dual;' || chr(10)));
+      ut.expect(l_stmts.count, p_sql).to_equal(2);
+      if l_stmts.count = 2 then
+        ut.expect(nvl(l_stmts(1).stmt_type, '-'), p_sql).not_to_equal(rest_compile.c_stmt_incomplete);
+        ut.expect(nvl(l_stmts(1).stmt_type, '-'), p_sql).not_to_equal(rest_compile.c_stmt_block_overrun);
+        ut.expect(nvl(l_stmts(1).stmt_type, '-'), p_sql).not_to_equal(rest_compile.c_stmt_plsql);
+        ut.expect(dbms_lob.instr(l_stmts(2).stmt_text, 'select 2 from dual', 1, 1), p_sql).to_equal(1);
+      end if;
+    end;
+  begin
+    expect_two_statements('insert into t (id, begin) values (1, sysdate);');
+    expect_two_statements('comment on column t.begin is ''start'';');
+    expect_two_statements('create table t (id number, begin date);');
+    expect_two_statements('select 1 "Begin" from dual;');
+
+    -- a quoted identifier BEGIN inside a block opens no nested block either:
+    -- the block's END; closes it, so the line after it is taken in
+    l_stmts := rest_compile.split_into_statements(
+      to_clob('declare' || chr(10) ||
+              '  l_n number;' || chr(10) ||
+              'begin' || chr(10) ||
+              '  select 1 "Begin" into l_n from dual;' || chr(10) ||
+              'end;' || chr(10) ||
+              'select 2 from dual;' || chr(10)));
+    ut.expect(l_stmts.count).to_equal(1);
+    ut.expect(l_stmts(1).stmt_type).to_equal(rest_compile.c_stmt_block_overrun);
+
+    -- and they all run
+    drop_rc_ab_tables;
+
+    l_result := rest_compile.run_payload(
+      p_request_name => 'db/app/tables/rc_ab_t1.sql',
+      p_payload      => clob_to_blob_utf8(to_clob(
+                          'create table rc_ab_t1 (id number, begin date);' || chr(10) ||
+                          'insert into rc_ab_t1 (id, begin) values (1, sysdate);' || chr(10) ||
+                          'comment on column rc_ab_t1.begin is ''start'';' || chr(10) ||
+                          'select 1 "Begin" from dual;' || chr(10) ||
+                          'create table rc_ab_t2 (id number);' || chr(10))),
+      p_content_type => 'text/plain');
+
+    l_info := l_result.get_object('info');
+
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('true');
+    ut.expect(l_info.get_number('executed_count')).to_equal(5);
+    ut.expect(l_info.get_number('warning_count')).to_equal(0);
+
+    select count(*) into l_count from user_tables where table_name in ('RC_AB_T1', 'RC_AB_T2');
+    ut.expect(l_count).to_equal(2);
+
+    drop_rc_ab_tables;
+  end;
+
+  procedure period_line_ends_buffer_without_running is
+    l_stmts  rest_compile.t_statement_list;
+    l_result json_object_t;
+    l_info   json_object_t;
+    l_logs   json_array_t;
+    l_block  json_object_t;
+    l_count  number;
+  begin
+    l_stmts := rest_compile.split_into_statements(
+      to_clob('select 1 from dual' || chr(10) ||
+              '.' || chr(10) ||
+              'begin' || chr(10) ||
+              '  null;' || chr(10) ||
+              'end;' || chr(10) ||
+              ' . ' || chr(10) ||
+              'begin null; end;' || chr(10) ||
+              'select 2 from dual;' || chr(10) ||
+              '.' || chr(10) ||
+              'select ''' || chr(10) ||
+              '.' || chr(10) ||
+              ''' from dual;' || chr(10)));
+
+    ut.expect(l_stmts.count).to_equal(4);
+    ut.expect(l_stmts(1).stmt_type).to_equal(rest_compile.c_stmt_incomplete);
+    ut.expect(l_stmts(1).ended_by).to_equal('.');
+    ut.expect(l_stmts(2).stmt_type).to_equal(rest_compile.c_stmt_incomplete);
+    ut.expect(l_stmts(2).ended_by).to_equal('.');
+    ut.expect(l_stmts(3).stmt_type).to_equal(rest_compile.c_stmt_block_overrun);
+    ut.expect(l_stmts(3).ended_by).to_equal('.');
+    -- a '.' line inside a string is part of the string
+    ut.expect(l_stmts(4).stmt_type).to_be_null();
+
+    drop_rc_ab_tables;
+
+    l_result := rest_compile.run_payload(
+      p_request_name => 'db/app/dml/period.sql',
+      p_payload      => clob_to_blob_utf8(to_clob(
+                          'begin' || chr(10) ||
+                          '  execute immediate ''create table rc_ab_t1 (id number)'';' || chr(10) ||
+                          'end;' || chr(10) ||
+                          '.' || chr(10) ||
+                          'create table rc_ab_t2 (id number);' || chr(10))),
+      p_content_type => 'text/plain');
+
+    l_info  := l_result.get_object('info');
+    l_logs  := l_result.get_array('log_results');
+    l_block := treat(l_logs.get(0) as json_object_t);
+
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('true');
+    ut.expect(l_info.get_number('executed_count')).to_equal(1);
+    ut.expect(l_info.get_number('warning_count')).to_equal(1);
+    ut.expect(l_block.get_string('status')).to_equal('WARNING');
+    ut.expect(l_block.get_string('statement_type')).to_equal(rest_compile.c_stmt_incomplete);
+    ut.expect(l_block.get_string('error_message')).to_be_like('%db/app/dml/period.sql%ended by a "." line%not run%');
+
+    select count(*) into l_count from user_tables where table_name = 'RC_AB_T1';
+    ut.expect(l_count).to_equal(0);
+    select count(*) into l_count from user_tables where table_name = 'RC_AB_T2';
+    ut.expect(l_count).to_equal(1);
+
+    drop_rc_ab_tables;
+  end;
+
+  procedure anonymous_block_without_slash_at_marker_is_warning is
+    l_script   clob;
+    l_result   json_object_t;
+    l_info     json_object_t;
+    l_logs     json_array_t;
+    l_begin    json_object_t;
+    l_declare  json_object_t;
+    l_next     json_object_t;
+    l_count    number;
+  begin
+    drop_rc_ab_tables;
+
+    -- master.sql includes b.sql and d.sql: both blocks end without '/'
+    l_script :=
+      to_clob('begin' || chr(10) ||
+              '  execute immediate ''create table rc_ab_t1 (id number)'';' || chr(10) ||
+              'end;' || chr(10) ||
+              '' || chr(10) ||
+              '-- only comments after the block' || chr(10) ||
+              '/* still no code */' || chr(10) ||
+              rest_compile.c_file_end_marker || ' db/app/dml/b.sql' || chr(10) ||
+              'declare' || chr(10) ||
+              '  l_ddl varchar2(100) := ''create table rc_ab_t2 (id number)'';' || chr(10) ||
+              'begin' || chr(10) ||
+              '  execute immediate l_ddl;' || chr(10) ||
+              'end;' || chr(10) ||
+              rest_compile.c_file_end_marker || ' db/app/dml/d.sql' || chr(10) ||
+              'create table rc_ab_t3 (id number);' || chr(10) ||
+              rest_compile.c_file_end_marker || ' db/app/master.sql' || chr(10));
+
+    l_result := rest_compile.run_payload(p_request_name => 'db/app/master.sql',
+                                         p_payload      => clob_to_blob_utf8(l_script),
+                                         p_content_type => 'text/plain');
+
+    l_info    := l_result.get_object('info');
+    l_logs    := l_result.get_array('log_results');
+    l_begin   := treat(l_logs.get(0) as json_object_t);
+    l_declare := treat(l_logs.get(1) as json_object_t);
+    l_next    := treat(l_logs.get(2) as json_object_t);
+
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('true');
+    ut.expect(l_info.get_number('total_statements')).to_equal(3);
+    ut.expect(l_info.get_number('executed_count')).to_equal(1);
+    ut.expect(l_info.get_number('warning_count')).to_equal(2);
+    ut.expect(l_begin.get_string('status')).to_equal('WARNING');
+    ut.expect(l_begin.get_string('statement_type')).to_equal('INCOMPLETE');
+    ut.expect(l_begin.get_string('file_name')).to_equal('db/app/dml/b.sql');
+    ut.expect(l_begin.get_string('error_message')).to_be_like('%end of db/app/dml/b.sql %not terminated%');
+    ut.expect(l_declare.get_string('status')).to_equal('WARNING');
+    ut.expect(l_declare.get_string('statement_type')).to_equal('INCOMPLETE');
+    ut.expect(l_declare.get_string('file_name')).to_equal('db/app/dml/d.sql');
+    ut.expect(l_next.get_string('status')).to_equal('SUCCESS');
+
+    select count(*) into l_count from user_tables where table_name in ('RC_AB_T1', 'RC_AB_T2');
+    ut.expect(l_count).to_equal(0);
+    select count(*) into l_count from user_tables where table_name = 'RC_AB_T3';
+    ut.expect(l_count).to_equal(1);
+
+    drop_rc_ab_tables;
+  end;
+
+  procedure anonymous_block_with_slash_runs is
+    l_script clob;
+    l_result json_object_t;
+    l_info   json_object_t;
+    l_count  number;
+  begin
+    drop_rc_ab_tables;
+
+    l_script :=
+      to_clob('begin' || chr(10) ||
+              '  execute immediate ''create table rc_ab_t1 (id number)'';' || chr(10) ||
+              'end;' || chr(10) ||
+              '/' || chr(10) ||
+              'declare' || chr(10) ||
+              '  l_ddl varchar2(100) := ''create table rc_ab_t2 (id number)'';' || chr(10) ||
+              'begin' || chr(10) ||
+              '  execute immediate l_ddl;' || chr(10) ||
+              'end;' || chr(10) ||
+              '/' || chr(10) ||
+              'create table rc_ab_t3 (id number);' || chr(10));
+
+    l_result := rest_compile.run_payload(p_request_name => 'db/app/dml/blocks.sql',
+                                         p_payload      => clob_to_blob_utf8(l_script),
+                                         p_content_type => 'text/plain');
+
+    l_info := l_result.get_object('info');
+
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('true');
+    ut.expect(l_info.get_number('total_statements')).to_equal(3);
+    ut.expect(l_info.get_number('executed_count')).to_equal(3);
+    ut.expect(l_info.get_number('warning_count')).to_equal(0);
+
+    select count(*) into l_count from user_tables where table_name in ('RC_AB_T1', 'RC_AB_T2', 'RC_AB_T3');
+    ut.expect(l_count).to_equal(3);
+
+    drop_rc_ab_tables;
   end;
 
     ------

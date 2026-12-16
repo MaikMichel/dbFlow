@@ -319,6 +319,60 @@ assert_contains "REST: an unterminated statement in an included file names the i
 assert_not_contains "REST: an unterminated statement in an included file does not name the file sent" \
   "db/app/tables/t1.sql:1:1" "$(grep -a -B1 'is not terminated' <<< "${result}")"
 
+# Issue #103: an anonymous block without "/" took in the code after its
+# END;. rest_compile does not run it and answers with an error
+# (build_error_response, success:false) whose log entry names the included
+# file the block is in (file_name) when it is known. Ended by a later "/"
+# line, the buffer ran and failed to parse (PLS-00103); the error names the
+# lines taken in, and the file sent.
+REST_ERROR_BLOCK_OVERRUN_INCLUDED='{"success":false,"error":true,"code":-20103,"message":"ORA-20103: Anonymous block in db/app/tables/t1_part.sql has no \"/\" line after its END; and took in the lines after it up to the end of the file, so it was not run. Add a \"/\" line after the block. Lines taken in: insert into t1 values (1);",
+"log_results":[{"statement_type":"BLOCK_OVERRUN","status":"ERROR","error_message":"Anonymous block in db/app/tables/t1_part.sql has no \"/\" line after its END; and took in the lines after it up to the end of the file, so it was not run. Add a \"/\" line after the block. Lines taken in: insert into t1 values (1);","duration_ms":0,"file_name":"db/app/tables/t1_part.sql","statement_preview":["begin","  null;","end;"]}]}'
+REST_ERROR_BLOCK_OVERRUN='{"success":false,"error":true,"code":-6550,"message":"ORA-06550: line 4, column 1:\nPLS-00103: Encountered the symbol \"INSERT\"",
+"log_results":[{"statement_type":"BLOCK_OVERRUN","status":"ERROR","error_message":"Anonymous block in db/app/tables/t1.sql has no \"/\" line after its END; and took in the lines after it up to the next \"/\" line, which ran them as one block. Add a \"/\" line after the block. Lines taken in: insert into t1 values (1); - ORA-06550: line 4, column 1:\nPLS-00103: Encountered the symbol \"INSERT\"","duration_ms":0,"user_errors":[],"statement_preview":["begin","  null;","end;","insert into t1 values (1);"]}]}'
+
+project="${WORK}/rest_block_overrun_included"
+make_project "${project}" REST t1 t2
+result="$(STUB_REST_MATCH=tables/t1.sql STUB_REST_RESPONSE="${REST_ERROR_BLOCK_OVERRUN_INCLUDED}" run_apply "${project}")"
+assert_eq "REST: a block that took in later code aborts the deployment with exit 1" "1" "${result%%|*}"
+assert_not_contains "REST: a block that took in later code runs no further file" "tables/t2.sql" "$(cat "${WORK}/stub.log")"
+assert_contains "REST: a block that took in later code prints the lines it took in" \
+  "Lines taken in: insert into t1 values (1);" "${result}"
+assert_contains "REST: a block that took in later code is printed as an ERROR" \
+  "ERROR" "$(grep -a -B1 'Lines taken in' <<< "${result}" | head -1)"
+assert_contains "REST: a block that took in later code in an included file names that file in the problem line" \
+  "db/app/tables/t1_part.sql:1:1" "$(grep -a -B1 'Lines taken in' <<< "${result}")"
+assert_not_contains "REST: a block that took in later code in an included file does not name the file sent" \
+  "db/app/tables/t1.sql:1:1" "$(grep -a -B1 'Lines taken in' <<< "${result}")"
+assert_contains "REST: a block that took in later code records the deployment as failure" \
+  "failure" "$(cat "${project}/version.md" 2>/dev/null)"
+
+project="${WORK}/rest_block_overrun"
+make_project "${project}" REST t1
+result="$(STUB_REST_MATCH=tables/t1.sql STUB_REST_RESPONSE="${REST_ERROR_BLOCK_OVERRUN}" run_apply "${project}")"
+assert_eq "REST: a block that took in later code up to a slash line aborts the deployment with exit 1" "1" "${result%%|*}"
+assert_contains "REST: a block that took in later code without file_name names the file sent" \
+  "db/app/tables/t1.sql:1:1" "$(grep -a -B1 'Lines taken in' <<< "${result}")"
+
+# A WARNING entry (a statement left open at the end of an included file)
+# must not hide a BLOCK_OVERRUN ERROR in the same response: both are
+# printed, the ERROR once, with its file_name.
+REST_ERROR_BLOCK_OVERRUN_WITH_WARNING='{"success":false,"error":true,"code":-20103,"message":"ORA-20103: Anonymous block in db/app/tables/t1_b.sql has no \"/\" line after its END; and took in the lines after it up to the end of the file, so it was not run. Add a \"/\" line after the block. Lines taken in: insert into t1 values (1);",
+"log_results":[{"statement_type":"INCOMPLETE","status":"WARNING","file_name":"db/app/tables/t1_a.sql","error_message":"Statement at the end of db/app/tables/t1_a.sql is not terminated (no \";\" or \"/\" line) and was not run"},
+{"statement_type":"BLOCK_OVERRUN","status":"ERROR","error_message":"Anonymous block in db/app/tables/t1_b.sql has no \"/\" line after its END; and took in the lines after it up to the end of the file, so it was not run. Add a \"/\" line after the block. Lines taken in: insert into t1 values (1);","duration_ms":0,"file_name":"db/app/tables/t1_b.sql","statement_preview":["begin","  null;","end;"]}]}'
+
+project="${WORK}/rest_block_overrun_with_warning"
+make_project "${project}" REST t1 t2
+result="$(STUB_REST_MATCH=tables/t1.sql STUB_REST_RESPONSE="${REST_ERROR_BLOCK_OVERRUN_WITH_WARNING}" run_apply "${project}")"
+assert_eq "REST: a block overrun next to a warning aborts the deployment with exit 1" "1" "${result%%|*}"
+assert_contains "REST: a block overrun next to a warning prints the warning" \
+  "db/app/tables/t1_a.sql:1:1" "$(grep -a -B1 'is not terminated' <<< "${result}")"
+assert_contains "REST: a block overrun next to a warning prints the error with its file_name" \
+  "db/app/tables/t1_b.sql:1:1" "$(grep -a -B1 'Lines taken in' <<< "${result}")"
+assert_contains "REST: a block overrun next to a warning is printed as an ERROR" \
+  "ERROR" "$(grep -a -B1 'Lines taken in' <<< "${result}" | head -1)"
+assert_eq "REST: a block overrun next to a warning prints its problem line once" \
+  "1" "$(grep -a -c 'db/app/tables/t1_b.sql:1:1' <<< "${result}")"
+
 project="${WORK}/rest_not_json"
 make_project "${project}" REST t1
 result="$(STUB_REST_MATCH=tables/t1.sql STUB_REST_RESPONSE="<html>502 Bad Gateway</html>" run_apply "${project}")"

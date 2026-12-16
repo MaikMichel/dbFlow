@@ -166,6 +166,48 @@ create or replace package rest_compile_test is
   --%test(the file-end marker ends an open block, comment or string, and is never part of a statement)
   procedure file_end_marker_resets_parser_state;
 
+  --%test(an anonymous block without a slash line at the end of the payload is not run, like SQL*Plus)
+  procedure anonymous_block_without_slash_at_end_is_incomplete;
+
+  --%test(an anonymous block without a slash line that takes in further code after its END; is marked BLOCK_OVERRUN)
+  procedure anonymous_block_taking_in_code_is_block_overrun;
+
+  --%test(an anonymous block without a slash line that took in code up to a later slash line runs as one buffer and fails: ERROR with the taken-in lines, success false, the run stops)
+  procedure anonymous_block_taking_in_code_up_to_slash_fails;
+
+  --%test(an anonymous block without a slash line that took in code up to a file-end marker is not run: ERROR with the file name, success false)
+  procedure anonymous_block_taking_in_code_at_marker_fails;
+
+  --%test(a create after an anonymous block without a slash line does not end the block at its semicolon)
+  procedure create_after_unslashed_block_does_not_end_it;
+
+  --%test(a block that starts with a <<label>> is an anonymous block and needs the slash line)
+  procedure labeled_block_needs_slash;
+
+  --%test(local subprograms with IS/AS on a later line, forward declarations and nested local functions do not close an anonymous block)
+  procedure local_subprogram_headers_do_not_close_block;
+
+  --%test(a valid block with a slash line runs even when the splitter miscounts its END)
+  procedure block_miscounted_but_slashed_runs;
+
+  --%test(the END of a CASE expression or statement does not close an anonymous block)
+  procedure case_expression_does_not_close_block;
+
+  --%test(a CASE right after the END of another CASE expression, with only a comma, operator or parenthesis between them, is tracked and its END does not close the block)
+  procedure case_after_end_of_case_expression_is_tracked;
+
+  --%test(a column, alias or quoted identifier called BEGIN in plain SQL opens no block, so the statement and the next one run)
+  procedure begin_identifier_in_sql_opens_no_block;
+
+  --%test(a period line ends the buffer without running it, like SQL*Plus, and is reported as a warning)
+  procedure period_line_ends_buffer_without_running;
+
+  --%test(an anonymous block without a slash line at a file-end marker is not run but reported as a warning with the file name)
+  procedure anonymous_block_without_slash_at_marker_is_warning;
+
+  --%test(an anonymous block with a slash line runs, and the statement after it runs too)
+  procedure anonymous_block_with_slash_runs;
+
   ----
   --%test(runs json fixtures)
   procedure run_all;
