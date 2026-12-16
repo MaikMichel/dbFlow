@@ -464,6 +464,8 @@ create or replace package body rest_compile is
         --     line '/'
         --   * any other CREATE [OR REPLACE] (table, view, synonym, mle env, ...):
         --     finalize on ';', like SQL*Plus
+        --   * anonymous PL/SQL block (DECLARE/BEGIN ... END;): finalize on
+        --     slash line '/', like SQL*Plus
         --   * a statement still open at the end of the script, or at a
         --     file-end marker line (c_file_end_marker), is returned with
         --     stmt_type c_stmt_incomplete; run_content reports it, never runs it
@@ -645,6 +647,17 @@ create or replace package body rest_compile is
             end;
         end;
 
+        -- A statement whose first line starts with DECLARE or BEGIN is an
+        -- anonymous block. Like SQL*Plus it runs only at its slash line, not
+        -- at the ';' after END: without the slash line it stays open and is
+        -- returned as c_stmt_incomplete (#103, docs/adr/0004).
+        procedure start_anonymous_block is
+        begin
+            if l_stmt.stmt_type is null and dbms_lob.getlength(l_stmt.stmt_text) = 0 then
+                l_expect_slash_end := true;
+            end if;
+        end start_anonymous_block;
+
         -- Detect openers based on keywords (outside comments/strings)
         procedure handle_keyword_openers(p_line varchar2) is
             l_up varchar2(32767) := upper(p_line);
@@ -663,10 +676,12 @@ create or replace package body rest_compile is
                 push('SEMICOLON'); -- ends with ;
 
             elsif regexp_like(l_up, '^[[:space:]]*DECLARE([[:space:]]|$)') then
+                start_anonymous_block;
                 open_plsql_scope(p_requires_begin => true);
                 l_stmt.stmt_type := nvl(l_stmt.stmt_type, 'PLSQL');
 
             elsif regexp_like(l_up, '^[[:space:]]*BEGIN([[:space:]]|$)') then
+                start_anonymous_block;
                 -- Header BEGIN for DECLARE/CREATE/local subprogram consumes the
                 -- pending header debt. Additional BEGIN starts a nested block.
                 handle_begin_keyword;

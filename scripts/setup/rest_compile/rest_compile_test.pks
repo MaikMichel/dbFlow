@@ -166,6 +166,18 @@ create or replace package rest_compile_test is
   --%test(the file-end marker ends an open block, comment or string, and is never part of a statement)
   procedure file_end_marker_resets_parser_state;
 
+  --%test(an anonymous block without a slash line at the end of the payload is not run, like SQL*Plus)
+  procedure anonymous_block_without_slash_at_end_is_incomplete;
+
+  --%test(an anonymous block without a slash line keeps the following lines in its buffer, like SQL*Plus)
+  procedure anonymous_block_without_slash_takes_next_lines;
+
+  --%test(an anonymous block without a slash line at a file-end marker is not run but reported as a warning with the file name)
+  procedure anonymous_block_without_slash_at_marker_is_warning;
+
+  --%test(an anonymous block with a slash line runs, and the statement after it runs too)
+  procedure anonymous_block_with_slash_runs;
+
   ----
   --%test(runs json fixtures)
   procedure run_all;
