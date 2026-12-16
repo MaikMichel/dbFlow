@@ -1813,10 +1813,10 @@ end;
     -- t2.sql: t1.sql ends without ';'
     l_script :=
       to_clob('create table rc_eof_t1 (id number)' || chr(10) ||
-              '-- dbflow:end-of-file db/app/tables/rc_eof_t1.sql' || chr(10) ||
+              rest_compile.c_file_end_marker || ' db/app/tables/rc_eof_t1.sql' || chr(10) ||
               'create table rc_eof_t2 (id number);' || chr(10) ||
-              '-- dbflow:end-of-file db/app/tables/rc_eof_t2.sql' || chr(10) ||
-              '-- dbflow:end-of-file db/app/master.sql' || chr(10));
+              rest_compile.c_file_end_marker || ' db/app/tables/rc_eof_t2.sql' || chr(10) ||
+              rest_compile.c_file_end_marker || ' db/app/master.sql' || chr(10));
 
     l_result := rest_compile.run_payload(p_request_name => 'db/app/master.sql',
                                          p_payload      => clob_to_blob_utf8(l_script),
@@ -1837,8 +1837,10 @@ end;
     ut.expect(l_leftover.get_string('status')).to_equal('WARNING');
     ut.expect(l_leftover.get_string('statement_type')).to_equal('INCOMPLETE');
     ut.expect(l_leftover.get_string('error_message')).to_be_like('%end of db/app/tables/rc_eof_t1.sql %not terminated%');
+    ut.expect(l_leftover.get_string('file_name')).to_equal('db/app/tables/rc_eof_t1.sql');
+    ut.expect(l_next.has('file_name')).to_be_false();
     ut.expect(l_leftover.get_array('statement_preview').to_clob).not_to_be_like('%rc_eof_t2%');
-    ut.expect(l_leftover.get_array('statement_preview').to_clob).not_to_be_like('%dbflow:end-of-file%');
+    ut.expect(l_leftover.get_array('statement_preview').to_clob).not_to_be_like('%' || rest_compile.c_file_end_marker || '%');
     ut.expect(l_next.get_string('status')).to_equal('SUCCESS');
     ut.expect(l_t1_count).to_equal(0);
     ut.expect(l_t2_count).to_equal(1);
@@ -1853,18 +1855,18 @@ end;
     l_script :=
       to_clob('begin' || chr(10) ||
               '  null;' || chr(10) ||
-              '-- dbflow:end-of-file a.sql' || chr(10) ||
+              rest_compile.c_file_end_marker || ' a.sql' || chr(10) ||
               'select 1 from dual;' || chr(10) ||
               '/* open comment' || chr(10) ||
-              '-- dbflow:end-of-file b.sql' || chr(10) ||
+              rest_compile.c_file_end_marker || ' b.sql' || chr(10) ||
               'select 2 from dual;' || chr(10) ||
               'select ''open string' || chr(10) ||
-              '-- dbflow:end-of-file c.sql' || chr(10) ||
+              rest_compile.c_file_end_marker || ' c.sql' || chr(10) ||
               'create or replace package rc_eof_p is' || chr(10) ||
               '  procedure x;' || chr(10) ||
               'end;' || chr(10) ||
               '/' || chr(10) ||
-              '-- dbflow:end-of-file d.sql' || chr(10));
+              rest_compile.c_file_end_marker || ' d.sql' || chr(10));
 
     l_stmts := rest_compile.split_into_statements(l_script);
 
@@ -1877,7 +1879,7 @@ end;
     ut.expect(l_stmts(4).file_name).to_equal('c.sql');
     ut.expect(l_stmts(5).stmt_type).to_equal('PACKAGE');
     for i in 1 .. l_stmts.count loop
-      ut.expect(dbms_lob.instr(l_stmts(i).stmt_text, 'dbflow:end-of-file', 1, 1)).to_equal(0);
+      ut.expect(dbms_lob.instr(l_stmts(i).stmt_text, rest_compile.c_file_end_marker, 1, 1)).to_equal(0);
     end loop;
   end;
 

@@ -22,7 +22,10 @@ create or replace package rest_compile is
     -- with <file> relative to the project root. split_into_statements ends the
     -- file there, as SQL*Plus ends each script: a statement still open
     -- (also inside a comment or string) becomes INCOMPLETE with file_name
-    -- <file>, and the next file starts with an empty buffer. The marker is
+    -- <file>, and the next file starts with an empty buffer. run_content
+    -- reports it as a WARNING whose log entry carries file_name <file>, which
+    -- apply.sh prints as the problem's file (an older apply.sh ignores the
+    -- field and names the file sent). The marker is
     -- never part of a statement. Only a line that starts with the marker in
     -- column 1, followed by a blank, counts. It is a SQL line comment, so an
     -- older rest_compile ignores it, and a payload without markers (older

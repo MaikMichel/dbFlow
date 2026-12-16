@@ -24,10 +24,28 @@ assert_eq() {
 }
 
 # apply.sh runs a deployment when sourced, so only the REST expansion
-# functions are loaded; timelog is stubbed.
+# functions are loaded; timelog is stubbed. Every top-level function between
+# the REST_FILE_END_MARKER assignment and run_sql_file_rest is taken, so a new
+# helper there comes along; the check below fails loudly when one we call is
+# missing (renamed or moved).
 FUNCS="${WORK}/rest_expand_functions.sh"
-awk '/^REST_FILE_END_MARKER=/; /^function (reset_rest_defines|register_rest_define|substitute_rest_defines|expand_rest_sql_file)\(\)/,/^}/' \
+awk '/^function reset_rest_defines\(\)/ { on = 1 }
+     /^function run_sql_file_rest\(\)/ { on = 0 }
+     on || /^REST_FILE_END_MARKER=/' \
   "${DBFLOW_DIR}/apply.sh" > "${FUNCS}"
+
+missing="$(
+  # shellcheck source=/dev/null
+  source "${FUNCS}" 2>&1 >/dev/null
+  for f in reset_rest_defines register_rest_define substitute_rest_defines expand_rest_sql_file; do
+    declare -F "${f}" >/dev/null || echo "${f}"
+  done
+  [[ -n "${REST_FILE_END_MARKER:-}" ]] || echo "REST_FILE_END_MARKER"
+)"
+if [[ -n "${missing}" ]]; then
+  echo "FAIL - could not load from apply.sh: ${missing//$'\n'/ }"
+  exit 1
+fi
 
 # Expands file $2 in project root $1 and prints the payload.
 expand() {
@@ -37,7 +55,7 @@ expand() {
     timelog() { echo "TIMELOG $*" >&2; }
     # shellcheck source=/dev/null
     source "${FUNCS}"
-    basepath="$(pwd -P)"
+    basepath="$(pwd)"  # logical, as in apply.sh
     target="${WORK}/payload.sql"
     : > "${target}"
     reset_rest_defines
@@ -46,8 +64,11 @@ expand() {
   )
 }
 
-project="$(cd "${WORK}" && pwd -P)/project"
-mkdir -p "${project}/db/app/tables" "${project}/db/app/views"
+# The project is reached through a symlink, so the logical project root
+# (basepath, from pwd) differs from the resolved path of each file.
+mkdir -p "${WORK}/real/project/db/app/tables" "${WORK}/real/project/db/app/views"
+ln -s "${WORK}/real/project" "${WORK}/project"
+project="${WORK}/project"
 
 printf '%s\n' "create table t1 (id number)" > "${project}/db/app/tables/t1.sql"
 printf '%s\n' "create view v1 as select 1 x from dual;" > "${project}/db/app/views/v1.sql"

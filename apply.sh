@@ -150,6 +150,9 @@ function print_rest_response_as_problem_lines() {
   #    from their error_message, labeled with the ORA code it starts with
   #    (none for a statement left unterminated at the end of a file, #91;
   #    "-" stands for no code, as read would merge two tabs in a row).
+  #    Such an entry points to its file_name when it has one (the @/@@
+  #    included file a statement was left open in, #102), else to the file
+  #    sent; an older rest_compile sends no file_name.
   local parsed_lines
   if ! parsed_lines=$(jq -r --arg default_file "${default_fileinfo}" '
       [ .log_results[]? |
@@ -165,7 +168,7 @@ function print_rest_response_as_problem_lines() {
           [
             "WARNING",
             (((.error_message // "") | capture("^(?<code>ORA-[0-9]+)").code) // "-"),
-            $default_file,
+            (if (.file_name // "") != "" then (.file_name + ":1:1") else $default_file end),
             ((.error_message // "Compilation error") | gsub("[\\r\\n]+"; " "))
           ]
         else
@@ -352,16 +355,23 @@ function substitute_rest_defines() {
   printf '%s\n' "${result}"
 }
 
-# File-end marker of the REST payload (#102). expand_rest_sql_file writes
-#   -- dbflow:end-of-file <file>
-# on a line of its own after the text of every file it expands (the master
-# file and each @/@@ include), <file> relative to the project root.
-# rest_compile (c_file_end_marker in rest_compile.pks) ends the file there, as
-# SQL*Plus ends each script: a statement still open is reported as an
-# INCOMPLETE warning naming <file> and is not run, and the next file starts
-# with an empty buffer. It is a SQL line comment, so a rest_compile that does
-# not know it ignores it, and payloads without it work as before.
+# File-end marker of the REST payload (#102): expand_rest_sql_file writes
+# "${REST_FILE_END_MARKER} <file>" on a line of its own after the text of
+# every file it expands, <file> relative to the project root. The protocol is
+# described at c_file_end_marker in scripts/setup/rest_compile/rest_compile.pks.
 REST_FILE_END_MARKER="-- dbflow:end-of-file"
+
+# Prints the resolved path of file $1 relative to the project root. basepath
+# is the logical working directory, so both sides are resolved: under a
+# symlinked project the prefix would not match otherwise. A file outside the
+# project is printed with its absolute resolved path.
+function rest_project_relative_path() {
+  local file_path
+  local root_path
+  file_path="$(realpath "$1")" || return 1
+  root_path="$(realpath "${basepath}")" || root_path="${basepath}"
+  printf '%s\n' "${file_path#"${root_path}"/}"
+}
 
 function expand_rest_sql_file() {
   local source_file="$1"
@@ -412,7 +422,7 @@ function expand_rest_sql_file() {
     fi
   done < "${source_file}"
 
-  printf '%s %s\n' "${REST_FILE_END_MARKER}" "${canonical_file#"${basepath}"/}" >> "${target_file}"
+  printf '%s %s\n' "${REST_FILE_END_MARKER}" "$(rest_project_relative_path "${canonical_file}")" >> "${target_file}"
 
   return 0
 }
@@ -427,7 +437,6 @@ function run_sql_file_rest() {
     return 1
   fi
 
-  local abs_file
   local rel_file
   local source_basename
   local expanded_sql_tmp
@@ -438,8 +447,7 @@ function run_sql_file_rest() {
   # Embedded driver files use the separate-child upload branch below;
   # standalone wrappers are expanded into one REST payload.
 
-  abs_file="$(realpath "${sql_file}")"
-  rel_file="${abs_file#"$basepath"/}"
+  rel_file="$(rest_project_relative_path "${sql_file}")"
 
   if [[ "${use_embeded}" == "true" ]]; then
     timelog "Running SQL file ${rel_file} via REST with embeded file calls"

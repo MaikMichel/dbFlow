@@ -179,7 +179,8 @@ create or replace package body rest_compile is
                          p_msg         in varchar2,
                          p_stmt        in clob,
                          p_user_errors in json_array_t default null,
-                         p_duration_ms in number) is
+                         p_duration_ms in number,
+                         p_file_name   in varchar2 default null) is
         l_entry json_object_t := json_object_t();
     begin
 
@@ -187,6 +188,12 @@ create or replace package body rest_compile is
         l_entry.put('status', p_status);
         l_entry.put('error_message', p_msg);
         l_entry.put('duration_ms', p_duration_ms);
+
+        -- the @/@@ included file the entry belongs to (#102), when it is
+        -- not the file sent; apply.sh prints it as the problem's file
+        if p_file_name is not null then
+            l_entry.put('file_name', p_file_name);
+        end if;
 
         if p_stmt is not null then
             l_entry.put('statement_preview', to_json_array_t(p_stmt));
@@ -824,7 +831,7 @@ create or replace package body rest_compile is
 
         -- A file-end marker line: the file ends here, as a script in SQL*Plus.
         -- An open statement is not run; the next file starts from scratch.
-        procedure end_file(p_file_name in varchar2) is
+        procedure end_file_at_marker(p_file_name in varchar2) is
         begin
             if l_stmt.stmt_text is not null then
                 l_stmt.stmt_type := c_stmt_incomplete;
@@ -833,7 +840,7 @@ create or replace package body rest_compile is
             else
                 reset_state;  -- e.g. an open block comment before any statement
             end if;
-        end end_file;
+        end end_file_at_marker;
 
     begin -- split_into_statements
         if p_script is null then
@@ -856,7 +863,7 @@ create or replace package body rest_compile is
             begin
                 -- checked first: ends the file even inside a comment or string
                 if substr(l_line, 1, length(c_file_end_marker) + 1) = c_file_end_marker || ' ' then
-                    end_file(trim(substr(l_line, length(c_file_end_marker) + 2)));
+                    end_file_at_marker(trim(substr(l_line, length(c_file_end_marker) + 2)));
                     continue;
                 end if;
 
@@ -1196,7 +1203,8 @@ create or replace package body rest_compile is
                                     || nvl(l_statements(i).file_name, p_fname) || ' is not terminated'
                                     || ' (no ";" or "/" line) and was not run',
                            p_stmt => l_statements(i).stmt_text,
-                           p_duration_ms => 0);
+                           p_duration_ms => 0,
+                           p_file_name => l_statements(i).file_name);
             else
                 execute_statement(p_fname, l_statements(i));
                 l_executed := l_executed + 1;

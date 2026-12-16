@@ -301,6 +301,23 @@ assert_contains "REST: an unterminated statement warning prints its message" "is
 assert_not_contains "REST: an unterminated statement warning has no ORA-24344 label" "ORA-24344" "${result}"
 assert_not_contains "REST: an unterminated statement warning prints its message on the line after WARNING and the file" \
   "WARNING" "$(grep -a 'is not terminated' <<< "${result}")"
+assert_contains "REST: an unterminated statement warning without file_name names the file sent (older rest_compile)" \
+  "db/app/tables/t1.sql:1:1" "$(grep -a -B1 'is not terminated' <<< "${result}")"
+
+# Issue #102: the statement was left open in a file pulled in with @/@@;
+# rest_compile names that file in the entry's file_name, and the problem line
+# points to it instead of to the file sent.
+REST_WARNING_INCOMPLETE_INCLUDED='{"success":true,"info":{"total_statements":1,"executed_count":0,"warning_count":1},
+"log_results":[{"statement_type":"INCOMPLETE","status":"WARNING","file_name":"db/app/tables/t1_part.sql","error_message":"Statement at the end of db/app/tables/t1_part.sql is not terminated (no \";\" or \"/\" line) and was not run"}]}'
+
+project="${WORK}/rest_warning_incomplete_included"
+make_project "${project}" REST t1 t2
+result="$(STUB_REST_MATCH=tables/t1.sql STUB_REST_RESPONSE="${REST_WARNING_INCOMPLETE_INCLUDED}" run_apply "${project}")"
+assert_eq "REST: an unterminated statement in an included file lets the deployment go on" "0" "${result%%|*}"
+assert_contains "REST: an unterminated statement in an included file names the included file in the problem line" \
+  "db/app/tables/t1_part.sql:1:1" "$(grep -a -B1 'is not terminated' <<< "${result}")"
+assert_not_contains "REST: an unterminated statement in an included file does not name the file sent" \
+  "db/app/tables/t1.sql:1:1" "$(grep -a -B1 'is not terminated' <<< "${result}")"
 
 project="${WORK}/rest_not_json"
 make_project "${project}" REST t1
