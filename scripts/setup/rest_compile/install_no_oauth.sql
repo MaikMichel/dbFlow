@@ -1,6 +1,6 @@
 -- Auto-generated install script
 -- Source definition: scripts/setup/rest_compile/install_no_oauth.def
--- Generated at: 2026-12-16 13:50:57 +0100
+-- Generated at: 2026-12-16 17:27:55 +0100
 
 set define off
 
@@ -31,7 +31,10 @@ prompt >> Executing rest_compile.pks
 create or replace package rest_compile is
     type r_statement is record (
         stmt_type      varchar2(30),
-        stmt_text      clob
+        stmt_text      clob,
+        -- INCOMPLETE only: the file whose end the statement was open at, from
+        -- the file-end marker; null at the end of the payload
+        file_name      varchar2(4000)
     );
 
     type t_array is table of varchar2(32767) index by binary_integer;
@@ -41,6 +44,20 @@ create or replace package rest_compile is
     -- stmt_type of a statement split_into_statements found unterminated at the
     -- end of the script. run_content reports it as a WARNING and does not run it.
     c_stmt_incomplete constant varchar2(30) := 'INCOMPLETE';
+
+    -- File-end marker (#102). apply.sh expands the @/@@ includes of a file
+    -- into one payload and writes, on a line of its own after the text of
+    -- every file (included ones and the master file),
+    --   -- dbflow:end-of-file <file>
+    -- with <file> relative to the project root. split_into_statements ends the
+    -- file there, as SQL*Plus ends each script: a statement still open
+    -- (also inside a comment or string) becomes INCOMPLETE with file_name
+    -- <file>, and the next file starts with an empty buffer. The marker is
+    -- never part of a statement. Only a line that starts with the marker in
+    -- column 1, followed by a blank, counts. It is a SQL line comment, so an
+    -- older rest_compile ignores it, and a payload without markers (older
+    -- apply.sh, dbFlux) is split as before.
+    c_file_end_marker constant varchar2(30) := '-- dbflow:end-of-file';
 
 
     function run_payload(p_request_name in varchar2,
@@ -586,7 +603,8 @@ create or replace package body rest_compile is
         --     line '/'
         --   * any other CREATE [OR REPLACE] (table, view, synonym, mle env, ...):
         --     finalize on ';', like SQL*Plus
-        --   * a statement still open at the end of the script is returned with
+        --   * a statement still open at the end of the script, or at a
+        --     file-end marker line (c_file_end_marker), is returned with
         --     stmt_type c_stmt_incomplete; run_content reports it, never runs it
         -- Parsing guards ensure ';' in strings/comments and END IF/LOOP/CASE do not
         -- prematurely terminate outer blocks.
@@ -918,17 +936,8 @@ create or replace package body rest_compile is
             end if;
         end resolve_create_kind;
 
-        procedure finalize_statement is
-            l_idx pls_integer;
+        procedure reset_state is
         begin
-            if l_stmt.stmt_text is null then
-                return;
-            end if;
-
-            l_idx := nvl(l_result.last, 0) + 1;
-            l_result(l_idx) := l_stmt;
-
-            -- reset state for next statement
             l_stmt := null;
             l_stack.delete;
             l_stack_top := 0;
@@ -944,7 +953,33 @@ create or replace package body rest_compile is
             l_plsql_block_depth   := 0;
             l_plsql_scopes.delete;
             l_plsql_scope_top    := 0;
-        end;
+        end reset_state;
+
+        procedure finalize_statement is
+            l_idx pls_integer;
+        begin
+            if l_stmt.stmt_text is null then
+                return;
+            end if;
+
+            l_idx := nvl(l_result.last, 0) + 1;
+            l_result(l_idx) := l_stmt;
+
+            reset_state;
+        end finalize_statement;
+
+        -- A file-end marker line: the file ends here, as a script in SQL*Plus.
+        -- An open statement is not run; the next file starts from scratch.
+        procedure end_file(p_file_name in varchar2) is
+        begin
+            if l_stmt.stmt_text is not null then
+                l_stmt.stmt_type := c_stmt_incomplete;
+                l_stmt.file_name := p_file_name;
+                finalize_statement;
+            else
+                reset_state;  -- e.g. an open block comment before any statement
+            end if;
+        end end_file;
 
     begin -- split_into_statements
         if p_script is null then
@@ -965,6 +1000,12 @@ create or replace package body rest_compile is
                 l_line_skipped       boolean := false;
                 l_is_slash_line boolean;
             begin
+                -- checked first: ends the file even inside a comment or string
+                if substr(l_line, 1, length(c_file_end_marker) + 1) = c_file_end_marker || ' ' then
+                    end_file(trim(substr(l_line, length(c_file_end_marker) + 2)));
+                    continue;
+                end if;
+
                 if l_stmt.stmt_text is null then
                     skip_leading_block_comments(p_line => l_line,
                                                 p_line_skipped => l_line_skipped);
@@ -1297,7 +1338,8 @@ create or replace package body rest_compile is
                 g_warning_count := g_warning_count + 1;
                 log_result(p_type => c_stmt_incomplete,
                            p_status => 'WARNING',
-                           p_msg => 'Statement at the end of ' || p_fname || ' is not terminated'
+                           p_msg => 'Statement at the end of '
+                                    || nvl(l_statements(i).file_name, p_fname) || ' is not terminated'
                                     || ' (no ";" or "/" line) and was not run',
                            p_stmt => l_statements(i).stmt_text,
                            p_duration_ms => 0);

@@ -160,6 +160,12 @@ create or replace package rest_compile_test is
   --%test(plain create of PL/SQL units (no or replace) also needs the slash line)
   procedure plain_create_plsql_units_need_slash;
 
+  --%test(an open statement at the end of an included file does not run into the next file and is reported with the included file's name)
+  procedure file_end_marker_ends_included_file;
+
+  --%test(the file-end marker ends an open block, comment or string, and is never part of a statement)
+  procedure file_end_marker_resets_parser_state;
+
   ----
   --%test(runs json fixtures)
   procedure run_all;

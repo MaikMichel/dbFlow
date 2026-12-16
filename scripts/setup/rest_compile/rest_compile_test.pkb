@@ -1795,6 +1795,92 @@ end;
     ut.expect(l_stmts(5).stmt_type).to_be_null();
   end;
 
+  procedure file_end_marker_ends_included_file is
+    l_script     clob;
+    l_result     json_object_t;
+    l_info       json_object_t;
+    l_logs       json_array_t;
+    l_leftover   json_object_t;
+    l_next       json_object_t;
+    l_t1_count   number;
+    l_t2_count   number;
+  begin
+    for t in (select table_name from user_tables where table_name in ('RC_EOF_T1', 'RC_EOF_T2')) loop
+      execute immediate 'drop table ' || t.table_name || ' purge';
+    end loop;
+
+    -- the payload apply.sh builds from master.sql including t1.sql and
+    -- t2.sql: t1.sql ends without ';'
+    l_script :=
+      to_clob('create table rc_eof_t1 (id number)' || chr(10) ||
+              '-- dbflow:end-of-file db/app/tables/rc_eof_t1.sql' || chr(10) ||
+              'create table rc_eof_t2 (id number);' || chr(10) ||
+              '-- dbflow:end-of-file db/app/tables/rc_eof_t2.sql' || chr(10) ||
+              '-- dbflow:end-of-file db/app/master.sql' || chr(10));
+
+    l_result := rest_compile.run_payload(p_request_name => 'db/app/master.sql',
+                                         p_payload      => clob_to_blob_utf8(l_script),
+                                         p_content_type => 'text/plain');
+
+    select count(*) into l_t1_count from user_tables where table_name = 'RC_EOF_T1';
+    select count(*) into l_t2_count from user_tables where table_name = 'RC_EOF_T2';
+
+    l_info     := l_result.get_object('info');
+    l_logs     := l_result.get_array('log_results');
+    l_leftover := treat(l_logs.get(0) as json_object_t);
+    l_next     := treat(l_logs.get(1) as json_object_t);
+
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('true');
+    ut.expect(l_info.get_number('total_statements')).to_equal(2);
+    ut.expect(l_info.get_number('executed_count')).to_equal(1);
+    ut.expect(l_info.get_number('warning_count')).to_equal(1);
+    ut.expect(l_leftover.get_string('status')).to_equal('WARNING');
+    ut.expect(l_leftover.get_string('statement_type')).to_equal('INCOMPLETE');
+    ut.expect(l_leftover.get_string('error_message')).to_be_like('%end of db/app/tables/rc_eof_t1.sql %not terminated%');
+    ut.expect(l_leftover.get_array('statement_preview').to_clob).not_to_be_like('%rc_eof_t2%');
+    ut.expect(l_leftover.get_array('statement_preview').to_clob).not_to_be_like('%dbflow:end-of-file%');
+    ut.expect(l_next.get_string('status')).to_equal('SUCCESS');
+    ut.expect(l_t1_count).to_equal(0);
+    ut.expect(l_t2_count).to_equal(1);
+
+    execute immediate 'drop table rc_eof_t2 purge';
+  end;
+
+  procedure file_end_marker_resets_parser_state is
+    l_script clob;
+    l_stmts  rest_compile.t_statement_list;
+  begin
+    l_script :=
+      to_clob('begin' || chr(10) ||
+              '  null;' || chr(10) ||
+              '-- dbflow:end-of-file a.sql' || chr(10) ||
+              'select 1 from dual;' || chr(10) ||
+              '/* open comment' || chr(10) ||
+              '-- dbflow:end-of-file b.sql' || chr(10) ||
+              'select 2 from dual;' || chr(10) ||
+              'select ''open string' || chr(10) ||
+              '-- dbflow:end-of-file c.sql' || chr(10) ||
+              'create or replace package rc_eof_p is' || chr(10) ||
+              '  procedure x;' || chr(10) ||
+              'end;' || chr(10) ||
+              '/' || chr(10) ||
+              '-- dbflow:end-of-file d.sql' || chr(10));
+
+    l_stmts := rest_compile.split_into_statements(l_script);
+
+    ut.expect(l_stmts.count).to_equal(5);
+    ut.expect(l_stmts(1).stmt_type).to_equal('INCOMPLETE');
+    ut.expect(l_stmts(1).file_name).to_equal('a.sql');
+    ut.expect(dbms_lob.instr(l_stmts(2).stmt_text, 'select 1 from dual', 1, 1)).to_equal(1);
+    ut.expect(dbms_lob.instr(l_stmts(3).stmt_text, 'select 2 from dual', 1, 1)).to_equal(1);
+    ut.expect(l_stmts(4).stmt_type).to_equal('INCOMPLETE');
+    ut.expect(l_stmts(4).file_name).to_equal('c.sql');
+    ut.expect(l_stmts(5).stmt_type).to_equal('PACKAGE');
+    for i in 1 .. l_stmts.count loop
+      ut.expect(dbms_lob.instr(l_stmts(i).stmt_text, 'dbflow:end-of-file', 1, 1)).to_equal(0);
+    end loop;
+  end;
+
     ------
 
    procedure test_multiline_comment_slashs is

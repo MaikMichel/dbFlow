@@ -352,6 +352,17 @@ function substitute_rest_defines() {
   printf '%s\n' "${result}"
 }
 
+# File-end marker of the REST payload (#102). expand_rest_sql_file writes
+#   -- dbflow:end-of-file <file>
+# on a line of its own after the text of every file it expands (the master
+# file and each @/@@ include), <file> relative to the project root.
+# rest_compile (c_file_end_marker in rest_compile.pks) ends the file there, as
+# SQL*Plus ends each script: a statement still open is reported as an
+# INCOMPLETE warning naming <file> and is not run, and the next file starts
+# with an empty buffer. It is a SQL line comment, so a rest_compile that does
+# not know it ignores it, and payloads without it work as before.
+REST_FILE_END_MARKER="-- dbflow:end-of-file"
+
 function expand_rest_sql_file() {
   local source_file="$1"
   local source_base="$2"
@@ -374,7 +385,8 @@ function expand_rest_sql_file() {
   fi
   next_include_stack="${include_stack}:${canonical_file}"
 
-  while IFS= read -r line; do
+  # "|| [[ -n ... ]]" keeps a last line that has no line break
+  while IFS= read -r line || [[ -n "${line}" ]]; do
     if [[ "${line}" =~ ^[[:space:]]*@{1,2}([^[:space:];]+)[[:space:]]*$ ]]; then
       include_file="${BASH_REMATCH[1]}"
 
@@ -399,6 +411,8 @@ function expand_rest_sql_file() {
       substitute_rest_defines "${line}" >> "${target_file}"
     fi
   done < "${source_file}"
+
+  printf '%s %s\n' "${REST_FILE_END_MARKER}" "${canonical_file#"${basepath}"/}" >> "${target_file}"
 
   return 0
 }

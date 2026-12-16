@@ -18,3 +18,5 @@ Until now a failing schema clearing, a failing install file or a failing REST ca
 ## Amendment: unterminated statement at the end of a file (#91)
 
 In REST mode, a statement still open at the end of a file (no `;` or `/` line where it needs one) is not run, because SQL*Plus does not run it either. rest_compile reports it as a `WARNING` (statement type `INCOMPLETE`) and keeps `success:true`, so the deployment goes on as it does in SQLNET mode. `apply.sh` prints that warning without the ORA-24344 label, as it is no compile problem.
+
+The same holds for the end of every file pulled in with `@`/`@@` (#102): `apply.sh` writes a file-end marker line (`-- dbflow:end-of-file <file>`) after each expanded file, and rest_compile ends the file there, so a statement left open in an included file is reported with that file's name and does not run into the next file.
