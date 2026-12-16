@@ -193,6 +193,12 @@ create or replace package rest_compile_test is
   --%test(the END of a CASE expression or statement does not close an anonymous block)
   procedure case_expression_does_not_close_block;
 
+  --%test(a CASE right after the END of another CASE expression, with only a comma, operator or parenthesis between them, is tracked and its END does not close the block)
+  procedure case_after_end_of_case_expression_is_tracked;
+
+  --%test(a column, alias or quoted identifier called BEGIN in plain SQL opens no block, so the statement and the next one run)
+  procedure begin_identifier_in_sql_opens_no_block;
+
   --%test(a period line ends the buffer without running it, like SQL*Plus, and is reported as a warning)
   procedure period_line_ends_buffer_without_running;
 

@@ -150,13 +150,19 @@ function print_rest_response_as_problem_lines() {
   #    from their error_message, labeled with the ORA code it starts with
   #    (none for a statement left unterminated at the end of a file, #91;
   #    "-" stands for no code, as read would merge two tabs in a row).
+  #    Entries with status ERROR but without user_errors (an anonymous block
+  #    without "/" that took in later code, BLOCK_OVERRUN, #103) get one
+  #    line the same way, labeled with the response's code when the message
+  #    starts with none; also when the response has warnings, too.
   #    Such an entry points to its file_name when it has one (the @/@@
-  #    included file a statement was left open in, #102), else to the file
-  #    sent; an older rest_compile sends no file_name.
+  #    included file a statement was left open in, #102/#103), else to the
+  #    file sent; an older rest_compile sends no file_name.
   local parsed_lines
   if ! parsed_lines=$(jq -r --arg default_file "${default_fileinfo}" '
-      [ .log_results[]? |
-        if ((.user_errors // []) | length) > 0 then
+      . as $response
+      | [ .log_results[]? |
+        (if (.file_name // "") != "" then (.file_name + ":1:1") else $default_file end) as $entry_file
+        | if ((.user_errors // []) | length) > 0 then
           .user_errors[] |
           [
             ((.attribute // "ERROR") | ascii_upcase),
@@ -168,8 +174,17 @@ function print_rest_response_as_problem_lines() {
           [
             "WARNING",
             (((.error_message // "") | capture("^(?<code>ORA-[0-9]+)").code) // "-"),
-            (if (.file_name // "") != "" then (.file_name + ":1:1") else $default_file end),
+            $entry_file,
             ((.error_message // "Compilation error") | gsub("[\\r\\n]+"; " "))
+          ]
+        elif (.status // "") == "ERROR" then
+          [
+            "ERROR",
+            (((.error_message // "") | capture("^(?<code>ORA-[0-9]+)").code)
+              // (if $response.code != null then ($response.code | tostring) else "ORA-ERROR" end)),
+            $entry_file,
+            ((first([.error_message, $response.cause, $response.message] | map(select(. != null and . != ""))[])
+              // "Compilation error") | gsub("[\\r\\n]+"; " "))
           ]
         else
           empty
@@ -188,24 +203,22 @@ function print_rest_response_as_problem_lines() {
       [[ -n "${attribute}" ]] || continue
       print_problem_line "${attribute}" "${code}" "${fileinfo}" "${errtext}"
     done <<< "${parsed_lines}"
-    return 0
   fi
 
   [[ "${succeeded}" == "false" ]] || return 0
 
-  # 2) Secondary path: fallback from top-level/log_results message. The line
-  #    points to the file_name of the first ERROR entry that has one (an
-  #    anonymous block without "/" in an @/@@ included file, #103), else to
-  #    the file sent.
+  # 2) Secondary path: an error without any ERROR log entry (those the
+  #    primary path printed) gets one line from the top-level message,
+  #    pointing to the file sent.
+  if jq -e '[.log_results[]? | select((.status // "") == "ERROR")] | length > 0' >/dev/null 2>&1 <<< "${json_response}"; then
+    return 0
+  fi
+
   local fallback_code
   local fallback_message
-  local fallback_fileinfo
   fallback_code=$(jq -r 'if .code != null then (.code|tostring) else "ORA-ERROR" end' <<< "${json_response}" 2>/dev/null) || true
   fallback_message=$(jq -r 'first([.log_results[]?.error_message?, .cause?, .message?] | map(select(. != null and . != ""))[]) // "Compilation error"' <<< "${json_response}" 2>/dev/null) || true
-  fallback_fileinfo=$(jq -r --arg default_file "${default_fileinfo}" '
-      first(.log_results[]? | select((.status // "") == "ERROR" and (.file_name // "") != "") | .file_name + ":1:1")
-      // $default_file' <<< "${json_response}" 2>/dev/null) || fallback_fileinfo="${default_fileinfo}"
-  print_problem_line "ERROR" "${fallback_code}" "${fallback_fileinfo:-${default_fileinfo}}" "${fallback_message}"
+  print_problem_line "ERROR" "${fallback_code}" "${default_fileinfo}" "${fallback_message}"
 }
 
 # A rest_compile response counts as success only when it is JSON with

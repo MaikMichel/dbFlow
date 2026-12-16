@@ -1,6 +1,6 @@
 -- Auto-generated install script
 -- Source definition: install_no_oauth.def
--- Generated at: 2026-12-16 19:12:47 +0100
+-- Generated at: 2026-12-16 20:47:54 +0100
 
 set define off
 
@@ -1315,6 +1315,7 @@ create or replace package body rest_compile is
                             end if;
                         else
                             l_in_squote := true;
+                            l_prev_word := null;
                             l_i := l_i + 1;
                             continue;
                         end if;
@@ -1323,6 +1324,19 @@ create or replace package body rest_compile is
                     -- If inside string, do not treat tokens/semicolons as terminators
                     if l_in_squote then
                         l_i := l_i + 1;
+                        continue;
+                    end if;
+
+                    -- A quoted identifier ("Begin", "END") is a name, never a
+                    -- keyword: skip it up to its closing quote on this line.
+                    if l_ch = '"' then
+                        -- a quoted <<label>> is no word, as below
+                        if not regexp_like(substr(l_line, 1, l_i - 1), '<<[[:space:]]*$') then
+                            l_first_word := false;
+                        end if;
+                        l_prev_word := null;
+                        l_i := instr(l_line, '"', l_i + 1);
+                        l_i := case when l_i = 0 then length(l_line) + 1 else l_i + 1 end;
                         continue;
                     end if;
 
@@ -1359,8 +1373,11 @@ create or replace package body rest_compile is
 
                             l_word := upper(substr(l_line, l_i, l_j - l_i));
 
-                            -- BEGIN/DECLARE later in the line (at its start: handle_keyword_openers)
-                            if not l_first_word and not l_anon_block_closed and l_word = 'BEGIN' then
+                            -- BEGIN/DECLARE later in the line (at its start: handle_keyword_openers),
+                            -- only inside a PL/SQL block: in plain SQL a BEGIN is a name
+                            -- ("insert into t (id, begin) ...")
+                            if not l_first_word and not l_anon_block_closed and l_word = 'BEGIN'
+                               and l_plsql_block_depth > 0 then
                                 handle_begin_keyword;
                             elsif not l_first_word and not l_anon_block_closed and l_word = 'DECLARE'
                                   and l_plsql_block_depth > 0 then
@@ -1392,11 +1409,14 @@ create or replace package body rest_compile is
 
                             l_i := l_j - 1; -- advance past the word
                         end;
+                    elsif l_ch not in (' ', chr(9), chr(13)) then
+                        -- only blanks between END and CASE make END CASE:
+                        -- "end; case", "end, case", "end || case" are none
+                        l_prev_word := null;
                     end if;
 
                     -- Statement terminator ;
                     if l_ch = ';' then
-                        l_prev_word := null;  -- "end; case x" is no END CASE
 
                         -- ';' before IS/AS: a forward declaration
                         if l_subprog_pending and l_stack_top = l_subprog_stack_top then

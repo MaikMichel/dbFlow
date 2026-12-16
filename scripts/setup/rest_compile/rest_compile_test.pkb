@@ -2233,6 +2233,113 @@ end;
     ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, 'null;' || chr(10) || 'end;', 1, 1)).to_be_greater_than(0);
   end;
 
+  procedure case_after_end_of_case_expression_is_tracked is
+    l_stmts rest_compile.t_statement_list;
+
+    -- p_body as the body of a block without a slash line at the end of
+    -- the payload, with a statement after it in the block
+    function split_block(p_body in varchar2) return rest_compile.t_statement_list is
+    begin
+      return rest_compile.split_into_statements(
+        to_clob('declare' || chr(10) ||
+                '  v1 number;' || chr(10) ||
+                '  v2 number;' || chr(10) ||
+                'begin' || chr(10) ||
+                p_body || chr(10) ||
+                '  v1 := v1 + 1;' || chr(10) ||
+                'end;' || chr(10)));
+    end;
+  begin
+    -- the block is left open at the end of the payload, nothing taken in
+    l_stmts := split_block('  select case when 1 = 1 then 1 end, case when 1 = 1 then 2 end into v1, v2 from dual;');
+    ut.expect(l_stmts.count).to_equal(1);
+    ut.expect(l_stmts(1).stmt_type).to_equal(rest_compile.c_stmt_incomplete);
+
+    l_stmts := split_block('  select case when 1 = 1 then 1 end,' || chr(10) ||
+                           '         case when 1 = 1 then 2 end into v1, v2 from dual;');
+    ut.expect(l_stmts.count).to_equal(1);
+    ut.expect(l_stmts(1).stmt_type).to_equal(rest_compile.c_stmt_incomplete);
+
+    l_stmts := split_block('  v1 := case when 1 = 1 then 1 end || case when 1 = 1 then 2 end;');
+    ut.expect(l_stmts.count).to_equal(1);
+    ut.expect(l_stmts(1).stmt_type).to_equal(rest_compile.c_stmt_incomplete);
+
+    l_stmts := split_block('  v1 := nvl(max(case when 1 = 1 then 1 end), 0) + case when 1 = 1 then 2 end;');
+    ut.expect(l_stmts.count).to_equal(1);
+    ut.expect(l_stmts(1).stmt_type).to_equal(rest_compile.c_stmt_incomplete);
+
+    -- END CASE across a line break is still END CASE
+    l_stmts := split_block('  case v1' || chr(10) ||
+                           '    when 1 then null;' || chr(10) ||
+                           '    else null;' || chr(10) ||
+                           '  end' || chr(10) ||
+                           '  case;');
+    ut.expect(l_stmts.count).to_equal(1);
+    ut.expect(l_stmts(1).stmt_type).to_equal(rest_compile.c_stmt_incomplete);
+  end;
+
+  procedure begin_identifier_in_sql_opens_no_block is
+    l_stmts  rest_compile.t_statement_list;
+    l_result json_object_t;
+    l_info   json_object_t;
+    l_count  number;
+
+    -- p_sql followed by another statement splits into both, none left open
+    procedure expect_two_statements(p_sql in varchar2) is
+    begin
+      l_stmts := rest_compile.split_into_statements(
+        to_clob(p_sql || chr(10) || 'select 2 from dual;' || chr(10)));
+      ut.expect(l_stmts.count, p_sql).to_equal(2);
+      if l_stmts.count = 2 then
+        ut.expect(nvl(l_stmts(1).stmt_type, '-'), p_sql).not_to_equal(rest_compile.c_stmt_incomplete);
+        ut.expect(nvl(l_stmts(1).stmt_type, '-'), p_sql).not_to_equal(rest_compile.c_stmt_block_overrun);
+        ut.expect(nvl(l_stmts(1).stmt_type, '-'), p_sql).not_to_equal(rest_compile.c_stmt_plsql);
+        ut.expect(dbms_lob.instr(l_stmts(2).stmt_text, 'select 2 from dual', 1, 1), p_sql).to_equal(1);
+      end if;
+    end;
+  begin
+    expect_two_statements('insert into t (id, begin) values (1, sysdate);');
+    expect_two_statements('comment on column t.begin is ''start'';');
+    expect_two_statements('create table t (id number, begin date);');
+    expect_two_statements('select 1 "Begin" from dual;');
+
+    -- a quoted identifier BEGIN inside a block opens no nested block either:
+    -- the block's END; closes it, so the line after it is taken in
+    l_stmts := rest_compile.split_into_statements(
+      to_clob('declare' || chr(10) ||
+              '  l_n number;' || chr(10) ||
+              'begin' || chr(10) ||
+              '  select 1 "Begin" into l_n from dual;' || chr(10) ||
+              'end;' || chr(10) ||
+              'select 2 from dual;' || chr(10)));
+    ut.expect(l_stmts.count).to_equal(1);
+    ut.expect(l_stmts(1).stmt_type).to_equal(rest_compile.c_stmt_block_overrun);
+
+    -- and they all run
+    drop_rc_ab_tables;
+
+    l_result := rest_compile.run_payload(
+      p_request_name => 'db/app/tables/rc_ab_t1.sql',
+      p_payload      => clob_to_blob_utf8(to_clob(
+                          'create table rc_ab_t1 (id number, begin date);' || chr(10) ||
+                          'insert into rc_ab_t1 (id, begin) values (1, sysdate);' || chr(10) ||
+                          'comment on column rc_ab_t1.begin is ''start'';' || chr(10) ||
+                          'select 1 "Begin" from dual;' || chr(10) ||
+                          'create table rc_ab_t2 (id number);' || chr(10))),
+      p_content_type => 'text/plain');
+
+    l_info := l_result.get_object('info');
+
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('true');
+    ut.expect(l_info.get_number('executed_count')).to_equal(5);
+    ut.expect(l_info.get_number('warning_count')).to_equal(0);
+
+    select count(*) into l_count from user_tables where table_name in ('RC_AB_T1', 'RC_AB_T2');
+    ut.expect(l_count).to_equal(2);
+
+    drop_rc_ab_tables;
+  end;
+
   procedure period_line_ends_buffer_without_running is
     l_stmts  rest_compile.t_statement_list;
     l_result json_object_t;
