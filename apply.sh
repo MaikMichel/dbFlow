@@ -767,6 +767,17 @@ EOF
   return ${rc}
 }
 
+# Runs a SQL block like run_sql_block ($2..), on failure logs the failure
+# line $1 and stops the deployment as failure (manage_result exits).
+function run_sql_block_or_abort() {
+  local failure_line=$1
+  shift
+  if ! run_sql_block "$@"; then
+    timelog "${failure_line}" "${failure}"
+    manage_result "failure"
+  fi
+}
+
 function dbflow_debug_enabled() {
   case "${DBFLOW_DEBUG:-}" in
     1|TRUE|true|YES|yes)
@@ -1465,10 +1476,8 @@ Prompt calling file ${runfile}
 @${runfile}
 EOF
 )
-          if ! run_sql_block "${targetschema}" "${sql_block}" false "${runfile}"; then
-            timelog "ERROR when executing ${runfile}" "${failure}"
-            manage_result "failure"
-          fi
+          run_sql_block_or_abort "ERROR when executing ${runfile}" \
+            "${targetschema}" "${sql_block}" false "${runfile}"
 
         else
           timelog "no schema found to execute hook file ${runfile} target schema has to be a part of filename" "${warning}"
@@ -1610,6 +1619,7 @@ function set_rest_publish_state() {
 
         local sql_block
         sql_block=$(cat <<EOF
+          whenever sqlerror exit failure
           set define off;
           set serveroutput on;
           $(
@@ -1635,7 +1645,12 @@ function set_rest_publish_state() {
 EOF
 )
 
-        run_sql_block "${appschema}" "${sql_block}"
+        # A failure stops the deployment, also when publishing at its end (#89).
+        local failure_line="ERROR when setting REST publish state ${publish} for schema ${appschema}"
+        if [[ "${publish}" == "PUBLISHED" ]]; then
+          failure_line+=": the deployment itself was installed, only publishing the REST modules failed (publish them manually or redeploy)"
+        fi
+        run_sql_block_or_abort "${failure_line}" "${appschema}" "${sql_block}"
       fi
     done
   else
@@ -1680,6 +1695,7 @@ function set_apps_unavailable() {
 
       local sql_block
       sql_block=$(cat <<EOF
+      whenever sqlerror exit failure
       set serveroutput on;
       set define off;
       Declare
@@ -1734,7 +1750,8 @@ End;
 
 EOF
 )
-      run_sql_block "${l_connection}" "${sql_block}"
+      # Deploying while the app is still available is not safe: stop (#89).
+      run_sql_block_or_abort "ERROR when setting APEX-App ${l_app_id} unavailable" "${l_connection}" "${sql_block}"
 
     done
   else
@@ -1780,6 +1797,7 @@ function set_apps_available() {
         timelog "enabling APEX-App ${l_app_id} in workspace ${l_workspace} for schema ${l_appschema}..."
         local sql_block
         sql_block=$(cat <<EOF
+whenever sqlerror exit failure
 set serveroutput on;
 set define off;
 
@@ -1845,7 +1863,10 @@ End;
 /
 EOF
 )
-        run_sql_block "${l_connection}" "${sql_block}"
+        # Cleanup at the end of the deployment: report and carry on (#89).
+        if ! run_sql_block "${l_connection}" "${sql_block}"; then
+          timelog "ERROR when setting APEX-App ${l_app_id} available" "${failure}"
+        fi
       fi # grep
     done
 
