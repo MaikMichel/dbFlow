@@ -1561,6 +1561,32 @@ function clear_db_schemas_on_init() {
   fi
 }
 
+# build.sh writes init_<schema>_<version>.sql for every schema folder it puts
+# into an init artifact. A folder db/<schema> in the artifact without it means
+# the build missed the schema (#107): stop before anything changes the target.
+# An artifact without db/<schema> (APEX/REST only, --onefile) is fine. Looks
+# at the artifact, not the working dir, which may be a checkout with db/.
+function validate_init_install_files() {
+  [[ ${mode} == "init" ]] || return 0
+  [[ ${must_extract} == "TRUE" ]] || return 0
+
+  local entries schema db_install_file missing=()
+  entries=$(tar -tzf "${install_target_file}" | sed 's:^\./::')
+
+  for schema in "${DBFOLDERS[@]}"
+  do
+    db_install_file="db/${schema}/${mode}_${schema}_${version}.sql"
+    if grep -q "^db/${schema}/" <<< "${entries}" && ! grep -qx "${db_install_file}" <<< "${entries}"; then
+      missing+=("${db_install_file}")
+    fi
+  done
+
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    timelog "Artifact ${mode}_${version}.tar.gz has schema folders without install file: ${missing[*]}" "${failure}"
+    manage_result "failure"
+  fi
+}
+
 function validate_connections() {
   # loop through schemas
   for schema in "${SCHEMAS[@]}"
@@ -1621,13 +1647,6 @@ function install_db_schemas() {
   done
 
   cd ..
-
-  # an init artifact holds an install file for every schema it builds: none
-  # at all means there was nothing to deploy (#107). A patch may hold none.
-  if [[ ${mode} == "init" ]] && [[ ${AT_LEAST_ON_INSTALLFILE_STARTED} != "YES" ]]; then
-    timelog "No schema install file ${mode}_<schema>_${version}.sql found for schemas (${DBFOLDERS[*]})" "${failure}"
-    manage_result "failure"
-  fi
 
 
   # execute all files in global post path
@@ -2457,6 +2476,7 @@ print_info
 [[ ${stepwise_option} == "NO" ]] || ask_step "Validate deplyoment file"
 # preparation and validation
 extract_patchfile
+validate_init_install_files
 validate_dbflow_version
 read_db_pass
 validate_connections

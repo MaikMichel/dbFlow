@@ -91,13 +91,17 @@ exit 0
 STUB
 chmod +x "${STUB_BIN}/sqlplus"
 
-# Creates a FLEX project in $1 with schema folder db/shop_app and an init
-# artifact 1.0.0 in the depot. With $2 = YES the artifact has the schema's
-# install file init_shop_app_1.0.0.sql, otherwise only a table file.
+# Creates a FLEX project in $1 with an init artifact 1.0.0 in the depot and
+# CLEAR_SCHEMA_ON_INIT=YES, so a step that changes the target shows up in the
+# stub log as drop_all.sql. The artifact by $2:
+#   INSTALL   db/shop_app with its install file init_shop_app_1.0.0.sql
+#   NOINSTALL db/shop_app with only a table file
+#   NODB      no db folder (an APEX/REST-only init); the project itself has
+#             db/shop_app checked out, as a repo that applies in place does
 make_flex_apply_project() {
-  local dir=$1 with_install=$2
+  local dir=$1 kind=$2
   rm -rf "${dir}"
-  mkdir -p "${dir}/_depot/develop" "${dir}/stage/db/shop_app/tables"
+  mkdir -p "${dir}/_depot/develop" "${dir}/stage"
   ln -s "${DBFLOW_DIR}" "${dir}/.dbFlow"
   printf '%s\n' "PROJECT=shop" "PROJECT_MODE=FLEX" > "${dir}/build.env"
   cat > "${dir}/apply.env" <<ENV
@@ -108,10 +112,17 @@ CONN_MODE=SQLNET
 DEPOT_PATH=_depot
 STAGE=develop
 LOG_PATH=_logs
-CLEAR_SCHEMA_ON_INIT=NO
+CLEAR_SCHEMA_ON_INIT=YES
 ENV
-  echo "create table t1 (id number);" > "${dir}/stage/db/shop_app/tables/t1.sql"
-  if [[ ${with_install} == "YES" ]]; then
+  if [[ ${kind} == "NODB" ]]; then
+    mkdir -p "${dir}/db/shop_app/tables" "${dir}/stage/reports"
+    echo "create table t1 (id number);" > "${dir}/db/shop_app/tables/t1.sql"
+    echo "report" > "${dir}/stage/reports/r1.txt"
+  else
+    mkdir -p "${dir}/stage/db/shop_app/tables"
+    echo "create table t1 (id number);" > "${dir}/stage/db/shop_app/tables/t1.sql"
+  fi
+  if [[ ${kind} == "INSTALL" ]]; then
     echo "@@tables/t1.sql" > "${dir}/stage/db/shop_app/init_shop_app_1.0.0.sql"
   fi
   (cd "${dir}/stage" && tar -czf "${dir}/_depot/develop/init_1.0.0.tar.gz" .)
@@ -129,15 +140,23 @@ run_apply() {
 }
 
 project="${WORK}/apply_without_install"
-make_flex_apply_project "${project}" NO
+make_flex_apply_project "${project}" NOINSTALL
 result="$(run_apply "${project}")"
-assert_eq "apply.sh --init without any schema install file exits 1" "1" "${result%%|*}"
-assert_contains "apply.sh --init without any schema install file says why" "No schema install file" "${result}"
-assert_contains "apply.sh --init without any schema install file records the deployment as failure" \
+assert_eq "apply.sh --init with db/shop_app but no install file exits 1" "1" "${result%%|*}"
+assert_contains "apply.sh --init with db/shop_app but no install file names the missing file" \
+  "db/shop_app/init_shop_app_1.0.0.sql" "${result}"
+assert_contains "apply.sh --init with db/shop_app but no install file records the deployment as failure" \
   "failure" "$(cat "${project}/version.md" 2>/dev/null)"
+assert_eq "apply.sh --init with db/shop_app but no install file fails before it changes the target" \
+  "" "$(cat "${WORK}/stub.log")"
+
+project="${WORK}/apply_without_db"
+make_flex_apply_project "${project}" NODB
+result="$(run_apply "${project}")"
+assert_eq "apply.sh --init of an artifact without db folder exits 0" "0" "${result%%|*}"
 
 project="${WORK}/apply_with_install"
-make_flex_apply_project "${project}" YES
+make_flex_apply_project "${project}" INSTALL
 result="$(run_apply "${project}")"
 assert_eq "apply.sh --init with the schema install file exits 0" "0" "${result%%|*}"
 assert_contains "apply.sh --init with the schema install file runs it" "init_shop_app_1.0.0.sql" "$(cat "${WORK}/stub.log")"
