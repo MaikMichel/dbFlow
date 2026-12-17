@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+# Docker test harness of dbFlow (#70, decided on #45): runs test cases
+# (GLOSSARY.md: Test case) against the paired test images (docs/adr/0006).
+#
+#   tests/run.sh <case>               one test case, e.g. single-sqlnet-sqlplus
+#   tests/run.sh <case>,<case>,...    these test cases, in this order
+#   tests/run.sh --smoke | smoke      the cases with SMOKE=YES (smoke run)
+#   tests/run.sh --all | all          every case in tests/cases/ (full matrix)
+#   tests/run.sh --list <selection>   only print the selected cases
+#
+# Needs only Docker (with compose) and bash, also the bash 3.2 of macOS: the
+# steps themselves run in the runner container (tests/lib/case.sh). One DB
+# serves every case of a run. Exits 0 when every case passed, 1 when one
+# failed, 2 on a usage error.
+#
+# Environment:
+#   IMAGE_PREFIX     image name prefix, default ghcr.io/maikmichel/dbflow-test-;
+#                    dbflow-test- for images built with tests/images/build.sh
+#   HARNESS_OUT      failure folders go to <HARNESS_OUT>/<case>, default tests/out
+#   HARNESS_PROJECT  compose project name, default dbflow-harness
+#   HARNESS_KEEP=YES leave the containers running after the run (reused, and
+#                    left running, by the next run)
+#   DB_TIMEOUT       seconds to wait for the DB to become healthy, default 900
+
+TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CASES_DIR="${TESTS_DIR}/cases"
+
+usage() {
+  echo "usage: $0 <case>[,<case>...] | --smoke | --all | --list <selection> | --help"
+  echo
+  echo "test cases:"
+  all_cases | sed 's/^/  /'
+}
+
+# every case in tests/cases/, sorted
+all_cases() {
+  local file
+  for file in "${CASES_DIR}"/*.env; do
+    [[ -f "${file}" ]] && basename "${file}" .env
+  done | LC_ALL=C sort
+}
+
+# value of KEY in a case file (plain KEY=value lines, as in versions.env)
+case_value() {
+  sed -n "s/^$2=//p" "${CASES_DIR}/$1.env" | head -n 1
+}
+
+# select_cases <selection> : prints the selected cases, one per line;
+# returns 2 (and prints nothing) for an unknown case
+select_cases() {
+  local selection=$1 name selected="" unknown=""
+  case "${selection}" in
+    --all|all) all_cases; return 0 ;;
+    --smoke|smoke)
+      for name in $(all_cases); do
+        [[ "$(case_value "${name}" SMOKE)" == "YES" ]] && echo "${name}"
+      done
+      return 0
+      ;;
+  esac
+
+  local IFS=,
+  for name in ${selection}; do
+    if [[ ! "${name}" =~ ^[a-z0-9-]+$ || ! -f "${CASES_DIR}/${name}.env" ]]; then
+      unknown="${unknown} ${name}"
+    elif [[ ",${selected}," != *",${name},"* ]]; then
+      selected="${selected:+${selected},}${name}"
+    fi
+  done
+  if [[ -z "${selected}" || -n "${unknown}" ]]; then
+    echo "run.sh: unknown test case:${unknown:- (none given)}" >&2
+    echo "run.sh: known test cases: $(all_cases | tr '\n' ' ')" >&2
+    return 2
+  fi
+  echo "${selected}" | tr ',' '\n'
+}
+
+#########################################
+# Docker
+
+compose() {
+  "${COMPOSE[@]}" --project-name "${HARNESS_PROJECT}" --env-file "${TESTS_DIR}/versions.env" \
+    --file "${TESTS_DIR}/compose.yml" "$@"
+}
+
+find_compose() {
+  if docker compose version > /dev/null 2>&1; then
+    COMPOSE=(docker compose)
+  elif command -v docker-compose > /dev/null 2>&1; then
+    COMPOSE=(docker-compose)
+  else
+    echo "run.sh: needs Docker with compose (docker compose or docker-compose)" >&2
+    return 1
+  fi
+}
+
+log() { echo "### $(date +%H:%M:%S) $*"; }
+
+# starts db, runner and ords unless they run already; waits for the DB
+start_stack() {
+  local running health=""
+  running="$(compose ps --status running --services 2>/dev/null | tr '\n' ' ')"
+  if [[ " ${running} " == *" db "* && " ${running} " == *" runner "* ]]; then
+    log "Reusing the running containers of ${HARNESS_PROJECT}"
+    STARTED_STACK=NO
+  else
+    STARTED_STACK=YES
+  fi
+
+  log "Starting db and runner (${IMAGE_PREFIX:-ghcr.io/maikmichel/dbflow-test-}*:$(sed -n 's/^TEST_IMAGES_TAG=//p' "${TESTS_DIR}/versions.env"))"
+  compose up -d db runner || return 1
+
+  log "Waiting for the DB health check"
+  local container
+  container="$(compose ps -q db)"
+  for _ in $(seq "$(( ${DB_TIMEOUT:-900} / 5 ))"); do
+    health="$(docker inspect -f '{{.State.Health.Status}}' "${container}" 2>/dev/null)"
+    [[ "${health}" == "healthy" ]] && break
+    [[ "$(docker inspect -f '{{.State.Running}}' "${container}" 2>/dev/null)" == "true" ]] || break
+    sleep 5
+  done
+  if [[ "${health}" != "healthy" ]]; then
+    echo "run.sh: the DB did not become healthy (${health:-not running})" >&2
+    compose logs --no-color --tail 50 db >&2
+    return 1
+  fi
+
+  # ORDS starts once the DB is open, so its pool comes up at the first try
+  compose up -d ords || return 1
+}
+
+stop_stack() {
+  if [[ "${HARNESS_KEEP:-}" == "YES" ]]; then
+    log "HARNESS_KEEP=YES: leaving the containers of ${HARNESS_PROJECT} running"
+  elif [[ "${STARTED_STACK:-NO}" == "YES" ]]; then
+    log "Removing the containers of ${HARNESS_PROJECT}"
+    compose down --volumes --timeout 30 > /dev/null 2>&1
+  else
+    log "Leaving the containers of ${HARNESS_PROJECT} running, they ran before this run"
+  fi
+}
+
+# run_case <case> : runs its steps in the runner; on failure the runner has
+# copied the work folder to <HARNESS_OUT>/<case>, the compose logs go next to it.
+# Returns 0 (pass), 1 (fail) or 77 (skipped).
+run_case() {
+  local name=$1 rc
+  rm -rf "${HARNESS_OUT:?}/${name}"
+  compose exec -T runner bash /dbflow/tests/lib/case.sh "${name}" < /dev/null
+  rc=$?
+  if [[ ${rc} -ne 0 && ${rc} -ne 77 ]]; then
+    mkdir -p "${HARNESS_OUT}/${name}"
+    compose logs --no-color --timestamps > "${HARNESS_OUT}/${name}/compose.log" 2>&1
+    echo "failure folder: ${HARNESS_OUT}/${name} (project, dbFlow logs, step logs, compose.log)"
+    [[ ${rc} -eq 1 ]] || rc=1
+  fi
+  return "${rc}"
+}
+
+main() {
+  local list_only=NO selection
+  case "${1:-}" in
+    -h|--help) usage; return 0 ;;
+    --list) list_only=YES; shift ;;
+    "") usage >&2; return 2 ;;
+    -*) case "$1" in --smoke|--all) ;; *) echo "run.sh: unknown option $1" >&2; usage >&2; return 2 ;; esac ;;
+  esac
+  if [[ $# -ne 1 ]]; then
+    echo "run.sh: give one selection; join several cases with commas" >&2
+    usage >&2
+    return 2
+  fi
+
+  selection="$(select_cases "$1")" || return 2
+  if [[ ${list_only} == "YES" ]]; then
+    echo "${selection}"
+    return 0
+  fi
+
+  HARNESS_PROJECT=${HARNESS_PROJECT:-dbflow-harness}
+  HARNESS_OUT=${HARNESS_OUT:-${TESTS_DIR}/out}
+  mkdir -p "${HARNESS_OUT}"
+  HARNESS_OUT="$(cd "${HARNESS_OUT}" && pwd)"
+  HOST_UID="$(id -u)"
+  HOST_GID="$(id -g)"
+  export HARNESS_OUT HOST_UID HOST_GID
+
+  find_compose || return 1
+  trap stop_stack EXIT
+  start_stack || return 1
+
+  local name rc results="" failed=0
+  for name in ${selection}; do
+    log "Test case ${name}"
+    run_case "${name}"
+    rc=$?
+    case ${rc} in
+      0)  results="${results}PASS ${name}\n" ;;
+      77) results="${results}SKIP ${name}\n" ;;
+      *)  results="${results}FAIL ${name}\n"; failed=1 ;;
+    esac
+  done
+
+  echo
+  log "Summary"
+  printf "%b" "${results}"
+  return "${failed}"
+}
+
+main "$@"

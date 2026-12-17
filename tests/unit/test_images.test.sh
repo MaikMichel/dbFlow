@@ -341,9 +341,14 @@ assert_true "README: making the GHCR packages public is a manual step" file_has 
 assert_true "README: does not claim the packages are simply public" file_lacks "${README}" 'packages are public, so'
 assert_true "README: explains the overwrite guard and force" file_has "${README}" 'the .force. input'
 
-# tests/compose.yml arrives with #70: nothing may claim it already reads versions.env.
-assert_true "no file claims tests/compose.yml exists yet" \
-  bash -c "! grep -h 'compose\\.yml' '${VERSIONS}' '${README}' '${IMAGES_DIR}'/*/Dockerfile | grep -v '#70' | grep -q ."
+# tests/compose.yml (#70) runs the set under the pinned tag; ORDS expects the DB as db.
+COMPOSE_FILE="${IMAGES_DIR}/../compose.yml"
+assert_true "compose.yml: names its DB service db" file_has "${COMPOSE_FILE}" '^  db:$'
+for image in db ords runner; do
+  assert_true "compose.yml: ${image} runs the image at TEST_IMAGES_TAG" \
+    file_has "${COMPOSE_FILE}" "dbflow-test-\\}${image}:\\\$\\{TEST_IMAGES_TAG"
+done
+assert_true "compose.yml: hard-codes no version" file_lacks "${COMPOSE_FILE}" '[0-9]+\.[0-9]+\.[0-9]'
 
 echo
 echo "${passes} passed, ${failures} failed"
