@@ -35,6 +35,11 @@ If you want to migrate from an old version to a new version, you have to do the 
 
 ## You need to look at
 
+### APP_ID_MAP written by the wizard before 4.0.0
+
+- Older versions of the `setup.sh` wizard offered an `APP_ID_MAP` built from the `apex/f*` folders, e.g. `APP_ID_MAP="100:100,200:200"`. If you accepted it, this identity map is still in your `apply.env`, and while it is set `APP_OFFSET` is ignored
+> So check your `apply.env` files and remove an `APP_ID_MAP` line that only maps each app id to itself by hand. The wizard no longer writes such a line
+
 ### Sequence in processing the folders in version 3.3.0
 
 - This is the first release which will handle the content of the `base` folder before the `init` folder

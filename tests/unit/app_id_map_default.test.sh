@@ -34,26 +34,31 @@ assert_no_match() {
   if [[ -f "${file}" ]] && ! grep -qE -- "${regex}" "${file}"; then pass "${name}"; else fail "${name}" "unexpected '${regex}' in ${file}: $(grep -E -- "${regex}" "${file}" 2>/dev/null)"; fi
 }
 
+# The wiz_* answers setup.sh -a -w reads instead of asking
+WIZ_APPLY=( wiz_conn_mode=SQLNET wiz_db_tns=localhost:1521/freepdb1 wiz_db_admin_user=sys
+            wiz_db_app_user=foo_user wiz_depot_path=_depot wiz_stage=develop wiz_sqlcli=sqlplus
+            wiz_logpath=_log wiz_clear_schema_on_init=NO )
+
+# set_apply_line <project> <sed pattern> <line> : replaces the apply.env line
+# matching the pattern with the given line
+set_apply_line() {
+  local project=$1 pattern=$2 line=$3
+  sed -i.bak "s|${pattern}.*|${line}|" "${project}/apply.env" && rm -f "${project}/apply.env.bak"
+}
+
 # Generates a SINGLE x SQLNET project foo with apex/f100 and apex/f200 and
 # APP_OFFSET=1000 in apply.env, prints its path.
 make_project() {
   local project
   project="$(mktemp -d "${WORK}/project.XXXXXX")"
   ln -s "${DBFLOW_DIR}" "${project}/.dbFlow"
-  (cd "${project}" && env -i PATH="${PATH}" HOME="${HOME}" TERM=dumb \
-     wiz_project_mode=S wiz_db_app_user=foo_user wiz_build_branch=develop wiz_create_changelogs=N \
-     wiz_depot_path=_depot wiz_stage=develop wiz_sqlcli=sqlplus wiz_logpath=_log \
-     wiz_clear_schema_on_init=NO wiz_conn_mode=SQLNET wiz_db_tns=localhost:1521/freepdb1 \
-     wiz_db_admin_user=sys bash .dbFlow/setup.sh -g foo -w >/dev/null 2>&1 </dev/null)
+  (cd "${project}" && env -i PATH="${PATH}" HOME="${HOME}" TERM=dumb "${WIZ_APPLY[@]}" \
+     wiz_project_mode=S wiz_build_branch=develop wiz_create_changelogs=N \
+     bash .dbFlow/setup.sh -g foo -w >/dev/null 2>&1 </dev/null)
   mkdir -p "${project}/apex/f100" "${project}/apex/f200"
-  sed -i.bak 's/^APP_OFFSET=.*/APP_OFFSET=1000/' "${project}/apply.env" && rm -f "${project}/apply.env.bak"
+  set_apply_line "${project}" '^APP_OFFSET=' 'APP_OFFSET=1000'
   echo "${project}"
 }
-
-# The wiz_* answers setup.sh -a -w reads instead of asking
-WIZ_APPLY=( wiz_conn_mode=SQLNET wiz_db_tns=localhost:1521/freepdb1 wiz_db_admin_user=sys
-            wiz_db_app_user=foo_user wiz_depot_path=_depot wiz_stage=develop wiz_sqlcli=sqlplus
-            wiz_logpath=_log wiz_clear_schema_on_init=NO )
 
 # rerun_wizard <project> <var=value>... -- <setup args>... : re-runs setup.sh
 # in the project with only the given variables and accepts every default
@@ -84,13 +89,14 @@ project="$(make_project)"
 rerun_wizard "${project}" "${WIZ_APPLY[@]}" -- -a -w
 assert_eq "-a -w: exits 0" "0" "${rc}"
 assert_no_match "-a -w: no APP_ID_MAP from apex/f* folders" "${project}/apply.env" '^APP_ID_MAP='
+assert_line "-a -w: example comment written" "${project}/apply.env" '# APP_ID_MAP="1111:12120,2222:22220"'
 
 #########################################
 # an existing APP_ID_MAP is the default
 #########################################
 
 project="$(make_project)"
-sed -i.bak 's/^# APP_ID_MAP=.*/APP_ID_MAP="100:12100"/' "${project}/apply.env" && rm -f "${project}/apply.env.bak"
+set_apply_line "${project}" '^# APP_ID_MAP=' 'APP_ID_MAP="100:12100"'
 assert_line "setup: project has APP_ID_MAP" "${project}/apply.env" 'APP_ID_MAP="100:12100"'
 
 rerun_wizard "${project}" -- -a
@@ -98,7 +104,7 @@ assert_eq "wizard -a, existing map: exits 0" "0" "${rc}"
 assert_line "wizard -a, existing map: kept" "${project}/apply.env" 'APP_ID_MAP="100:12100"'
 
 project="$(make_project)"
-sed -i.bak 's/^# APP_ID_MAP=.*/APP_ID_MAP="100:12100"/' "${project}/apply.env" && rm -f "${project}/apply.env.bak"
+set_apply_line "${project}" '^# APP_ID_MAP=' 'APP_ID_MAP="100:12100"'
 rerun_wizard "${project}" "${WIZ_APPLY[@]}" -- -a -w
 assert_eq "-a -w, existing map: exits 0" "0" "${rc}"
 assert_line "-a -w, existing map: kept" "${project}/apply.env" 'APP_ID_MAP="100:12100"'
