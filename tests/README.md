@@ -17,6 +17,7 @@ bash tests/unit/rewrite_file.test.sh
 bash tests/unit/rest_file_end_marker.test.sh
 bash tests/unit/harness_assert.test.sh
 bash tests/unit/harness_run.test.sh
+bash tests/unit/harness_fixture.test.sh
 ```
 
 ## Docker test harness
@@ -45,16 +46,21 @@ alone takes about 2.5 GB. The DB needs about a minute to become healthy.
 | File | Purpose |
 |---|---|
 | `compose.yml` | services `db`, `ords`, `runner` from the pinned image set; profile `cdn` adds nginx (its config comes with #67) |
-| `cases/<case>.env` | one file per test case: project name, mode, connection mode, SQL client, `DB_APP_USER`, workspace, `APP_ID`, `SMOKE`, `RELEASE`; plain `KEY=value` lines |
+| `cases/<case>.env` | one file per test case, plain `KEY=value` lines: `PROJECT`, `PROJECT_MODE`, `CONN_MODE`, `SQLCLI` (REST: `REST_AUTH`, for #71), `DB_APP_USER`, `SCHEMAS` (the fixture's data,logic,app schema folders, or one for all three), `WORKSPACE`, `APP_ID` (the target id of the fixture's app, written to `APP_ID_MAP`), `SMOKE`, `RELEASE` |
 | `run.sh` | starts the containers, runs the selected cases one after the other, prints a summary |
 | `lib/case.sh` | the steps of one case, run in the runner |
+| `lib/common.sh` | `case_value` and `log`, shared by `run.sh` and `lib/case.sh` |
 | `lib/assert.sh` | the pass rule |
 | `lib/fixture.sh`, `fixtures/v1`, `fixtures/v2` | a minimal stub fixture with its `checks.sql`; the real fixtures come with #65 |
 
 Steps of every test case:
 
 1. `setup.sh -g <project> -w` with `wiz_*` exported, then `setup.sh --install`
-   (FLEX first adds its schema and, with `--add_workspace`, its workspace)
+   (FLEX first adds its `SCHEMAS` and, with `--add_workspace`, its `WORKSPACE`).
+   SINGLE and MULTI get the workspace and schema folders dbFlow names after
+   the project, so their case files must expect those. The step checks
+   `build.env`'s `WORKSPACE`, `apply.env`'s `APP_ID_MAP` and that the install
+   created the workspace
 2. fixture v1: `build.sh --init` and `apply.sh --init` on the empty schemas, without schema clearing
 3. fixture v2: `build.sh --patch` and `apply.sh --patch`
 4. `apply.sh --init` without `CLEAR_SCHEMA_ON_INIT` on the filled schemas **must fail** with ORA-00955 (ADR 0004)
@@ -66,7 +72,8 @@ passes when it exits 0 (step 4: non-zero with ORA-00955), when neither its
 output nor a `*.log` written during the step matches
 `ORA-[0-9]|PLS-[0-9]|SP2-[0-9]` (no allowlist, not even for ORA-24344; step 4
 is checked only against what it expects), and when the fixture version's
-`checks.sql` passes after the deployment. The REST cases are listed but
+`checks.sql` passes after the deployment. After a failed step the later steps
+of the case do not run and are reported as `SKIP`. The REST cases are listed but
 skipped (`SKIP`) until the REST install and steps come with #71.
 
 **On failure** the case's folder goes to `tests/out/<case>/` (`HARNESS_OUT`):

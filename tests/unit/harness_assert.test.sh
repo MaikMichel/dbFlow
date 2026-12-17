@@ -131,6 +131,32 @@ assert_step 2 "second" ok "${WORK}/2.log" say_fail no > /dev/null
 assert_eq "assert_step records every result" "ok:1:first FAIL:2:second" "${ASSERT_RESULTS[*]}"
 
 #########################################
+# the steps of a case: after a failure, every later step is reported as SKIP
+#########################################
+
+ran=""
+mark() { ran="${ran} $1"; }
+
+ASSERT_RESULTS=()
+assert_next 1 "first" ok "${WORK}/1.log" mark 1 > /dev/null
+rc=$?
+assert_eq "assert_next runs a step while none failed" "0" "${rc}"
+assert_next 2 "second" ok "${WORK}/2.log" say_fail no > /dev/null
+report="$(assert_next 3 "third" ok "${WORK}/3.log" mark 3)"
+rc=$?
+assert_next 3 "third" ok "${WORK}/3.log" mark 3 > /dev/null
+assert_next 4 "fourth" "fail:ORA-00955" "${WORK}/4.log" mark 4 > /dev/null
+assert_eq "a step after a failed one does not run" " 1" "${ran}"
+assert_eq "a skipped step returns 1, so the case fails" "1" "${rc}"
+assert_eq "a skipped step is reported as SKIP" "SKIP - step 3: third: an earlier step failed" "${report}"
+assert_eq "assert_next records every later step as SKIP" "ok:1:first FAIL:2:second SKIP:3:third SKIP:4:fourth" "${ASSERT_RESULTS[*]}"
+
+ASSERT_RESULTS=()
+assert_next 1 "first" ok "${WORK}/1.log" mark again > /dev/null
+rc=$?
+assert_eq "a new case (ASSERT_RESULTS emptied) runs its steps again" "0" "${rc}"
+
+#########################################
 echo
 echo "${passes} passed, ${failures} failed"
 [[ ${failures} -eq 0 ]]

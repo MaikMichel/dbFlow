@@ -5,8 +5,10 @@
 #   bash /dbflow/tests/lib/case.sh <case>
 #
 # Steps (decided on #45):
-#   1. generate a git project (setup.sh -g <project> -w, wiz_* exported) and
-#      setup.sh --install
+#   1. generate a git project (setup.sh -g <project> -w, wiz_* exported; FLEX
+#      adds the case's schemas and, with --add_workspace, its workspace) and
+#      setup.sh --install; the project must use the case's workspace and
+#      APP_ID, and the install must create the workspace
 #   2. fixture v1: init build and apply.sh --init on the empty schemas, without
 #      schema clearing
 #   3. fixture v2: patch build and apply.sh --patch
@@ -24,6 +26,7 @@
 #   steps/     the output of every step
 # On failure the folder is copied to /out/<case> (tests/out/<case> on the host).
 #
+# After a failed step, every later step is reported as SKIP.
 # Exits 0 (every step passed), 1 (a step failed) or 77 (skipped).
 
 set -o nounset -o pipefail
@@ -40,6 +43,8 @@ STEPS_DIR="${WORK}/steps"
 APP_PWD="dbFlow_App_70"
 DB_TNS="db:1521/FREEPDB1"
 
+# shellcheck source=common.sh
+source "${TESTS_DIR}/lib/common.sh"
 # shellcheck source=assert.sh
 source "${TESTS_DIR}/lib/assert.sh"
 # shellcheck source=fixture.sh
@@ -47,19 +52,21 @@ source "${TESTS_DIR}/lib/fixture.sh"
 
 [[ -f "${CASE_FILE}" ]] || { echo "case.sh: no test case ${CASE}" >&2; exit 1; }
 
-# value of KEY in the case file; the case's settings are never exported, so
-# they cannot override apply.env (docs/adr/0002)
-case_value() {
-  sed -n "s/^$1=//p" "${CASE_FILE}" | head -n 1
-}
-
-C_PROJECT="$(case_value PROJECT)"
-C_MODE="$(case_value PROJECT_MODE)"
-C_CONN="$(case_value CONN_MODE)"
-C_SQLCLI="$(case_value SQLCLI)"
-C_APP_USER="$(case_value DB_APP_USER)"
-C_RELEASE="$(case_value RELEASE)"
-read -r C_DATA C_LOGIC C_APP <<< "$(fixture_schemas "${C_MODE}" "${C_PROJECT}")"
+# the case's settings are never exported, so they cannot override apply.env
+# (docs/adr/0002)
+CASE_PROJECT="$(case_value "${CASE_FILE}" PROJECT)"
+CASE_MODE="$(case_value "${CASE_FILE}" PROJECT_MODE)"
+CASE_CONN="$(case_value "${CASE_FILE}" CONN_MODE)"
+CASE_REST_AUTH="$(case_value "${CASE_FILE}" REST_AUTH)"
+CASE_SQLCLI="$(case_value "${CASE_FILE}" SQLCLI)"
+CASE_APP_USER="$(case_value "${CASE_FILE}" DB_APP_USER)"
+CASE_SCHEMAS="$(case_value "${CASE_FILE}" SCHEMAS)"
+CASE_WORKSPACE="$(case_value "${CASE_FILE}" WORKSPACE)"
+CASE_APP_ID="$(case_value "${CASE_FILE}" APP_ID)"
+CASE_RELEASE="$(case_value "${CASE_FILE}" RELEASE)"
+CASE_SCHEMA_LIST="$(fixture_schemas "${CASE_SCHEMAS}")" || exit 1
+read -r CASE_DATA CASE_LOGIC CASE_APP <<< "${CASE_SCHEMA_LIST}"
+CASE_APP_ID_MAP="${FIXTURE_APP_ID}:${CASE_APP_ID}"
 
 # git in the generated project, without any user config
 export GIT_AUTHOR_NAME="dbFlow harness" GIT_AUTHOR_EMAIL="harness@dbflow.invalid"
@@ -67,22 +74,35 @@ export GIT_COMMITTER_NAME="${GIT_AUTHOR_NAME}" GIT_COMMITTER_EMAIL="${GIT_AUTHOR
 export GIT_CONFIG_GLOBAL="${WORK}/gitconfig"
 unset DBFLOW_JENKINS CLEAR_SCHEMA_ON_INIT
 
-log() { echo "### $(date +%H:%M:%S) $*"; }
-
 #########################################
 # helpers, each returns non-zero on the first failing command
 
-# sql_as_system <file> [<arg>...] : runs a script as SYSTEM in FREEPDB1
+# sql_as_system [<file> [<arg>...]] : runs a script as SYSTEM in FREEPDB1;
+# without a file, the script on stdin
 sql_as_system() {
+  local connect="system/${DB_SYS_PWD}@${DB_TNS}"
+  if [[ $# -eq 0 ]]; then
+    sqlplus -s -L "${connect}"
+    return
+  fi
   local file=$1
   shift
-  sqlplus -s -L "system/${DB_SYS_PWD}@${DB_TNS}" @"${file}" "$@" < /dev/null
+  sqlplus -s -L "${connect}" @"${file}" "$@" < /dev/null
+}
+
+# count_as_system <select count(*) ...> : prints the count, nothing else
+count_as_system() {
+  sql_as_system <<SQL | tr -d '[:space:]'
+set heading off feedback off pagesize 0
+$1;
+exit
+SQL
 }
 
 # run_checks <version> : the fixture version's checks.sql
 run_checks() {
   echo "--- checks.sql of fixture $1"
-  sql_as_system "$(fixture_checks "$1")" "${C_DATA}" "${C_LOGIC}" "${C_APP}"
+  sql_as_system "$(fixture_checks "$1")" "${CASE_DATA}" "${CASE_LOGIC}" "${CASE_APP}"
 }
 
 # commit_all <message>
@@ -94,19 +114,57 @@ commit_all() {
 in_project()  { (cd "${PROJECT_DIR}" && "$@" < /dev/null); }
 in_instance() { (cd "${INSTANCE_DIR}" && "$@" < /dev/null); }
 
-# 1 if the project's schemas or workspace exist already (a local rerun on the
-# same DB), so --install needs --force
+# 0 if the case's schemas, DB_APP_USER or workspace exist already (a local
+# rerun on the same DB), so --install needs --force
 already_installed() {
   local count
-  count="$(sqlplus -s -L "system/${DB_SYS_PWD}@${DB_TNS}" <<SQL | tr -d '[:space:]'
-set heading off feedback off pagesize 0
-select (select count(*) from dba_users where username like upper('${C_PROJECT}') || '%')
-     + (select count(*) from apex_workspaces where workspace = upper('${C_PROJECT}'))
-  from dual;
-exit
-SQL
-)"
+  count="$(count_as_system "select (select count(*) from dba_users
+                 where username in (upper('${CASE_DATA}'), upper('${CASE_LOGIC}'), upper('${CASE_APP}'), upper('${CASE_APP_USER}')))
+     + (select count(*) from apex_workspaces where workspace = upper('${CASE_WORKSPACE}'))
+  from dual")"
   [[ "${count}" =~ ^[0-9]+$ && ${count} -gt 0 ]]
+}
+
+# FLEX: "you have to create the schemas by your own" (build.env). Each schema
+# of SCHEMAS gets a schema folder and a user script like MULTI's, proxied by
+# DB_APP_USER; the app schema gets the workspace with --add_workspace.
+flex_add_schemas_and_workspace() {
+  local schema n=1
+  for schema in $(printf '%s\n' "${CASE_DATA}" "${CASE_LOGIC}" "${CASE_APP}" | awk '!seen[$0]++'); do
+    echo "--- FLEX: schema ${schema}"
+    mkdir -p "${PROJECT_DIR}/db/${schema}" || return 1
+    sed -e "s/\^schema_name/${schema}/g" -e "s/\^wiz_db_app_user/${CASE_APP_USER}/g" \
+      /dbflow/scripts/setup/users/01_schema.sql > "${PROJECT_DIR}/db/_setup/users/0${n}_create_${schema}.sql" || return 1
+    n=$((n + 1))
+  done
+  echo "--- FLEX: workspace ${CASE_WORKSPACE} on schema ${CASE_APP}"
+  mkdir -p "${PROJECT_DIR}/apex/${CASE_APP}" || return 1
+  in_project bash .dbFlow/setup.sh --add_workspace "${CASE_WORKSPACE}"
+}
+
+# the generated project uses the case's workspace and APP_ID
+check_generated() {
+  local ws
+  if [[ ${CASE_MODE} != "FLEX" ]]; then
+    ws="$(case_value "${PROJECT_DIR}/build.env" WORKSPACE)"
+    if [[ "${ws}" != "${CASE_WORKSPACE}" ]]; then
+      echo "build.env has WORKSPACE=${ws}, the case expects WORKSPACE=${CASE_WORKSPACE}"
+      return 1
+    fi
+  fi
+  if ! grep -qx "APP_ID_MAP=\"${CASE_APP_ID_MAP}\"" "${PROJECT_DIR}/apply.env"; then
+    echo "apply.env has no APP_ID_MAP=\"${CASE_APP_ID_MAP}\""
+    return 1
+  fi
+}
+
+# setup.sh --install created the case's workspace
+check_workspace_installed() {
+  echo "--- workspace ${CASE_WORKSPACE} exists"
+  [[ "$(count_as_system "select count(*) from apex_workspaces where workspace = upper('${CASE_WORKSPACE}')")" == "1" ]] || {
+    echo "setup.sh --install did not create the workspace ${CASE_WORKSPACE}"
+    return 1
+  }
 }
 
 #########################################
@@ -119,46 +177,44 @@ step_generate() {
   git -C "${PROJECT_DIR}" remote add origin "${WORK}/origin.git" || return 1
   ln -s /dbflow "${PROJECT_DIR}/.dbFlow" || return 1
 
-  echo "--- setup.sh -g ${C_PROJECT} -w"
+  echo "--- setup.sh -g ${CASE_PROJECT} -w"
   (
-    export wiz_project_mode="${C_MODE}" wiz_conn_mode="${C_CONN}" \
+    # the wizard names the workspace of SINGLE and MULTI after the project;
+    # REST (#71) takes it as wiz_rest_workspace
+    export wiz_project_mode="${CASE_MODE}" wiz_conn_mode="${CASE_CONN}" \
            wiz_build_branch=build wiz_create_changelogs=N wiz_depot_path=_depot \
-           wiz_stage=develop wiz_sqlcli="${C_SQLCLI}" wiz_logpath=_log \
-           wiz_clear_schema_on_init=NO \
+           wiz_stage=develop wiz_sqlcli="${CASE_SQLCLI}" wiz_logpath=_log \
+           wiz_clear_schema_on_init=NO wiz_app_id_map="${CASE_APP_ID_MAP}" \
+           wiz_rest_workspace="${CASE_WORKSPACE}" \
            wiz_db_tns="${DB_TNS}" wiz_db_admin_user=sys wiz_db_admin_pwd="${DB_SYS_PWD}" \
-           wiz_db_app_user="${C_APP_USER}" wiz_db_app_pwd="${APP_PWD}"
-    in_project bash .dbFlow/setup.sh -g "${C_PROJECT}" -w
+           wiz_db_app_user="${CASE_APP_USER}" wiz_db_app_pwd="${APP_PWD}"
+    in_project bash .dbFlow/setup.sh -g "${CASE_PROJECT}" -w
   ) || return 1
 
-  if [[ ${C_MODE} == "FLEX" ]]; then
-    # FLEX: "you have to create the schemas by your own" (build.env); the
-    # schema the fixture uses gets a user script like MULTI's, and the
-    # workspace is added with --add_workspace
-    echo "--- FLEX: schema ${C_APP} and workspace ${C_PROJECT}"
-    sed -e "s/\^schema_name/${C_APP}/g" -e "s/\^wiz_db_app_user/${C_APP_USER}/g" \
-      /dbflow/scripts/setup/users/01_schema.sql > "${PROJECT_DIR}/db/_setup/users/01_create_${C_APP}.sql" || return 1
-    mkdir -p "${PROJECT_DIR}/apex/${C_APP}" || return 1
-    in_project bash .dbFlow/setup.sh --add_workspace "${C_PROJECT}" || return 1
+  if [[ ${CASE_MODE} == "FLEX" ]]; then
+    flex_add_schemas_and_workspace || return 1
   fi
+  check_generated || return 1
 
   local force=()
   if already_installed; then
-    echo "--- schemas or workspace of ${C_PROJECT} exist (rerun on the same DB): --install --force"
+    echo "--- schemas or workspace of ${CASE_PROJECT} exist (rerun on the same DB): --install --force"
     force=(--force)
   fi
   echo "--- setup.sh --install ${force[*]}"
   in_project bash .dbFlow/setup.sh --install "${force[@]}" || return 1
+  check_workspace_installed || return 1
 
   # the instance gets the environment, the depot stays in the project
   cp "${PROJECT_DIR}/build.env" "${PROJECT_DIR}/apply.env" "${INSTANCE_DIR}/" || return 1
   sed -i 's|^DEPOT_PATH=.*|DEPOT_PATH=../project/_depot|' "${INSTANCE_DIR}/apply.env" || return 1
   ln -s /dbflow "${INSTANCE_DIR}/.dbFlow" || return 1
 
-  commit_all "generated ${C_PROJECT}"
+  commit_all "generated ${CASE_PROJECT}"
 }
 
-step_v1() {
-  fixture_render v1 "${C_MODE}" "${C_PROJECT}" "${PROJECT_DIR}" || return 1
+step_init() {
+  fixture_render v1 "${CASE_SCHEMAS}" "${PROJECT_DIR}" || return 1
   commit_all "fixture v1" || return 1
   git -C "${PROJECT_DIR}" tag v1 || return 1
   echo "--- build.sh --init --version 1.0.0"
@@ -168,8 +224,8 @@ step_v1() {
   run_checks v1
 }
 
-step_v2() {
-  fixture_render v2 "${C_MODE}" "${C_PROJECT}" "${PROJECT_DIR}" || return 1
+step_patch() {
+  fixture_render v2 "${CASE_SCHEMAS}" "${PROJECT_DIR}" || return 1
   commit_all "fixture v2" || return 1
   echo "--- build.sh --patch --version 2.0.0 --start v1"
   in_project bash .dbFlow/build.sh --patch --version 2.0.0 --start v1 || return 1
@@ -216,9 +272,9 @@ collect_failure() {
 }
 
 main() {
-  log "Test case ${CASE}: ${C_MODE} x ${C_CONN} x ${C_SQLCLI}, project ${C_PROJECT}"
-  if [[ ${C_CONN} == "REST" ]]; then
-    echo "SKIP - ${CASE}: the REST install and the REST steps come with #71"
+  log "Test case ${CASE}: ${CASE_MODE} x ${CASE_CONN} x ${CASE_SQLCLI}, project ${CASE_PROJECT}, workspace ${CASE_WORKSPACE}"
+  if [[ ${CASE_CONN} == "REST" ]]; then
+    echo "SKIP - ${CASE}: the REST install and the REST steps (${CASE_REST_AUTH} auth) come with #71"
     return 77
   fi
 
@@ -227,16 +283,16 @@ main() {
   # the dbFlow logs of build.sh (project) and apply.sh (instance) are scanned too
   export ASSERT_LOG_DIRS="${PROJECT_DIR} ${INSTANCE_DIR}"
 
+  # after a failed step, every later step is reported as SKIP
   local rc=0
-  assert_step 1 "generate the project and setup.sh --install" ok "${STEPS_DIR}/1-generate.log" step_generate &&
-  assert_step 2 "fixture v1: init build and apply --init on empty schemas" ok "${STEPS_DIR}/2-v1-init.log" step_v1 &&
-  assert_step 3 "fixture v2: patch build and apply --patch" ok "${STEPS_DIR}/3-v2-patch.log" step_v2 &&
-  assert_step 4 "apply --init without CLEAR_SCHEMA_ON_INIT must fail with ORA-00955" "fail:ORA-00955" \
-    "${STEPS_DIR}/4-init-without-clearing.log" step_init_without_clearing &&
-  assert_step 5 "apply --init with CLEAR_SCHEMA_ON_INIT=YES" ok "${STEPS_DIR}/5-init-with-clearing.log" step_init_with_clearing || rc=1
-
-  if [[ ${rc} -eq 0 && ${C_RELEASE} == "YES" ]]; then
-    assert_step 6 "release.sh develop -> master" ok "${STEPS_DIR}/6-release.log" step_release || rc=1
+  assert_next 1 "generate the project and setup.sh --install" ok "${STEPS_DIR}/1-generate.log" step_generate || rc=1
+  assert_next 2 "fixture v1: init build and apply --init on empty schemas" ok "${STEPS_DIR}/2-v1-init.log" step_init || rc=1
+  assert_next 3 "fixture v2: patch build and apply --patch" ok "${STEPS_DIR}/3-v2-patch.log" step_patch || rc=1
+  assert_next 4 "apply --init without CLEAR_SCHEMA_ON_INIT must fail with ORA-00955" "fail:ORA-00955" \
+    "${STEPS_DIR}/4-init-without-clearing.log" step_init_without_clearing || rc=1
+  assert_next 5 "apply --init with CLEAR_SCHEMA_ON_INIT=YES" ok "${STEPS_DIR}/5-init-with-clearing.log" step_init_with_clearing || rc=1
+  if [[ ${CASE_RELEASE} == "YES" ]]; then
+    assert_next 6 "release.sh develop -> master" ok "${STEPS_DIR}/6-release.log" step_release || rc=1
   fi
 
   echo "--- ${CASE}: ${ASSERT_RESULTS[*]}"
