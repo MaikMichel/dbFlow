@@ -45,7 +45,7 @@ alone takes about 2.5 GB. The DB needs about a minute to become healthy.
 
 | File | Purpose |
 |---|---|
-| `compose.yml` | services `db`, `ords`, `runner` from the pinned image set; profile `cdn` adds nginx (its config comes with #67) |
+| `compose.yml` | services `db`, `ords`, `runner` from the pinned image set; the nginx service (profile `cdn`) comes with #67 |
 | `cases/<case>.env` | one file per test case, plain `KEY=value` lines: `PROJECT`, `PROJECT_MODE`, `CONN_MODE`, `SQLCLI` (REST: `REST_AUTH`, for #71), `DB_APP_USER`, `SCHEMAS` (the fixture's data,logic,app schema folders, or one for all three), `WORKSPACE`, `APP_ID` (the target id of the fixture's app, written to `APP_ID_MAP`), `SMOKE`, `RELEASE` |
 | `run.sh` | starts the containers, runs the selected cases one after the other, prints a summary |
 | `lib/case.sh` | the steps of one case, run in the runner |
