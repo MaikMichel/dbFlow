@@ -2,7 +2,8 @@
 # Unit tests for the argument handling of the Docker test harness (#70):
 # which test cases `tests/run.sh <case> | --smoke | --all | <list>` selects,
 # checked through `--list`, which prints the selection and starts nothing.
-# Also checks the case files themselves (tests/cases/*.env).
+# Also checks the case files themselves (tests/cases/*.env) and, with stubbed
+# docker/docker-compose commands, when a run reuses or removes the containers.
 # No database and no Docker needed.
 #
 #   bash tests/unit/harness_run.test.sh
@@ -137,6 +138,121 @@ assert_eq "every case has its own APP_ID" "" "${app_ids}"
 
 assert_eq "only single-sqlnet-sqlplus runs release.sh" "single-sqlnet-sqlplus" \
   "$(grep -l '^RELEASE=YES' "${CASES_DIR}"/*.env | xargs -n 1 basename | sed 's/\.env$//')"
+
+#########################################
+# reusing the containers (stubbed docker and docker-compose)
+#########################################
+
+STUB_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/harness_run.XXXXXX")"
+trap 'rm -rf "${STUB_ROOT}"' EXIT
+
+# a fake compose: containers in $STUB_STATE/existing, running ones in
+# $STUB_STATE/running, every call logged to $STUB_STATE/calls. COMPOSE_FLAVOUR
+# v1 rejects `ps --status` like docker-compose 1.x does.
+mkdir -p "${STUB_ROOT}/bin"
+cat > "${STUB_ROOT}/bin/fake-compose" <<'STUB'
+#!/usr/bin/env bash
+state="${STUB_STATE}"
+echo "compose $*" >> "${state}/calls"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --project-name|--env-file|--file) shift 2 ;;
+    *) break ;;
+  esac
+done
+cmd=$1; shift
+case "${cmd}" in
+  ps)
+    if [[ "$*" == *"--status"* && "${COMPOSE_FLAVOUR}" == "v1" ]]; then
+      echo "ps: unknown option --status" >&2; exit 1
+    fi
+    if [[ "$1" == "-q" ]]; then
+      grep -qx "$2" "${state}/existing" && echo "cid-$2"
+      exit 0
+    fi
+    [[ "$*" == *"--services"* ]] && cat "${state}/running"
+    exit 0
+    ;;
+  up)
+    for svc in "$@"; do
+      [[ "${svc}" == -* ]] && continue
+      grep -qx "${svc}" "${state}/existing" || echo "${svc}" >> "${state}/existing"
+      grep -qx "${svc}" "${state}/running" || echo "${svc}" >> "${state}/running"
+    done
+    ;;
+  down) : > "${state}/running"; : > "${state}/existing" ;;
+esac
+exit 0
+STUB
+cat > "${STUB_ROOT}/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+state="${STUB_STATE}"
+case "$1" in
+  compose)
+    [[ "${COMPOSE_FLAVOUR}" == "v1" ]] && exit 1
+    shift
+    [[ "$1" == "version" ]] && exit 0
+    exec fake-compose "$@"
+    ;;
+  inspect)
+    format=$3; svc=${4#cid-}
+    case "${format}" in
+      *Health*) grep -qx "${svc}" "${state}/running" && echo healthy || echo unhealthy ;;
+      *Running*) grep -qx "${svc}" "${state}/running" && echo true || echo false ;;
+    esac
+    ;;
+esac
+exit 0
+STUB
+cp "${STUB_ROOT}/bin/fake-compose" "${STUB_ROOT}/bin/docker-compose"
+chmod +x "${STUB_ROOT}/bin/"*
+
+# stub_run <flavour> <existing> <running> [env...] : runs one case through
+# run.sh against the stubs; sets $calls (the compose calls) and $rc
+stub_run() {
+  local flavour=$1 existing=$2 running=$3
+  shift 3
+  STUB_STATE="${STUB_ROOT}/state"
+  rm -rf "${STUB_STATE}"
+  mkdir -p "${STUB_STATE}"
+  # shellcheck disable=SC2086 # lists of service names
+  printf '%s\n' ${existing} > "${STUB_STATE}/existing"
+  printf '%s\n' ${running} > "${STUB_STATE}/running"
+  : > "${STUB_STATE}/calls"
+  env PATH="${STUB_ROOT}/bin:${PATH}" STUB_STATE="${STUB_STATE}" COMPOSE_FLAVOUR="${flavour}" \
+    HARNESS_OUT="${STUB_ROOT}/out" HARNESS_KEEP= DB_TIMEOUT=5 "$@" \
+    bash "${RUN}" single-sqlnet-sql > "${STUB_ROOT}/run.log" 2>&1
+  rc=$?
+  calls="$(sed 's/ --project-name [^ ]* --env-file [^ ]* --file [^ ]*//' "${STUB_STATE}/calls")"
+}
+
+# assert_call <name> <yes|no> <pattern> : whether a compose call matches
+assert_call() {
+  local name=$1 want=$2 pattern=$3 got=no
+  grep -Eq "${pattern}" <<< "${calls}" && got=yes
+  assert_eq "${name}" "${want}" "${got}"
+}
+
+for flavour in v1 v2; do
+  stub_run "${flavour}" "db runner ords" "db runner ords"
+  assert_eq "${flavour}: a run on a running stack passes" "0" "${rc}"
+  assert_call "${flavour}: a stack that ran before the run is kept" no '^compose down'
+
+  stub_run "${flavour}" "db runner ords" "db ords"
+  assert_eq "${flavour}: a run with a stopped runner passes" "0" "${rc}"
+  assert_call "${flavour}: a stopped runner is started" yes '^compose up -d .*runner'
+  assert_call "${flavour}: a running db is not started again" no '^compose up -d .*db'
+  assert_call "${flavour}: with db running before the run, the stack is kept" no '^compose down'
+
+  stub_run "${flavour}" "" ""
+  assert_eq "${flavour}: a run on no stack passes" "0" "${rc}"
+  assert_call "${flavour}: db and runner are started" yes '^compose up -d db runner'
+  assert_call "${flavour}: a stack this run started is removed" yes '^compose down --volumes'
+
+  stub_run "${flavour}" "db runner ords" ""
+  assert_call "${flavour}: a stopped db is started" yes '^compose up -d db'
+  assert_call "${flavour}: a stack whose db was stopped is removed" yes '^compose down --volumes'
+done
 
 #########################################
 echo

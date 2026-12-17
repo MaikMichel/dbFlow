@@ -96,19 +96,35 @@ find_compose() {
 
 log() { echo "### $(date +%H:%M:%S) $*"; }
 
-# starts db, runner and ords unless they run already; waits for the DB
+# service_running <service> : whether its container runs; works with
+# docker compose and docker-compose 1.x (which has no `ps --status`)
+service_running() {
+  local container
+  container="$(compose ps -q "$1" 2>/dev/null | head -n 1)"
+  [[ -n "${container}" && "$(docker inspect -f '{{.State.Running}}' "${container}" 2>/dev/null)" == "true" ]]
+}
+
+# starts db, runner and ords unless they run already; waits for the DB.
+# The run owns (and stop_stack removes) the stack only when db was not running.
 start_stack() {
-  local running health=""
-  running="$(compose ps --status running --services 2>/dev/null | tr '\n' ' ')"
-  if [[ " ${running} " == *" db "* && " ${running} " == *" runner "* ]]; then
-    log "Reusing the running containers of ${HARNESS_PROJECT}"
+  local health="" svc missing=""
+  for svc in db runner; do
+    service_running "${svc}" || missing="${missing:+${missing} }${svc}"
+  done
+  if service_running db; then
     STARTED_STACK=NO
   else
     STARTED_STACK=YES
   fi
 
-  log "Starting db and runner (${IMAGE_PREFIX:-ghcr.io/maikmichel/dbflow-test-}*:$(sed -n 's/^TEST_IMAGES_TAG=//p' "${TESTS_DIR}/versions.env"))"
-  compose up -d db runner || return 1
+  if [[ -z "${missing}" ]]; then
+    log "Reusing the running containers of ${HARNESS_PROJECT}"
+  else
+    [[ ${STARTED_STACK} == "NO" ]] && log "Reusing the running db of ${HARNESS_PROJECT}"
+    log "Starting ${missing} (${IMAGE_PREFIX:-ghcr.io/maikmichel/dbflow-test-}*:$(sed -n 's/^TEST_IMAGES_TAG=//p' "${TESTS_DIR}/versions.env"))"
+    # shellcheck disable=SC2086 # missing is a list of service names
+    compose up -d ${missing} || return 1
+  fi
 
   log "Waiting for the DB health check"
   local container
