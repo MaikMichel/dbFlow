@@ -1622,6 +1622,13 @@ function install_db_schemas() {
 
   cd ..
 
+  # an init artifact holds an install file for every schema it builds: none
+  # at all means there was nothing to deploy (#107). A patch may hold none.
+  if [[ ${mode} == "init" ]] && [[ ${AT_LEAST_ON_INSTALLFILE_STARTED} != "YES" ]]; then
+    timelog "No schema install file ${mode}_<schema>_${version}.sql found for schemas (${DBFOLDERS[*]})" "${failure}"
+    manage_result "failure"
+  fi
+
 
   # execute all files in global post path
   execute_global_hook_scripts "db/.hooks/post"

@@ -17,6 +17,7 @@ bash tests/unit/rewrite_file.test.sh
 bash tests/unit/rest_file_end_marker.test.sh
 bash tests/unit/harness_assert.test.sh
 bash tests/unit/harness_run.test.sh
+bash tests/unit/flex_schemas.test.sh
 ```
 
 ## Docker test harness

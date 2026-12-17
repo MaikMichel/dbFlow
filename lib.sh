@@ -124,7 +124,9 @@ function is_from_environment() {
 
 # load_project_env [dir]
 # Loads the project settings from <dir> (default .): build.env, then apply.env
-# with the environment overrides. A missing file is skipped.
+# with the environment overrides. A missing file is skipped. Then the schemas
+# and their folders below db/ of the current directory are determined again:
+# they depend on PROJECT_MODE and the *_SCHEMA settings from build.env.
 function load_project_env() {
   local dir=${1:-.}
 
@@ -135,6 +137,8 @@ function load_project_env() {
   if [[ -e ${dir}/apply.env ]]; then
     source_apply_env "${dir}/apply.env"
   fi
+
+  define_folders_and_schemas
 }
 
 # source_build_env <file>
