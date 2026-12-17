@@ -15,6 +15,7 @@ bash tests/unit/generate_without_wizard.test.sh
 bash tests/unit/portability.test.sh
 bash tests/unit/rewrite_file.test.sh
 bash tests/unit/rest_file_end_marker.test.sh
+bash tests/unit/keep_apply_values.test.sh
 ```
 
 ## Test images
