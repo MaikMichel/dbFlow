@@ -720,17 +720,17 @@ function wizard() {
     read -r -p "$(printf "Enter username of admin user (${BUNLINE}admin${NC}, ${BUNLINE}sys${NC}, ...) [${BGRAY}${local_db_admin_user}${NC}]: ")" wiz_db_admin_user
     wiz_db_admin_user=${wiz_db_admin_user:-"${local_db_admin_user}"}
 
-    wizard_ask4pwd "$(printf "Enter password for ${BUNLINE}${wiz_db_admin_user}${NC} [${BGRAY}leave blank and you will be asked for${NC}]: ")"
+    wizard_ask4pwd "$(printf "Enter password for ${BUNLINE}${wiz_db_admin_user}${NC} [${BGRAY}$(password_hint DB_ADMIN_PWD DB_ADMIN_USER "${wiz_db_admin_user}")${NC}]: ")"
     if [[ ${pass} != "" ]]; then
       wiz_db_admin_pwd=`echo "${pass}"`
     fi
 
     if [[ $(toLowerCase "${wiz_project_mode}") != "s" ]]; then
       wiz_db_app_user=${DB_APP_USER-"${wiz_project_name}_depl"}
-      wizard_ask4pwd "$(printf "Enter password for deployment_user (proxyuser: ${BUNLINE}${wiz_db_app_user}${NC}) [${BGRAY}leave blank and you will be asked for${NC}]: ")"
+      wizard_ask4pwd "$(printf "Enter password for deployment_user (proxyuser: ${BUNLINE}${wiz_db_app_user}${NC}) [${BGRAY}$(password_hint DB_APP_PWD DB_APP_USER "${wiz_db_app_user}")${NC}]: ")"
     else
       wiz_db_app_user=${DB_APP_USER-"${wiz_project_name}"}
-      wizard_ask4pwd "$(printf "Enter password for user ${BUNLINE}${wiz_db_app_user}${NC} [${BGRAY}leave blank and you will be asked for${NC}]: ")"
+      wizard_ask4pwd "$(printf "Enter password for user ${BUNLINE}${wiz_db_app_user}${NC} [${BGRAY}$(password_hint DB_APP_PWD DB_APP_USER "${wiz_db_app_user}")${NC}]: ")"
     fi
     if [[ ${pass} != "" ]]; then
       wiz_db_app_pwd=`echo "${pass}"`
@@ -919,6 +919,51 @@ function previous_apply_value() {
   )
 }
 
+# stored_password_line <pwd_name> <user_name> <user> [<file>]
+# Prints the line of the stored password <pwd_name> in the previous apply.env
+# (default ./apply.env), exactly as it is (already encoded), when it has a
+# value and <user_name> there is <user> (ignoring case, like Oracle does for
+# unquoted names). Prints nothing otherwise: the password belongs to another
+# user or there is none. A password from the environment is never printed.
+function stored_password_line() {
+  local pwd_name=$1 user_name=$2 user=$3 file=${4:-./apply.env}
+  local previous_user line
+
+  [[ -f ${file} ]] || return 0
+  [[ -n $(previous_apply_value "${pwd_name}" "${file}") ]] || return 0
+  previous_user=$(previous_apply_value "${user_name}" "${file}")
+  [[ $(toLowerCase "${previous_user}") == $(toLowerCase "${user}") ]] || return 0
+
+  # the last assignment wins when apply.env is sourced
+  line=$(grep -E "^[[:space:]]*(export[[:space:]]+)?${pwd_name}=" "${file}" | tail -n 1) || true
+  echo "${line}"
+}
+
+# password_hint <pwd_name> <user_name> <user>
+# The hint of the wizard's password question for <user>.
+function password_hint() {
+  if [[ -n $(stored_password_line "$1" "$2" "$3") ]]; then
+    echo "leave blank to keep the stored password"
+  else
+    echo "leave blank and you will be asked for"
+  fi
+}
+
+# write_password <pwd_name> <user_name> <user> <new_password>
+# Prints the line of <pwd_name>: the new password encoded when one is given,
+# else the stored password of <user>, else an empty assignment.
+function write_password() {
+  local pwd_name=$1 user_name=$2 user=$3 new_pwd=$4 line
+
+  if [[ -n ${new_pwd} ]]; then
+    echo "${pwd_name}=\"!$(encode_pwd "${new_pwd}")\""
+    return 0
+  fi
+
+  line=$(stored_password_line "${pwd_name}" "${user_name}" "${user}")
+  echo "${line:-${pwd_name}=}"
+}
+
 # kept_apply_lines [<file>]
 # Prints, exactly as they are, the lines of the previous apply.env (default
 # ./apply.env) that assign a variable write_apply does not write itself, such
@@ -947,7 +992,7 @@ function kept_apply_lines() {
 # a secret: it comes from wiz_rest_client_token or the previous apply.env only.
 function write_apply() {
   local effective_conn_mode=${1:-}
-  local effective_app_id_map kept_lines client_token
+  local effective_app_id_map kept_lines client_token app_pwd_line admin_pwd_line
 
   if [[ -z ${effective_conn_mode} ]]; then
     effective_conn_mode=$(normalize_conn_mode "${wiz_conn_mode:-${CONN_MODE:-SQLNET}}")
@@ -959,6 +1004,8 @@ function write_apply() {
   # a secret: the given one, else the one from the previous apply.env, never
   # one from the environment (docs/adr/0002)
   client_token=${wiz_rest_client_token:-$(previous_apply_value REST_CLIENT_TOKEN ./apply.env)}
+  app_pwd_line=$(write_password DB_APP_PWD DB_APP_USER "${wiz_db_app_user:-}" "${wiz_db_app_pwd:-}")
+  admin_pwd_line=$(write_password DB_ADMIN_PWD DB_ADMIN_USER "${wiz_db_admin_user:-}" "${wiz_db_admin_pwd:-}")
 
   # apply.env
   {
@@ -997,21 +1044,11 @@ function write_apply() {
       echo ""
       echo "# Deployment User"
       echo "DB_APP_USER=${wiz_db_app_user}"
-      if [[ ${wiz_db_app_pwd} != "" ]]; then
-        wiz_db_app_pwd=$(encode_pwd "${wiz_db_app_pwd}")
-        echo "DB_APP_PWD=\"!${wiz_db_app_pwd}\""
-      else
-        echo "DB_APP_PWD="
-      fi
+      echo "${app_pwd_line}"
       echo ""
       echo "# SYS/ADMIN Pass"
       echo "DB_ADMIN_USER=${wiz_db_admin_user}"
-      if [[ ${wiz_db_admin_pwd} != "" ]]; then
-        wiz_db_admin_pwd=$(encode_pwd "${wiz_db_admin_pwd}")
-        echo "DB_ADMIN_PWD=\"!${wiz_db_admin_pwd}\""
-      else
-        echo "DB_ADMIN_PWD="
-      fi
+      echo "${admin_pwd_line}"
       echo ""
     fi
 

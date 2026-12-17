@@ -15,4 +15,4 @@ Every variable that exists in the environment when a dbFlow script starts wins o
 
 ## Amendment (2026-12-18)
 
-Generating `apply.env` with `setup.sh` is not a run: there a value from the environment is the default for its variable and is written to the new file (#110). Secrets are the exception: a password or the client token from the environment is never written; the value from the previous `apply.env` is kept, or one given through a `wiz_*` variable is written.
+Generating `apply.env` with `setup.sh` is not a run: there a value from the environment is the default for its variable and is written to the new file (#110). Secrets are the exception: a password or the client token from the environment is never written; the value from the previous `apply.env` is kept, or one given through a `wiz_*` variable is written (#110 review, #112).

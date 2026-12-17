@@ -114,8 +114,8 @@ You will be asked the following questions when creating the project:
 | What is the schema the changelog is processed with [schema_name] | If you want changelogs to be displayed within your application, you can specify the target schema here, with which the corresponding TemplateCode should be executed. ( see: [changelog]) |
 | Enter database connections [localhost:1521/freepdb1] | Place your connection string like: host:port/service |
 | Enter username of admin user (admin, sys, ...) [sys] | This user is responsible for all scripts inside `db/_setup` folder |
-| Enter password for sys [leave blank and you will be asked for] | Nothing more to clarify. Password is written to apply.env which is mentioned in .gitignore. (Keep in mind that passwords are saved obfuscated) |
-| Enter password for deployment_user (proxyuser: ?_depl) [leave blank and you will be asked for] | Nothing more to clarify. Password is written to apply.env which is mentioned in .gitignore. (Keep in mind that passwords are saved obfuscated) |
+| Enter password for sys [leave blank and you will be asked for] | Nothing more to clarify. Password is written to apply.env which is mentioned in .gitignore. Passwords are saved base64 encoded, which is not encryption. When `apply.env` already has a stored password for this user, a blank answer keeps it. |
+| Enter password for deployment_user (proxyuser: ?_depl) [leave blank and you will be asked for] | Nothing more to clarify. Password is written to apply.env which is mentioned in .gitignore. Passwords are saved base64 encoded, which is not encryption. When `apply.env` already has a stored password for this user, a blank answer keeps it. |
 | Enter path to depot [_depot] | This is a relative path which points to the depot (artifactory) and is also mentioned in .gitignore (see: [depot])|
 | Enter stage of this configuration mapped to branch (develop, test, master) [develop] | When importing the deployment, this setting assigns the database connection to the source branch |
 | Do you wish to generate and install default tooling? (Logger, utPLSQL, teplsql, tapi) [Y] | Here you activate the initial installation of the different components/dependencies. These are placed in the `db/_setup/features` folder. There you can also place other features by yourself. If you don't need certain components, you can delete the corresponding file from the features folder (before running the actual installation)..
@@ -168,9 +168,9 @@ The `wiz_*` variables are the public interface for generating a project non-inte
 | `wiz_rest_modules` | Comma separated REST modules, creates `rest/modules/<module>` | none | SINGLE, MULTI, not with `--envonly` |
 | `wiz_db_tns` | Connection `host:port/service`, `DB_TNS` | **required** | SQLNET |
 | `wiz_db_admin_user` | Admin user for the scripts in `db/_setup` (`sys`, `admin`, ...), `DB_ADMIN_USER` | **required** | SQLNET |
-| `wiz_db_admin_pwd` | Password of the admin user, written obfuscated, `DB_ADMIN_PWD` | none: asked for when needed | SQLNET |
+| `wiz_db_admin_pwd` | Password of the admin user, written as a stored password, `DB_ADMIN_PWD`. Unset or empty keeps the stored password of an unchanged `DB_ADMIN_USER` | the stored password, else none: asked for when needed | SQLNET |
 | `wiz_db_app_user` | Deployment user, `DB_APP_USER`. SINGLE: the schema user itself, MULTI/FLEX: the proxy user (the wizard uses `<project_name>_depl`) | **required** | SQLNET |
-| `wiz_db_app_pwd` | Password of the deployment user, written obfuscated, `DB_APP_PWD` | none: asked for when needed | SQLNET |
+| `wiz_db_app_pwd` | Password of the deployment user, written as a stored password, `DB_APP_PWD`. Unset or empty keeps the stored password of an unchanged `DB_APP_USER` | the stored password, else none: asked for when needed | SQLNET |
 | `wiz_rest_sql_url` | `REST_SQL_URL`, e.g. `https://host/ords/<prefix>/<workspace>/dbflow/deploy` | **required** | REST |
 | `wiz_rest_app_schema` | Target app schema, `REST_APP_SCHEMA` | **required** | REST |
 | `wiz_rest_workspace` | Target workspace, `REST_WORKSPACE` | **required** | REST |
@@ -225,6 +225,8 @@ $ git clone --recursive https://path-to-your-db-flow-project-where-dbFlow-is-alr
 #### Running it again
 
 Running `--apply` (with or without `--wizard`) again in a project that already has an `apply.env` asks the same questions, with the current values as defaults. Values the wizard does not ask for are kept: `APP_OFFSET`, `TEAMS_WEBHOOK_URL`, `VAR_LIST`, and in REST mode `REST_PROXY` and `REST_CLIENT_TOKEN`. A value set in the environment wins over the one in `apply.env` (see [Environment overrides apply.env](deployment.md#environment-overrides-applyenv)) and is written to the new file, except a secret: `REST_CLIENT_TOKEN` is only written from `wiz_rest_client_token` or the previous `apply.env`, never from the environment. Variables older dbFlow versions wrote and nothing reads any more (`REST_APP_ID_MAP`, `DO_NOT_CLEAR_SCHEMA_ON_INIT`, `DB_PASSWORD`, `DB_ADMINUSER`, `USE_PROXY`, `APEX_USER`) are dropped. A value is kept for the connection mode chosen: switching from `REST` to `SQLNET` leaves out the `REST_*` lines, the client token included.
+
+Stored passwords (`DB_APP_PWD`, `DB_ADMIN_PWD`) are kept too, exactly as they are in the file, as long as their user (`DB_APP_USER`, `DB_ADMIN_USER`) stays the same; the case of the user name does not matter. A blank answer to the password question keeps the stored password (the question then says `leave blank to keep the stored password`), and so does a `wiz_db_app_pwd` / `wiz_db_admin_pwd` that is unset or empty. A new password replaces it. To remove a stored password, set `DB_APP_PWD=` in `apply.env` by hand. A password from the environment is never written to `apply.env`, also not here; give it as `wiz_db_app_pwd` to have it written. Switching to `REST` drops both passwords.
 
 Variables you added to `apply.env` yourself, for example the ones `VAR_LIST` hands to the hooks, are kept too. They are copied exactly as they are in the file, under `# Kept from the previous apply.env` at the end, even when the environment holds another value. Only assignments on a single line (`NAME=value` or `export NAME=value`) are kept. Values spanning several lines, other shell code and your own comment lines are not.
 
