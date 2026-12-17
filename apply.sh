@@ -1316,12 +1316,15 @@ function extract_patchfile() {
     tar -zxf "${install_target_file}"
 
 
-    if [[ -e ./build.env ]]; then
-      source ./build.env
+    # the artifact brings the build.env it was built with: load it, then
+    # apply.env with the environment overrides again, as at start, so apply.env
+    # and the environment still win over build.env (docs/adr/0002). This also
+    # determines the schemas again, from the db/ folders just extracted.
+    load_project_env
+    # apply.env was sourced again: decode its passwords again
+    if [[ -e ./apply.env ]]; then
+      validate_passes
     fi
-
-    # maybe something changed during the release
-    define_folders_and_schemas
   else
     timelog "artifact will not be extracted from depot"
   fi
@@ -1561,22 +1564,24 @@ function clear_db_schemas_on_init() {
   fi
 }
 
-# build.sh writes init_<schema>_<version>.sql for every schema folder it puts
-# into an init artifact. A folder db/<schema> in the artifact without it means
-# the build missed the schema (#107): stop before anything changes the target.
-# An artifact without db/<schema> (APEX/REST only, --onefile) is fine. Looks
-# at the artifact, not the working dir, which may be a checkout with db/.
-function validate_init_install_files() {
-  [[ ${mode} == "init" ]] || return 0
+# build.sh writes <mode>_<schema>_<version>.sql for every schema folder it
+# puts into an artifact, init or patch. A folder db/<schema> in the artifact
+# without it means the build missed the schema (#107): stop before anything
+# changes the target. An artifact without db/<schema> (APEX/REST only, a patch
+# without db changes, --onefile) is fine. Looks at the artifact, not the
+# working dir, which may be a checkout with db/.
+function validate_schema_install_files() {
   [[ ${must_extract} == "TRUE" ]] || return 0
 
-  local entries schema db_install_file missing=()
+  local entries folders schema db_install_file missing=()
   entries=$(tar -tzf "${install_target_file}" | sed 's:^\./::')
+  # db/<folder> of every entry below db/, compared as text, not as a pattern
+  folders=$( (grep '^db/[^/]*/' <<< "${entries}" || true) | cut -d/ -f1-2)
 
   for schema in "${DBFOLDERS[@]}"
   do
     db_install_file="db/${schema}/${mode}_${schema}_${version}.sql"
-    if grep -q "^db/${schema}/" <<< "${entries}" && ! grep -qx "${db_install_file}" <<< "${entries}"; then
+    if grep -qxF "db/${schema}" <<< "${folders}" && ! grep -qxF "${db_install_file}" <<< "${entries}"; then
       missing+=("${db_install_file}")
     fi
   done
@@ -2476,7 +2481,7 @@ print_info
 [[ ${stepwise_option} == "NO" ]] || ask_step "Validate deplyoment file"
 # preparation and validation
 extract_patchfile
-validate_init_install_files
+validate_schema_install_files
 validate_dbflow_version
 read_db_pass
 validate_connections
