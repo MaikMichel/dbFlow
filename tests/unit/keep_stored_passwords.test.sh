@@ -67,7 +67,8 @@ new_project() {
 hint() {
   (cd "$1" && env -i PATH="${PATH}" HOME="${HOME}" bash -c '
     source .dbFlow/lib.sh
-    eval "$(sed -n -e "/^function previous_apply_value()/,/^}/p" \
+    eval "$(sed -n -e "/^function env_assignment()/,/^}/p" \
+                   -e "/^function previous_apply_value()/,/^}/p" \
                    -e "/^function stored_password_line()/,/^}/p" \
                    -e "/^function password_hint()/,/^}/p" .dbFlow/setup.sh)"
     password_hint "$@"' _ "$2" "$3" "$4")
@@ -118,6 +119,18 @@ run_setup "${project}" wiz_db_app_pwd=new_secret "${COMMON[@]}" "${SQLNET[@]}" -
 assert_eq "given wiz_db_app_pwd replaces the stored one" "DB_APP_PWD=$(encoded new_secret)" \
   "$(line_of "${project}/apply.env" DB_APP_PWD)"
 assert_eq "given wiz_db_app_pwd: DB_ADMIN_PWD is kept" "${ADMIN_LINE}" "$(line_of "${project}/apply.env" DB_ADMIN_PWD)"
+
+project="$(new_project "${STORED[@]}")"
+cat >> "${project}/apply.env" <<'EOF'
+if [[ ${STAGE} == prod ]]; then
+  DB_APP_PWD="!cHJvZAo="
+fi
+EOF
+run_setup "${project}" "${COMMON[@]}" "${SQLNET[@]}" -- -a -w
+assert_eq "a password inside an if block is not copied out of it" "${APP_LINE}" \
+  "$(line_of "${project}/apply.env" DB_APP_PWD)"
+assert_eq "a password inside an if block: no indented line left" "" \
+  "$(grep -E '^[[:space:]]+DB_APP_PWD=' "${project}/apply.env")"
 
 #########################################
 # the environment

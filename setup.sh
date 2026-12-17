@@ -920,23 +920,24 @@ function previous_apply_value() {
 }
 
 # stored_password_line <pwd_name> <user_name> <user> [<file>]
-# Prints the line of the stored password <pwd_name> in the previous apply.env
-# (default ./apply.env), exactly as it is (already encoded), when it has a
-# value and <user_name> there is <user> (ignoring case, like Oracle does for
-# unquoted names). Prints nothing otherwise: the password belongs to another
-# user or there is none. A password from the environment is never printed.
+# Prints an assignment of the stored password <pwd_name> with the value it has
+# in the previous apply.env (default ./apply.env), still encoded, when it has
+# a value and <user_name> there is <user> (ignoring case, like Oracle does for
+# unquoted names). The value is the one sourcing the file gives, so a line
+# inside an if block or a heredoc is never copied out of it. Prints nothing
+# otherwise: the password belongs to another user or there is none. A password
+# from the environment is never printed.
 function stored_password_line() {
   local pwd_name=$1 user_name=$2 user=$3 file=${4:-./apply.env}
-  local previous_user line
+  local previous_pwd previous_user
 
   [[ -f ${file} ]] || return 0
-  [[ -n $(previous_apply_value "${pwd_name}" "${file}") ]] || return 0
+  previous_pwd=$(previous_apply_value "${pwd_name}" "${file}")
+  [[ -n ${previous_pwd} ]] || return 0
   previous_user=$(previous_apply_value "${user_name}" "${file}")
   [[ $(toLowerCase "${previous_user}") == $(toLowerCase "${user}") ]] || return 0
 
-  # the last assignment wins when apply.env is sourced
-  line=$(grep -E "^[[:space:]]*(export[[:space:]]+)?${pwd_name}=" "${file}" | tail -n 1) || true
-  echo "${line}"
+  env_assignment "${pwd_name}" "${previous_pwd}"
 }
 
 # password_hint <pwd_name> <user_name> <user>
