@@ -41,9 +41,5 @@ services:
       - ..:/dbflow
       - ${HARNESS_OUT:-./out}:/out
 
-  # REST token-only cases go through nginx; its config comes with #67
-  nginx:
-    image: nginx:${NGINX_TAG:-stable}
-    profiles: ["cdn"]
-    depends_on:
-      - ords
+  # The REST token-only cases go through an nginx service under the compose
+  # profile `cdn`. It comes with #67, its image pinned in versions.env.
