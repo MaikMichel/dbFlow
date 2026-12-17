@@ -18,6 +18,12 @@
 #   or "FAIL - step <id>: <title>" with the reason, appends "ok:<id>:<title>" or
 #   "FAIL:<id>:<title>" to ASSERT_RESULTS and returns 0 (pass) or 1 (fail).
 #
+#   assert_next <id> <title> <expect> <step-log> <command> [<arg>...]
+#     the next step of a case: assert_step, unless an earlier step recorded in
+#     ASSERT_RESULTS failed. Then the command does not run, the step prints
+#     "SKIP - step <id>: <title>: an earlier step failed", appends
+#     "SKIP:<id>:<title>" and returns 1. Empty ASSERT_RESULTS for a new case.
+#
 # Environment:
 #   ASSERT_LOG_DIRS  space-separated folders whose *.log files written during
 #                    the step are scanned too (the dbFlow logs)
@@ -100,4 +106,18 @@ assert_step() {
     tail -n 20 "${step_log}" | sed 's/^/       | /'
   fi
   return 1
+}
+
+assert_next() {
+  local id=$1 title=$2 result
+  for result in ${ASSERT_RESULTS[@]+"${ASSERT_RESULTS[@]}"}; do
+    case "${result}" in
+      FAIL:*|SKIP:*)
+        ASSERT_RESULTS+=( "SKIP:${id}:${title}" )
+        echo "SKIP - step ${id}: ${title}: an earlier step failed"
+        return 1
+        ;;
+    esac
+  done
+  assert_step "$@"
 }

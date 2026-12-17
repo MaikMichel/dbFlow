@@ -34,9 +34,12 @@ list() {
   rc=$?
 }
 
-# value of KEY in a case file
-case_value() {
-  sed -n "s/^$2=//p" "${CASES_DIR}/$1.env" | head -n 1
+# shellcheck source=../lib/common.sh
+source "${DBFLOW_DIR}/tests/lib/common.sh"
+
+# value of KEY in a test case's file
+value() {
+  case_value "${CASES_DIR}/$1.env" "$2"
 }
 
 ALL_CASES="flex-sqlnet-sql
@@ -110,21 +113,35 @@ assert_eq "more than one argument exits 2 (use a comma-separated list)" "2" "${r
 #########################################
 
 projects=()
+workspaces=()
 for file in "${CASES_DIR}"/*.env; do
   name="$(basename "${file}" .env)"
   bad="$(grep -Ev -e '^#' -e '^$' -e '^[A-Z_]+=[^ "'"'"']*$' "${file}" 2>&1)"
   assert_eq "${name}: plain KEY=value lines only" "" "${bad}"
-  for key in PROJECT PROJECT_MODE CONN_MODE SQLCLI DB_APP_USER WORKSPACE APP_ID SMOKE; do
-    [[ -n "$(case_value "${name}" "${key}")" ]] || fail "${name}: sets ${key}"
+  for key in PROJECT PROJECT_MODE CONN_MODE SQLCLI DB_APP_USER SCHEMAS WORKSPACE APP_ID SMOKE; do
+    [[ -n "$(value "${name}" "${key}")" ]] || fail "${name}: sets ${key}"
   done
-  projects+=( "$(case_value "${name}" PROJECT)" )
+  project="$(value "${name}" PROJECT)"
+  projects+=( "${project}" )
+  workspaces+=( "$(value "${name}" WORKSPACE)" )
 
-  mode="$(case_value "${name}" PROJECT_MODE)"
-  conn="$(case_value "${name}" CONN_MODE)"
-  cli="$(case_value "${name}" SQLCLI)"
+  mode="$(value "${name}" PROJECT_MODE)"
+  conn="$(value "${name}" CONN_MODE)"
+  cli="$(value "${name}" SQLCLI)"
+  schemas="$(value "${name}" SCHEMAS)"
+  # SINGLE and MULTI: dbFlow names the schema folders and the workspace after
+  # the project, so the case must expect those; FLEX: the harness creates them
+  case "${mode}" in
+    SINGLE) assert_eq "${name}: SINGLE has the one schema folder <PROJECT>" "${project}" "${schemas}" ;;
+    MULTI)  assert_eq "${name}: MULTI has the schema folders <PROJECT>_data,_logic,_app" \
+              "${project}_data,${project}_logic,${project}_app" "${schemas}" ;;
+  esac
+  if [[ ${mode} != "FLEX" ]]; then
+    assert_eq "${name}: ${mode} has the workspace <PROJECT>" "${project}" "$(value "${name}" WORKSPACE)"
+  fi
   expected_name="$(echo "${mode}" | tr '[:upper:]' '[:lower:]')-$(echo "${conn}" | tr '[:upper:]' '[:lower:]')"
   if [[ ${conn} == "REST" ]]; then
-    expected_name+="-$(case_value "${name}" REST_AUTH)"
+    expected_name+="-$(value "${name}" REST_AUTH)"
   else
     expected_name+="-${cli}"
   fi
@@ -132,6 +149,8 @@ for file in "${CASES_DIR}"/*.env; do
 done
 dupes="$(printf '%s\n' "${projects[@]}" | sort | uniq -d)"
 assert_eq "every case has its own project name" "" "${dupes}"
+dupes="$(printf '%s\n' "${workspaces[@]}" | sort | uniq -d)"
+assert_eq "every case has its own workspace" "" "${dupes}"
 
 app_ids="$(for f in "${CASES_DIR}"/*.env; do sed -n 's/^APP_ID=//p' "${f}"; done | sort | uniq -d)"
 assert_eq "every case has its own APP_ID" "" "${app_ids}"

@@ -24,6 +24,10 @@
 
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CASES_DIR="${TESTS_DIR}/cases"
+DEFAULT_IMAGE_PREFIX="ghcr.io/maikmichel/dbflow-test-"
+
+# shellcheck source=lib/common.sh
+source "${TESTS_DIR}/lib/common.sh"
 
 usage() {
   echo "usage: $0 <case>[,<case>...] | --smoke | --all | --list <selection> | --help"
@@ -40,11 +44,6 @@ all_cases() {
   done | LC_ALL=C sort
 }
 
-# value of KEY in a case file (plain KEY=value lines, as in versions.env)
-case_value() {
-  sed -n "s/^$2=//p" "${CASES_DIR}/$1.env" | head -n 1
-}
-
 # select_cases <selection> : prints the selected cases, one per line;
 # returns 2 (and prints nothing) for an unknown case
 select_cases() {
@@ -53,7 +52,7 @@ select_cases() {
     --all|all) all_cases; return 0 ;;
     --smoke|smoke)
       for name in $(all_cases); do
-        [[ "$(case_value "${name}" SMOKE)" == "YES" ]] && echo "${name}"
+        [[ "$(case_value "${CASES_DIR}/${name}.env" SMOKE)" == "YES" ]] && echo "${name}"
       done
       return 0
       ;;
@@ -94,8 +93,6 @@ find_compose() {
   fi
 }
 
-log() { echo "### $(date +%H:%M:%S) $*"; }
-
 # service_running <service> : whether its container runs; works with
 # docker compose and docker-compose 1.x (which has no `ps --status`)
 service_running() {
@@ -121,7 +118,7 @@ start_stack() {
     log "Reusing the running containers of ${HARNESS_PROJECT}"
   else
     [[ ${STARTED_STACK} == "NO" ]] && log "Reusing the running db of ${HARNESS_PROJECT}"
-    log "Starting ${missing} (${IMAGE_PREFIX:-ghcr.io/maikmichel/dbflow-test-}*:$(sed -n 's/^TEST_IMAGES_TAG=//p' "${TESTS_DIR}/versions.env"))"
+    log "Starting ${missing} (${IMAGE_PREFIX}*:$(case_value "${TESTS_DIR}/versions.env" TEST_IMAGES_TAG))"
     # shellcheck disable=SC2086 # missing is a list of service names
     compose up -d ${missing} || return 1
   fi
@@ -193,13 +190,14 @@ main() {
     return 0
   fi
 
+  IMAGE_PREFIX=${IMAGE_PREFIX:-${DEFAULT_IMAGE_PREFIX}}
   HARNESS_PROJECT=${HARNESS_PROJECT:-dbflow-harness}
   HARNESS_OUT=${HARNESS_OUT:-${TESTS_DIR}/out}
   mkdir -p "${HARNESS_OUT}"
   HARNESS_OUT="$(cd "${HARNESS_OUT}" && pwd)"
   HOST_UID="$(id -u)"
   HOST_GID="$(id -g)"
-  export HARNESS_OUT HOST_UID HOST_GID
+  export IMAGE_PREFIX HARNESS_OUT HOST_UID HOST_GID
 
   find_compose || return 1
   trap stop_stack EXIT
