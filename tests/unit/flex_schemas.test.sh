@@ -65,6 +65,14 @@ out="$(in_project "${project}" 'echo "schemas=[${SCHEMAS[*]}]"')"
 assert_eq "MULTI: the schemas are DATA_SCHEMA, LOGIC_SCHEMA and APP_SCHEMA from build.env" \
   "schemas=[d_data d_logic d_app]" "${out}"
 
+# load_project_env <dir> reads db/ of <dir> too, as install_*.sh do it from
+# db/_setup/features; the arrays hold bare names
+project="$(make_project 'PROJECT_MODE=FLEX' 02_shop_app shop_data _setup/features)"
+out="$(cd "${project}/db/_setup/features" && env -u PROJECT_MODE \
+  bash -c "source '${DBFLOW_DIR}/lib.sh'; set +o errexit; load_project_env ../../..; "'echo "folders=[${DBFOLDERS[*]}] schemas=[${SCHEMAS[*]}]"' 2>&1)"
+assert_eq "FLEX: load_project_env <dir> takes the schemas from db/ of <dir>" \
+  "folders=[02_shop_app shop_data] schemas=[shop_app shop_data]" "${out}"
+
 #########################################
 # apply.sh --init without a schema install file
 #########################################

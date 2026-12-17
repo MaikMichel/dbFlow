@@ -123,10 +123,10 @@ function is_from_environment() {
 }
 
 # load_project_env [dir]
-# Loads the project settings from <dir> (default .): build.env, then apply.env
-# with the environment overrides. A missing file is skipped. Then the schemas
-# and their folders below db/ of the current directory are determined again:
-# they depend on PROJECT_MODE and the *_SCHEMA settings from build.env.
+# Loads the project in <dir>, the project root (default .): build.env, then
+# apply.env with the environment overrides. A missing file is skipped. Then
+# the schemas and their folders below <dir>/db are determined: they depend on
+# PROJECT_MODE and the *_SCHEMA settings from build.env.
 function load_project_env() {
   local dir=${1:-.}
 
@@ -138,7 +138,7 @@ function load_project_env() {
     source_apply_env "${dir}/apply.env"
   fi
 
-  define_folders_and_schemas
+  define_folders_and_schemas "${dir}"
 }
 
 # source_build_env <file>
@@ -731,12 +731,17 @@ function get_schema_from_file_name() {
 }
 
 
-# fill dbschema and dbfolder
+# define_folders_and_schemas [dir]
+# Sets DBFOLDERS, DBSCHEMAS and SCHEMAS for the project in <dir> (default .).
+# In FLEX they come from the folders below <dir>/db, otherwise from the
+# *_SCHEMA settings. They hold bare names: a caller whose <dir> is not the
+# current directory puts <dir>/db/ in front itself.
 function define_folders_and_schemas() {
+  local dir=${1:-.}
   DBFOLDERS=()
   DBSCHEMAS=()
-  if [[ -d "db" ]]; then
-    for d in $(find db -maxdepth 1 -mindepth 1 -type d | sort -f)
+  if [[ -d "${dir}/db" ]]; then
+    for d in $(find "${dir}/db" -maxdepth 1 -mindepth 1 -type d | sort -f)
     do
       folder=$(basename "${d}")
       if [[ ${folder} != "_setup" ]] && [[ ${folder} != ".hooks" ]]; then
@@ -762,8 +767,6 @@ function define_folders_and_schemas() {
     DBFOLDERS=(${SCHEMAS[@]})
   fi
 }
-
-define_folders_and_schemas
 
 function write_line_if_not_exists () {
   local line=$1

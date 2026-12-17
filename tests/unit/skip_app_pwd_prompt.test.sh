@@ -42,23 +42,23 @@ run_bounded() {
 }
 
 # A FLEX project with the schema folders db/1_hr and db/2_sales.
-# lib.sh reads them into DBFOLDERS when it is sourced.
+# load_project_env reads them into DBFOLDERS (the project has no env files).
 PROJECT="${WORK}/project"
 mkdir -p "${PROJECT}/db/1_hr" "${PROJECT}/db/2_sales" "${PROJECT}/db/_setup"
 
-# Runs a snippet in a fresh bash that has sourced lib.sh in the project dir,
+# Runs a snippet in a fresh bash that has sourced lib.sh and loaded the project,
 # errexit on as in apply.sh. stdin is the caller's (CI mode without a terminal).
 # $1: env assignments done before lib.sh is sourced, $2: snippet.
 in_project() {
   (cd "${PROJECT}" && env -u DBFLOW_JENKINS -u DB_APP_PWD -u DBFLOW_hr_PWD -u DBFLOW_sales_PWD \
-     bash -c "$1; source '${DBFLOW_DIR}/lib.sh'; CONN_MODE=SQLNET; $2" 2>&1)
+     bash -c "$1; source '${DBFLOW_DIR}/lib.sh'; load_project_env; CONN_MODE=SQLNET; $2" 2>&1)
 }
 
 # Same, with stdin on a terminal; $3 is typed into it.
 in_project_tty() {
   local snippet_file
   snippet_file="$(mktemp "${WORK}/snippet.XXXXXX")"
-  printf '%s\n' "unset DBFLOW_JENKINS DB_APP_PWD DBFLOW_hr_PWD DBFLOW_sales_PWD; $1; cd '${PROJECT}' && source '${DBFLOW_DIR}/lib.sh'; CONN_MODE=SQLNET; $2" > "${snippet_file}"
+  printf '%s\n' "unset DBFLOW_JENKINS DB_APP_PWD DBFLOW_hr_PWD DBFLOW_sales_PWD; $1; cd '${PROJECT}' && source '${DBFLOW_DIR}/lib.sh'; load_project_env; CONN_MODE=SQLNET; $2" > "${snippet_file}"
   if [[ "$(uname)" == "Darwin" ]]; then
     { printf '%b' "${3:-}"; sleep 1; } | script -q /dev/null bash "${snippet_file}" 2>&1 | tr -d '\r'
   else
