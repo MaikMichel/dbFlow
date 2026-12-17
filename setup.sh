@@ -322,45 +322,15 @@ function join_by() {
   done
 }
 
-function get_app_id_map_from_apex_dirs() {
-  local apex_dir=""
-  local folder_name=""
-  local app_id=""
-  local mappings=()
-
-  while IFS= read -r apex_dir
-  do
-    folder_name=$(basename "${apex_dir}")
-    if [[ ${folder_name} =~ ^f([0-9]+)$ ]]; then
-      app_id="${BASH_REMATCH[1]}"
-      mappings+=( "${app_id}:${app_id}" )
-    fi
-  done < <(find apex -maxdepth 1 -mindepth 1 -type d -name 'f*' 2>/dev/null | sort)
-
-  if [[ ${#mappings[@]} -gt 0 ]]; then
-    join_by "," "${mappings[@]}"
-  fi
-}
-
 function get_app_id_map_example() {
   echo "1111:12120,2222:22220"
 }
 
+# The default APP_ID_MAP is the one already set (apply.env or environment),
+# otherwise none: an identity map from the apex/f* folders would only switch
+# off APP_OFFSET (#64).
 function resolve_app_id_map_default() {
-  local discovered_map=""
-
-  if [[ -n ${APP_ID_MAP:-} ]]; then
-    echo "${APP_ID_MAP}"
-    return 0
-  fi
-
-  discovered_map=$(get_app_id_map_from_apex_dirs)
-  if [[ -n ${discovered_map} ]]; then
-    echo "${discovered_map}"
-    return 0
-  fi
-
-  echo ""
+  echo "${APP_ID_MAP:-}"
 }
 
 function resolve_rest_url_prefix_default() {

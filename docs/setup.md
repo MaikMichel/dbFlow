@@ -161,7 +161,7 @@ The `wiz_*` variables are the public interface for generating a project non-inte
 | `wiz_sqlcli` | CLI that runs the SQL scripts, `sqlplus` or `sql`, `SQLCLI` | **required** | all |
 | `wiz_logpath` | Path for logs and artifacts after installation, `LOG_PATH` | **required** | all |
 | `wiz_clear_schema_on_init` | `YES` or `NO`, `CLEAR_SCHEMA_ON_INIT` | **required** | all |
-| `wiz_app_id_map` | APEX app id mapping `source:target[,source:target]`, `APP_ID_MAP` | `APP_ID_MAP` from the environment, else one `id:id` per `apex/f<id>` folder, else a commented example | all |
+| `wiz_app_id_map` | APEX app id mapping `source:target[,source:target]`, `APP_ID_MAP` | `APP_ID_MAP` from `apply.env` or the environment, else a commented example | all |
 | `wiz_with_tools` | `Y` copies the default features (Logger, utPLSQL, teplsql, tapi) to `db/_setup/features` | none: no features | all, not with `--envonly` |
 | `wiz_apex_ids` | Comma separated APEX application ids, creates `apex/f<id>` and `static/f<id>` | none | SINGLE, MULTI, not with `--envonly` |
 | `wiz_rest_modules` | Comma separated REST modules, creates `rest/modules/<module>` | none | SINGLE, MULTI, not with `--envonly` |
