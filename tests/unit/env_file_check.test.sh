@@ -100,11 +100,13 @@ DEFAULT_ASSIGN=${UNSET_A:=v}
 DEFAULT_ALT=${PROJECT:+alt}
 DEFAULT_ERROR=${PROJECT:?msg}
 DEFAULT_PLAIN=${UNSET_B:-default}
+KEYS_AT=${!INTENT_PREFIXES[@]}
+KEYS_STAR="${!INTENT_PREFIXES[*]}"
 EOF
-  load "${dir}" 'echo "loaded: [${PROJECT}] [${APP_SCHEMA}] [${SCHEMAS[2]}] [${DOUBLE}] [${INTENT_NAMES[1]}] [${INDEX_NUMBER}] [${INDEX_COUNT}] [${INDEX_SINGLE}] [${SUBSTR_OFFSET}] [${SUBSTR_LENGTH}] [${SUBSTR_NEGATIVE}] [${SUBSTR_PARENS}] [${SUBSTR_ARRAY[0]}] [${DEFAULT_ASSIGN}] [${DEFAULT_ALT}] [${DEFAULT_PLAIN}]"'
+  load "${dir}" 'echo "loaded: [${PROJECT}] [${APP_SCHEMA}] [${SCHEMAS[2]}] [${DOUBLE}] [${INTENT_NAMES[1]}] [${INDEX_NUMBER}] [${INDEX_COUNT}] [${INDEX_SINGLE}] [${SUBSTR_OFFSET}] [${SUBSTR_LENGTH}] [${SUBSTR_NEGATIVE}] [${SUBSTR_PARENS}] [${SUBSTR_ARRAY[0]}] [${DEFAULT_ASSIGN}] [${DEFAULT_ALT}] [${DEFAULT_PLAIN}] [${KEYS_AT}] [${KEYS_STAR}]"'
   assert_eq "${env_name}: every allowed line form passes" "0" "${rc}"
   assert_contains "${env_name}: the file is sourced after the check" \
-    "loaded: [foo] [foo_app] [quoted word] [a b # not a comment] [Fixes] [Feat] [2] [\${X[Y]}] [oo] [fo] [o] [oo] [Fix] [v] [alt] [default]" "${out}"
+    "loaded: [foo] [foo_app] [quoted word] [a b # not a comment] [Fixes] [Feat] [2] [\${X[Y]}] [oo] [fo] [o] [oo] [Fix] [v] [alt] [default] [0 1] [0 1]" "${out}"
 done
 
 dir="$(new_dir)"
@@ -185,6 +187,12 @@ rejected "a substring offset that is not a number, in double quotes" 'A="x ${X:Y
 rejected "a substring length that is not a number, in an array element" 'A=( a "${X:0:Y}" )'
 rejected "a substring offset that is not a number, in a default" 'A=${B:-${X:Y}}'
 rejected "a substring offset of an array that is not a number" 'A=( "${X[@]:Y}" )'
+rejected "an indirect reference" 'A=${!Y}'
+rejected "an indirect reference in double quotes" 'A="${!Y}"'
+rejected "an indirect reference with a default" 'A=${!Y:-x}'
+rejected "an indirect reference in an array element" 'A=( a "${!Y}" )'
+rejected "an indirect reference in a default" 'A=${B:-${!Y}}'
+rejected "an indirect reference to an array element" 'A=${!Y[0]}'
 
 dir="$(new_dir)"
 printf 'A=1\nMULTI="first\nsecond"\nB=2\n' > "${dir}/apply.env"
@@ -210,9 +218,10 @@ printf 'A=$(touch sourced)\n' > "${dir}/apply.env"
 load "${dir}" 'true'
 assert_eq "an invalid apply.env is not sourced" "no" "$([[ -e ${dir}/sourced ]] && echo yes || echo no)"
 
-# bash evaluates an array index or substring offset as arithmetic, which runs
-# a $(...) hidden in the value of a variable
-for ref in '${X[Y]}' '${X[$Y]}' '${X:Y}' '${X:0:Y}'; do
+# bash evaluates an array index or substring offset as arithmetic, and an
+# indirect reference ${!Y} expands the reference held in Y: both run a $(...)
+# hidden in the value of a variable
+for ref in '${X[Y]}' '${X[$Y]}' '${X:Y}' '${X:0:Y}' '${!Y}' '"${!Y}"' '${!Y:-x}'; do
   dir="$(new_dir)"
   printf "X=( a b )\nY='a[\$(touch sourced)]'\nA=%s\n" "${ref}" > "${dir}/apply.env"
   load "${dir}" 'true'

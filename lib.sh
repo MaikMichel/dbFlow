@@ -177,6 +177,19 @@ ENV_FILE_NUMBER_RE='^[[:space:]]*(-?[0-9]+|\([[:space:]]*-?[0-9]+[[:space:]]*\))
 # :offset:length; BASH_REMATCH[1] is the offset, BASH_REMATCH[3] the length
 ENV_FILE_SUBSTRING_RE='^:([^:}]*)(:([^}]*))?'
 
+# ${!NAME[@]} and ${!NAME[*]}: the keys of an array
+ENV_FILE_KEYS_RE='^\$\{!'"${ENV_FILE_NAME}"'\[[@*]\]\}'
+
+# is_env_file_indirect_ref <text>: true when <text> starts with an indirect
+# reference ${!NAME...}, which expands the reference held in NAME, such as
+# X[$(cmd)]. Allowed are only the keys of an array, ${!NAME[@]} and ${!NAME[*]}.
+function is_env_file_indirect_ref() {
+  local text=$1
+  [[ ${text} == '${!'* ]] || return 1
+  [[ ${text} =~ ${ENV_FILE_KEYS_RE} ]] && return 1
+  return 0
+}
+
 # is_env_file_arithmetic_ref <text>: true when <text> starts with a reference
 # whose array index (a plain number, @ or *), substring offset or substring
 # length is not a plain number. Bash evaluates these as arithmetic, which
@@ -200,8 +213,9 @@ function is_env_file_arithmetic_ref() {
 }
 
 # has_env_file_unsafe_ref <line>: true when <line> holds, outside single
-# quotes, a parameter transformation or a reference whose number positions
-# are not plain numbers (is_env_file_arithmetic_ref). <line> matches
+# quotes, a parameter transformation, an indirect reference
+# (is_env_file_indirect_ref) or a reference whose number positions are not
+# plain numbers (is_env_file_arithmetic_ref). <line> matches
 # ENV_FILE_LINE_RE or ENV_FILE_ARRAY_RE, so quotes are balanced.
 function has_env_file_unsafe_ref() {
   local line=$1 i char quote=""
@@ -218,6 +232,7 @@ function has_env_file_unsafe_ref() {
       \") if [[ ${quote} == '"' ]]; then quote=""; else quote='"'; fi ;;
       \') [[ -z ${quote} ]] && quote="'" ;;
       \$) [[ ${line:i} =~ ${ENV_FILE_TRANSFORMATION_RE} ]] && return 0
+          is_env_file_indirect_ref "${line:i}" && return 0
           is_env_file_arithmetic_ref "${line:i}" && return 0 ;;
       '#') [[ -z ${quote} && ${i} -gt 0 && ${line:i-1:1} == [[:space:]] ]] && return 1 ;;
     esac
