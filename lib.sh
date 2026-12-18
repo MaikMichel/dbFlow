@@ -158,7 +158,8 @@ ENV_FILE_VALUE="(${ENV_FILE_SINGLE_QUOTED}|${ENV_FILE_DOUBLE_QUOTED}|(${ENV_FILE
 # in an array, a word starting with # is a comment
 ENV_FILE_ELEMENT="(${ENV_FILE_SINGLE_QUOTED}|${ENV_FILE_DOUBLE_QUOTED}|(${ENV_FILE_UNQUOTED_FIRST_CHAR})(${ENV_FILE_UNQUOTED_CHAR})*)"
 ENV_FILE_END='([[:space:]]+#.*)?[[:space:]]*$'
-ENV_FILE_ASSIGN="^[[:space:]]*(export[[:space:]]+)?${ENV_FILE_NAME}="
+# the start of an assignment; BASH_REMATCH[2] is the name of the variable
+ENV_FILE_ASSIGN="^[[:space:]]*(export[[:space:]]+)?(${ENV_FILE_NAME})="
 ENV_FILE_LINE_RE="${ENV_FILE_ASSIGN}${ENV_FILE_VALUE}?${ENV_FILE_END}"
 ENV_FILE_ARRAY_RE="${ENV_FILE_ASSIGN}\\([[:space:]]*(${ENV_FILE_ELEMENT}[[:space:]]+)*(${ENV_FILE_ELEMENT})?[[:space:]]*\\)${ENV_FILE_END}"
 

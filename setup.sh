@@ -969,14 +969,14 @@ function write_password() {
 # Prints, exactly as they are, the lines of the previous apply.env (default
 # ./apply.env) that assign a variable write_apply does not write itself, such
 # as the variables VAR_LIST hands to the hooks. Comments are left out. The file
-# has passed check_env_file in load_project_env (docs/adr/0008), so every
+# has passed check_env_file in source_apply_env (docs/adr/0008), so every
 # assignment is complete on its own line.
 function kept_apply_lines() {
   local file=${1:-./apply.env} line
 
   [[ -f ${file} ]] || return 0
   while IFS= read -r line || [[ -n ${line} ]]; do
-    [[ ${line} =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)= ]] || continue
+    [[ ${line} =~ ${ENV_FILE_ASSIGN} ]] || continue
     [[ ${APPLY_ENV_NAMES} == *" ${BASH_REMATCH[2]} "* ]] && continue
     [[ ${RETIRED_APPLY_ENV_NAMES} == *" ${BASH_REMATCH[2]} "* ]] && continue
     echo "${line}"
