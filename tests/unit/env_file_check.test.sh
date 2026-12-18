@@ -108,11 +108,21 @@ ELEMENT_INDEX_MIXED=( a [5]=b c )
 ELEMENT_INDEX_APPEND=( [12]+=x [14]+="y" )
 ELEMENT_BRACKETS=( "[A-Z]" '[x]=y' x[1]=y [Y] [Y]x=v )
 ELEMENT_NOT_AN_INDEX=( [1]]=v [1][Y]=v [a]b]=v [[]=v )
+OLD_ARITHMETIC_SINGLE='$[Y]'
+OLD_ARITHMETIC_ESCAPED=\$[Y]
+OLD_ARITHMETIC_ESCAPED_DOUBLE="\$[Y]"
+OLD_ARITHMETIC_ARRAY=( '$[Y]' "\$[Y]" )
+# $$ is the process id, followed by literal text: allowed
+PID_BRACKETS=$$[Y]
+PID_BRACKETS_DOUBLE="$$[Y]"
+PID_BRACES=$${X[Y]}
+PID_INDIRECT=$${!Y}
+PID_SUBSTRING=$${X:Y}
 EOF
-  load "${dir}" 'echo "loaded: [${PROJECT}] [${APP_SCHEMA}] [${SCHEMAS[2]}] [${DOUBLE}] [${INTENT_NAMES[1]}] [${INDEX_NUMBER}] [${INDEX_COUNT}] [${INDEX_SINGLE}] [${SUBSTR_OFFSET}] [${SUBSTR_LENGTH}] [${SUBSTR_NEGATIVE}] [${SUBSTR_PARENS}] [${SUBSTR_ARRAY[0]}] [${DEFAULT_ASSIGN}] [${DEFAULT_ALT}] [${DEFAULT_PLAIN}] [${KEYS_AT}] [${KEYS_STAR}] [${ELEMENT_INDEX[12]}] [${ELEMENT_INDEX[13]}] [${ELEMENT_INDEX_NO_SPACE[1]}] [${ELEMENT_INDEX_MIXED[6]}] [${ELEMENT_BRACKETS[0]}] [${ELEMENT_BRACKETS[1]}] [${ELEMENT_INDEX_APPEND[12]}] [${ELEMENT_INDEX_APPEND[14]}] [${ELEMENT_NOT_AN_INDEX[*]}]"'
+  load "${dir}" 'echo "loaded: [${PROJECT}] [${APP_SCHEMA}] [${SCHEMAS[2]}] [${DOUBLE}] [${INTENT_NAMES[1]}] [${INDEX_NUMBER}] [${INDEX_COUNT}] [${INDEX_SINGLE}] [${SUBSTR_OFFSET}] [${SUBSTR_LENGTH}] [${SUBSTR_NEGATIVE}] [${SUBSTR_PARENS}] [${SUBSTR_ARRAY[0]}] [${DEFAULT_ASSIGN}] [${DEFAULT_ALT}] [${DEFAULT_PLAIN}] [${KEYS_AT}] [${KEYS_STAR}] [${ELEMENT_INDEX[12]}] [${ELEMENT_INDEX[13]}] [${ELEMENT_INDEX_NO_SPACE[1]}] [${ELEMENT_INDEX_MIXED[6]}] [${ELEMENT_BRACKETS[0]}] [${ELEMENT_BRACKETS[1]}] [${ELEMENT_INDEX_APPEND[12]}] [${ELEMENT_INDEX_APPEND[14]}] [${ELEMENT_NOT_AN_INDEX[*]}] [${OLD_ARITHMETIC_SINGLE}] [${OLD_ARITHMETIC_ESCAPED}] [${OLD_ARITHMETIC_ESCAPED_DOUBLE}] [${OLD_ARITHMETIC_ARRAY[*]}] [${PID_BRACKETS#$$}] [${PID_BRACKETS_DOUBLE#$$}] [${PID_BRACES#$$}] [${PID_INDIRECT#$$}] [${PID_SUBSTRING#$$}]"'
   assert_eq "${env_name}: every allowed line form passes" "0" "${rc}"
   assert_contains "${env_name}: the file is sourced after the check" \
-    "loaded: [foo] [foo_app] [quoted word] [a b # not a comment] [Fixes] [Feat] [2] [\${X[Y]}] [oo] [fo] [o] [oo] [Fix] [v] [alt] [default] [0 1] [0 1] [x] [y z] [b] [c] [[A-Z]] [[x]=y] [x] [y] [[1]]=v [1][Y]=v [a]b]=v [[]=v]" "${out}"
+    "loaded: [foo] [foo_app] [quoted word] [a b # not a comment] [Fixes] [Feat] [2] [\${X[Y]}] [oo] [fo] [o] [oo] [Fix] [v] [alt] [default] [0 1] [0 1] [x] [y z] [b] [c] [[A-Z]] [[x]=y] [x] [y] [[1]]=v [1][Y]=v [a]b]=v [[]=v] [\$[Y]] [\$[Y]] [\$[Y]] [\$[Y] \$[Y]] [[Y]] [[Y]] [{X[Y]}] [{!Y}] [{X:Y}]" "${out}"
 done
 
 dir="$(new_dir)"
@@ -219,6 +229,15 @@ rejected "an array element index that is not a number, without spaces" 'A=([Y]=v
 rejected "an array element index that is not a number, after valid elements" 'A=( a [0]=b "c" [Y]=v )'
 rejected "an array element index that is not a number, in an exported array" 'export A=( [Y]=v )'
 rejected "an array element assignment outside an array" 'A[Y]=v'
+rejected "old arithmetic" 'B=$[Y]'
+rejected "old arithmetic in double quotes" 'B="$[Y]"'
+rejected "old arithmetic with plain numbers" 'B=$[1+2]'
+rejected "old arithmetic in an array element" 'A=( $[Y] )'
+rejected "old arithmetic in a double quoted array element" 'A=( "$[Y]" )'
+rejected "old arithmetic in a default" 'B=${A:-$[Y]}'
+rejected "old arithmetic after the process id" 'B=$$$[Y]'
+rejected "an array index that is not a number after the process id" 'B=$$${X[Y]}'
+rejected "an indirect reference after the process id" 'B=$$${!Y}'
 
 dir="$(new_dir)"
 printf 'A=1\nMULTI="first\nsecond"\nB=2\n' > "${dir}/apply.env"
@@ -247,9 +266,9 @@ assert_eq "an invalid apply.env is not sourced" "no" "$([[ -e ${dir}/sourced ]] 
 # bash evaluates an array index (also an element index [Y]=v in an array
 # assignment) or substring offset as arithmetic, and an indirect reference
 # ${!Y} expands the reference held in Y: both run a $(...) hidden in the value
-# of a variable
+# of a variable, and so does the old arithmetic $[Y]
 for ref in '${X[Y]}' '${X[$Y]}' '${X:Y}' '${X:0:Y}' '${!Y}' '"${!Y}"' '${!Y:-x}' '( [Y]=v )' \
-           '( [a[Y]]=v )' '( [Y\]=v )'; do
+           '( [a[Y]]=v )' '( [Y\]=v )' '$[Y]' '"$[Y]"' '( $[Y] )' '( "$[Y]" )' '${B:-$[Y]}'; do
   dir="$(new_dir)"
   printf "X=( a b )\nY='a[\$(touch sourced)]'\nA=%s\n" "${ref}" > "${dir}/apply.env"
   load "${dir}" 'true'

@@ -146,11 +146,12 @@ function load_project_env() {
 #   - [export ]NAME=( word word ... ): a bash array on one line
 # A value or array element is unquoted without spaces, 'single quoted' or
 # "double quoted". Values may refer to variables ($NAME, ${NAME}), but command
-# substitution, parameter transformations, indirect references (${!NAME}),
-# array indexes and substring offsets or lengths that are not a plain number,
-# array elements whose index is not a plain number (A=( [Y]=v )), ;, &&, ||,
-# |, redirects, blocks and values spanning several lines are rejected. The
-# files are still sourced, this is no parser of its own.
+# substitution, the old arithmetic $[...], parameter transformations, indirect
+# references (${!NAME}), array indexes and substring offsets or lengths that
+# are not a plain number, array elements whose index is not a plain number
+# (A=( [Y]=v )), ;, &&, ||, |, redirects, blocks and values spanning several
+# lines are rejected. The files are still sourced, this is no parser of its
+# own.
 ENV_FILE_NAME='[A-Za-z_][A-Za-z0-9_]*'
 ENV_FILE_SINGLE_QUOTED="'[^']*'"
 # a $ must not start a command substitution: it is followed by anything but (
@@ -194,6 +195,13 @@ function is_env_file_indirect_ref() {
   [[ ${text} == '${!'* ]] || return 1
   [[ ${text} =~ ${ENV_FILE_KEYS_RE} ]] && return 1
   return 0
+}
+
+# is_env_file_old_arithmetic <text>: true when <text> starts with the old
+# arithmetic $[...]. Bash evaluates it as arithmetic, which expands the value
+# of a variable in it again and runs a $(...) hidden there.
+function is_env_file_old_arithmetic() {
+  [[ $1 == '$['* ]]
 }
 
 # is_env_file_unsafe_arithmetic_ref <text>: true when <text> starts with a
@@ -242,12 +250,15 @@ function is_env_file_unsafe_element_index() {
 }
 
 # has_env_file_unsafe_ref <line>: true when <line> holds, outside single
-# quotes, a parameter transformation, an indirect reference
-# (is_env_file_indirect_ref), a reference whose number positions are not
-# plain numbers (is_env_file_unsafe_arithmetic_ref) or an array element whose
-# index is not a plain number (is_env_file_unsafe_element_index). <line>
-# matches ENV_FILE_LINE_RE or ENV_FILE_ARRAY_RE, so quotes are balanced, and an
-# unquoted word starts after unquoted whitespace or the ( of an array only.
+# quotes, the old arithmetic $[...] (is_env_file_old_arithmetic), a
+# parameter transformation, an indirect reference (is_env_file_indirect_ref),
+# a reference whose number positions are not plain numbers
+# (is_env_file_unsafe_arithmetic_ref) or an array element whose index is not
+# a plain number (is_env_file_unsafe_element_index). Each of these holds ${
+# or [. $$ is the process id, so a $[...] or ${...} right after it is literal
+# text. <line> matches ENV_FILE_LINE_RE or ENV_FILE_ARRAY_RE, so quotes are
+# balanced, and an unquoted word starts after unquoted whitespace or the ( of
+# an array only.
 function has_env_file_unsafe_ref() {
   local line=$1 i char quote="" word_start=""
   [[ ${line} == *'${'* || ${line} == *'['* ]] || return 1
@@ -266,7 +277,9 @@ function has_env_file_unsafe_ref() {
       \\) i=$((i + 1)) ;;
       \") if [[ ${quote} == '"' ]]; then quote=""; else quote='"'; fi ;;
       \') [[ -z ${quote} ]] && quote="'" ;;
-      \$) [[ ${line:i} =~ ${ENV_FILE_TRANSFORMATION_RE} ]] && return 0
+      \$) if [[ ${line:i+1:1} == '$' ]]; then i=$((i + 1)); continue; fi
+          is_env_file_old_arithmetic "${line:i}" && return 0
+          [[ ${line:i} =~ ${ENV_FILE_TRANSFORMATION_RE} ]] && return 0
           is_env_file_indirect_ref "${line:i}" && return 0
           is_env_file_unsafe_arithmetic_ref "${line:i}" && return 0 ;;
       '#') [[ -z ${quote} && ${i} -gt 0 && ${line:i-1:1} == [[:space:]] ]] && return 1 ;;
