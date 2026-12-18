@@ -220,7 +220,7 @@ function check_env_file() {
   done < "${file}"
 
   if [[ ${invalid} -eq 1 ]]; then
-    echo_error "Allowed: blank lines, comments, NAME=value and NAME=( ... ) on one line. A value may refer to variables, but runs no commands."
+    echo_error "Allowed: blank lines, comments, NAME=value, export NAME=value and NAME=( ... ) on one line. A value may refer to variables, but runs no commands."
     return 1
   fi
 }

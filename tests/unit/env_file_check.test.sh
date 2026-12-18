@@ -166,6 +166,8 @@ printf 'A=$(date)\nB=1\nC=`date`\n' > "${dir}/apply.env"
 load "${dir}" 'echo "went on"'
 assert_contains "every invalid line is named: the first" './apply.env:1: A=$(date)' "${out}"
 assert_contains "every invalid line is named: the second" './apply.env:3: C=`date`' "${out}"
+assert_contains "the error lists the allowed lines, export included" \
+  'Allowed: blank lines, comments, NAME=value, export NAME=value and NAME=( ... ) on one line.' "${out}"
 
 dir="$(new_dir)"
 printf 'A=$(touch sourced)\n' > "${dir}/build.env"
