@@ -164,12 +164,42 @@ ENV_FILE_ASSIGN="^[[:space:]]*(export[[:space:]]+)?${ENV_FILE_NAME}="
 ENV_FILE_LINE_RE="${ENV_FILE_ASSIGN}${ENV_FILE_VALUE}?${ENV_FILE_END}"
 ENV_FILE_ARRAY_RE="${ENV_FILE_ASSIGN}\\([[:space:]]*(${ENV_FILE_ELEMENT}[[:space:]]+)*(${ENV_FILE_ELEMENT})?[[:space:]]*\\)${ENV_FILE_END}"
 
+# ${NAME@op}, ${ARR[@]@op}, ${!NAME@op}: a parameter transformation; @P runs
+# the command substitutions in the value of NAME (bash 4.4 and later)
+ENV_FILE_TRANSFORMATION_RE='^\$\{[!#]?([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])(\[[^]]*\])?@[^}]'
+
+# has_env_file_transformation <line>: true when <line> holds a parameter
+# transformation outside single quotes. <line> matches ENV_FILE_LINE_RE or
+# ENV_FILE_ARRAY_RE, so quotes are balanced.
+function has_env_file_transformation() {
+  local line=$1 i char quote=""
+  [[ ${line} == *'${'*@* ]] || return 1
+
+  for (( i = 0; i < ${#line}; i++ )); do
+    char=${line:i:1}
+    if [[ ${quote} == "'" ]]; then
+      [[ ${char} == "'" ]] && quote=""
+      continue
+    fi
+    case ${char} in
+      \\) i=$((i + 1)) ;;
+      \") if [[ ${quote} == '"' ]]; then quote=""; else quote='"'; fi ;;
+      \') [[ -z ${quote} ]] && quote="'" ;;
+      \$) [[ ${line:i} =~ ${ENV_FILE_TRANSFORMATION_RE} ]] && return 0 ;;
+      '#') [[ -z ${quote} && ${i} -gt 0 && ${line:i-1:1} == [[:space:]] ]] && return 1 ;;
+    esac
+  done
+  return 1
+}
+
 # is_env_file_line <line>: true when <line> is allowed in an env file
 function is_env_file_line() {
   local line=$1
   [[ ${line} =~ ^[[:space:]]*(#.*)?$ ]] && return 0
-  [[ ${line} =~ ${ENV_FILE_LINE_RE} ]] && return 0
-  [[ ${line} =~ ${ENV_FILE_ARRAY_RE} ]] && return 0
+  if [[ ${line} =~ ${ENV_FILE_LINE_RE} || ${line} =~ ${ENV_FILE_ARRAY_RE} ]]; then
+    has_env_file_transformation "${line}" && return 1
+    return 0
+  fi
   return 1
 }
 

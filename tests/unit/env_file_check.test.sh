@@ -72,12 +72,17 @@ TICKET_MATCH="[A-Z]\+-[0-9]\+"
 APP_SCHEMA=${PROJECT}_app
 REF=$PROJECT
 REF_IN_DOUBLE="${PROJECT}/x"
+AT_IN_VALUE=me@example.com
+AT_IN_DOUBLE="${PROJECT}@example.com"
+AT_IN_DEFAULT=${MAIL:-me@example.com}
+TRANSFORM_SINGLE='${PROJECT@P}'
 TRAILING=value # a comment
 TRAILING_QUOTED="value" # a comment
 INTENT_PREFIXES=( Feat Fix )
 INTENT_NAMES=(Features Fixes)
 EMPTY_ARRAY=()
 SCHEMAS=( $PROJECT ${APP_SCHEMA} "quoted word" 'single word' )
+ALL_SCHEMAS=( "${SCHEMAS[@]}" ${INTENT_PREFIXES[@]} )
 ARRAY_WITH_COMMENT=( a b ) # a comment
 export EXPORTED_ARRAY=( a )
 EOF
@@ -143,6 +148,12 @@ rejected "an array with a comment inside" 'A=( a #b )'
 rejected "export without a value" 'export A'
 rejected "an append" 'A+=x'
 rejected "a heredoc" 'cat <<EOF'
+rejected "a parameter transformation" 'A=${X@P}'
+rejected "a parameter transformation in double quotes" 'A="x ${X@P} y"'
+rejected "a parameter transformation after a single quote in double quotes" 'A="it'"'"'s ${X@P}"'
+rejected "a parameter transformation of an array" 'A=( "${X[@]@Q}" )'
+rejected "a parameter transformation in a default" 'A=${Y:-${X@E}}'
+rejected "an indirect parameter transformation" 'A=${!X@P}'
 
 dir="$(new_dir)"
 printf 'A=1\nMULTI="first\nsecond"\nB=2\n' > "${dir}/apply.env"
