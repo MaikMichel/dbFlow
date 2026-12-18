@@ -55,7 +55,7 @@ A run in which no one is at the keyboard, switched on by `DBFLOW_JENKINS` or by 
 _Avoid_: Jenkins mode, batch mode, non-interactive mode
 
 **Environment override**:
-A variable that exists in the environment when a script starts and therefore wins over the same variable in `apply.env`, even when it is empty (ADR 0002). Values from `build.env` are never environment overrides. Each run names its environment overrides (`DB_TNS <- environment`), and their values are never written back to `apply.env`.
+A variable that exists in the environment when a script starts and therefore wins over the same variable in `apply.env`, even when it is empty (ADR 0002). Values from `build.env` are never environment overrides. Each run names its environment overrides (`DB_TNS <- environment`), and a run never writes their values back to `apply.env`. Generating `apply.env` with `setup.sh` is not a run: there an environment override is the default for its variable and is written to the new file, except a secret (a password or the client token), which is never written.
 _Avoid_: env var override, external value, CI variable
 
 ## Coding agents

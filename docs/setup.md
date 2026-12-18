@@ -162,6 +162,7 @@ The `wiz_*` variables are the public interface for generating a project non-inte
 | `wiz_logpath` | Path for logs and artifacts after installation, `LOG_PATH` | **required** | all |
 | `wiz_clear_schema_on_init` | `YES` or `NO`, `CLEAR_SCHEMA_ON_INIT` | **required** | all |
 | `wiz_app_id_map` | APEX app id mapping `source:target[,source:target]`, `APP_ID_MAP` | `APP_ID_MAP` from the environment, else one `id:id` per `apex/f<id>` folder, else a commented example | all |
+| `wiz_app_offset` | Number added to each APEX app id on import, `APP_OFFSET`. Only used with `SQLNET` and without `APP_ID_MAP` | `APP_OFFSET` from `apply.env` or the environment, else `0` | all |
 | `wiz_with_tools` | `Y` copies the default features (Logger, utPLSQL, teplsql, tapi) to `db/_setup/features` | none: no features | all, not with `--envonly` |
 | `wiz_apex_ids` | Comma separated APEX application ids, creates `apex/f<id>` and `static/f<id>` | none | SINGLE, MULTI, not with `--envonly` |
 | `wiz_rest_modules` | Comma separated REST modules, creates `rest/modules/<module>` | none | SINGLE, MULTI, not with `--envonly` |
@@ -176,6 +177,7 @@ The `wiz_*` variables are the public interface for generating a project non-inte
 | `wiz_rest_oauth_token_url` | `REST_OAUTH_TOKEN_URL`, e.g. `https://host/ords/<prefix>/oauth/token` | **required** | REST |
 | `wiz_rest_oauth_basic_b64` | Base64 of `client_id:client_secret`, `REST_OAUTH_BASIC_B64` | **required** | REST |
 | `wiz_rest_uses_oauth` | `TRUE` or `FALSE`, `REST_USES_OAUTH` | `TRUE` | REST |
+| `wiz_rest_client_token` | Client token printed by `rest_compile_api_client.sql`, `REST_CLIENT_TOKEN`. A token from the environment is never written | the token from `apply.env`, else a comment line | REST |
 
 Example for a SINGLE project with SQLNET:
 
@@ -219,6 +221,12 @@ This will walk you through the wizard steps and outputs the file apply.env. So t
 # clone the repo recursive and change into it
 $ git clone --recursive https://path-to-your-db-flow-project-where-dbFlow-is-already-installed.git your_project && cd your_project && .dbFLow/setup.sh --apply
 ```
+
+#### Running it again
+
+Running `--apply` (with or without `--wizard`) again in a project that already has an `apply.env` asks the same questions, with the current values as defaults. Values the wizard does not ask for are kept: `APP_OFFSET`, `TEAMS_WEBHOOK_URL`, `VAR_LIST`, and in REST mode `REST_PROXY` and `REST_CLIENT_TOKEN`. A value set in the environment wins over the one in `apply.env` (see [Environment overrides apply.env](deployment.md#environment-overrides-applyenv)) and is written to the new file, except a secret: `REST_CLIENT_TOKEN` is only written from `wiz_rest_client_token` or the previous `apply.env`, never from the environment. Variables older dbFlow versions wrote and nothing reads any more (`REST_APP_ID_MAP`, `DO_NOT_CLEAR_SCHEMA_ON_INIT`, `DB_PASSWORD`, `DB_ADMINUSER`, `USE_PROXY`, `APEX_USER`) are dropped. A value is kept for the connection mode chosen: switching from `REST` to `SQLNET` leaves out the `REST_*` lines, the client token included.
+
+Variables you added to `apply.env` yourself, for example the ones `VAR_LIST` hands to the hooks, are kept too. They are copied exactly as they are in the file, under `# Kept from the previous apply.env` at the end, even when the environment holds another value. Only assignments on a single line (`NAME=value` or `export NAME=value`) are kept. Values spanning several lines, other shell code and your own comment lines are not.
 
 ### Install Project
 

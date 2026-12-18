@@ -875,18 +875,90 @@ function check_apply_wiz_vars() {
   fi
 }
 
+# The variables write_apply writes itself, in either connection mode. Any other
+# single-line assignment in the previous apply.env is kept, see kept_apply_lines.
+APPLY_ENV_NAMES=" CONN_MODE APP_ID_MAP REST_SQL_URL REST_APP_SCHEMA REST_WORKSPACE \
+REST_OAUTH_TOKEN_URL REST_OAUTH_BASIC_B64 REST_USES_OAUTH REST_PROXY REST_CLIENT_TOKEN \
+DB_TNS DB_APP_USER DB_APP_PWD DB_ADMIN_USER DB_ADMIN_PWD DEPOT_PATH STAGE APP_OFFSET \
+SQLCLI CLEAR_SCHEMA_ON_INIT TEAMS_WEBHOOK_URL LOG_PATH VAR_LIST "
+
+# Variables older dbFlow versions wrote to apply.env and nothing reads any
+# more. They are dropped, not kept as the user's own.
+RETIRED_APPLY_ENV_NAMES=" REST_APP_ID_MAP DO_NOT_CLEAR_SCHEMA_ON_INIT DB_PASSWORD DB_ADMINUSER USE_PROXY APEX_USER "
+
+# env_assignment <name> <value>
+# Prints name=value, the value in double quotes when it holds anything but
+# plain characters, so that sourcing apply.env gives the value back.
+function env_assignment() {
+  local name=$1 value=$2
+
+  if [[ ${value} =~ ^[A-Za-z0-9_./:,@%+=-]*$ ]]; then
+    echo "${name}=${value}"
+  else
+    value=${value//\\/\\\\}
+    value=${value//\"/\\\"}
+    value=${value//\$/\\\$}
+    value=${value//\`/\\\`}
+    echo "${name}=\"${value}\""
+  fi
+}
+
+# previous_apply_value <name> [<file>]
+# Prints the value <name> has in the previous apply.env (default ./apply.env),
+# without the environment overrides: the file is sourced in a subshell.
+function previous_apply_value() {
+  local name=$1 file=${2:-./apply.env}
+
+  [[ -f ${file} ]] || return 0
+  (
+    set +o errexit +o errtrace
+    unset "${name}"
+    # shellcheck source=/dev/null
+    source "${file}" >/dev/null 2>&1
+    printf '%s' "${!name-}"
+  )
+}
+
+# kept_apply_lines [<file>]
+# Prints, exactly as they are, the lines of the previous apply.env (default
+# ./apply.env) that assign a variable write_apply does not write itself, such
+# as the variables VAR_LIST hands to the hooks. Only single-line assignments
+# are kept: a line that is no complete shell statement on its own (a value
+# spanning several lines) is left out, and so are comments and other code.
+function kept_apply_lines() {
+  local file=${1:-./apply.env} line
+
+  [[ -f ${file} ]] || return 0
+  while IFS= read -r line || [[ -n ${line} ]]; do
+    [[ ${line} =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)= ]] || continue
+    [[ ${APPLY_ENV_NAMES} == *" ${BASH_REMATCH[2]} "* ]] && continue
+    [[ ${RETIRED_APPLY_ENV_NAMES} == *" ${BASH_REMATCH[2]} "* ]] && continue
+    bash -n <<< "${line}" 2>/dev/null || continue
+    echo "${line}"
+  done < "${file}"
+}
+
 # write_apply [<conn_mode>]
 # Without an argument (setup.sh -a) the modes are resolved and validated here.
 # generate passes the connection mode it has already validated.
+# Values the wizard does not ask for (APP_OFFSET, REST_PROXY, TEAMS_WEBHOOK_URL,
+# VAR_LIST) keep their loaded value, from the previous apply.env or the
+# environment; the user's own variables are kept as well. REST_CLIENT_TOKEN is
+# a secret: it comes from wiz_rest_client_token or the previous apply.env only.
 function write_apply() {
   local effective_conn_mode=${1:-}
-  local effective_app_id_map
+  local effective_app_id_map kept_lines client_token
 
   if [[ -z ${effective_conn_mode} ]]; then
     effective_conn_mode=$(normalize_conn_mode "${wiz_conn_mode:-${CONN_MODE:-SQLNET}}")
     check_apply_wiz_vars "${effective_conn_mode}" "$(normalize_project_mode "${wiz_project_mode:-${PROJECT_MODE:-SINGLE}}")"
   fi
   effective_app_id_map=${wiz_app_id_map:-$(resolve_app_id_map_default)}
+  # read before apply.env is overwritten
+  kept_lines=$(kept_apply_lines ./apply.env)
+  # a secret: the given one, else the one from the previous apply.env, never
+  # one from the environment (docs/adr/0002)
+  client_token=${wiz_rest_client_token:-$(previous_apply_value REST_CLIENT_TOKEN ./apply.env)}
 
   # apply.env
   {
@@ -911,8 +983,13 @@ function write_apply() {
       echo "REST_OAUTH_TOKEN_URL=${wiz_rest_oauth_token_url}"
       echo "REST_OAUTH_BASIC_B64=${wiz_rest_oauth_basic_b64}"
       echo "REST_USES_OAUTH=${wiz_rest_uses_oauth:-TRUE}"
-      echo "REST_PROXY="
-      echo "# REST_CLIENT_TOKEN=  # set to the value printed by rest_compile_api_client.sql"
+      env_assignment REST_PROXY "${REST_PROXY:-}"
+      if [[ -n ${client_token} ]]; then
+        echo "# value printed by rest_compile_api_client.sql"
+        env_assignment REST_CLIENT_TOKEN "${client_token}"
+      else
+        echo "# REST_CLIENT_TOKEN=  # set to the value printed by rest_compile_api_client.sql"
+      fi
       echo ""
     else
       echo "# DB Connection"
@@ -947,7 +1024,7 @@ function write_apply() {
     echo ""
     echo ""
     echo "# ADD this to original APP-NUM"
-    echo "APP_OFFSET=0"
+    env_assignment APP_OFFSET "${wiz_app_offset:-${APP_OFFSET:-0}}"
     echo ""
     echo "# Scripts are executed with"
     echo "SQLCLI=${wiz_sqlcli}"
@@ -956,13 +1033,23 @@ function write_apply() {
     echo "CLEAR_SCHEMA_ON_INIT=${wiz_clear_schema_on_init}"
     echo ""
     echo "# TEAMS Channel to Post to on success"
-    echo "TEAMS_WEBHOOK_URL="
+    env_assignment TEAMS_WEBHOOK_URL "${TEAMS_WEBHOOK_URL:-}"
     echo ""
     echo "# Path to pace logs and artifacts into after installation"
     echo "LOG_PATH=${wiz_logpath}"
     echo ""
     echo "# List of Environment Vars to inject into global hooks, separated by colons"
-    echo "# VAR_LIST=\"LOG_PATH:STAGE:DEPOT_PATH\""
+    if [[ -n ${VAR_LIST:-} ]]; then
+      env_assignment VAR_LIST "${VAR_LIST}"
+    else
+      echo "# VAR_LIST=\"LOG_PATH:STAGE:DEPOT_PATH\""
+    fi
+
+    if [[ -n ${kept_lines} ]]; then
+      echo ""
+      echo "# Kept from the previous apply.env"
+      echo "${kept_lines}"
+    fi
 
   } > apply.env
 }
