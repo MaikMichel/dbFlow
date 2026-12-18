@@ -882,6 +882,10 @@ REST_OAUTH_TOKEN_URL REST_OAUTH_BASIC_B64 REST_USES_OAUTH REST_PROXY REST_CLIENT
 DB_TNS DB_APP_USER DB_APP_PWD DB_ADMIN_USER DB_ADMIN_PWD DEPOT_PATH STAGE APP_OFFSET \
 SQLCLI CLEAR_SCHEMA_ON_INIT TEAMS_WEBHOOK_URL LOG_PATH VAR_LIST "
 
+# Variables older dbFlow versions wrote to apply.env and nothing reads any
+# more. They are dropped, not kept as the user's own.
+RETIRED_APPLY_ENV_NAMES=" REST_APP_ID_MAP DO_NOT_CLEAR_SCHEMA_ON_INIT DB_PASSWORD DB_ADMINUSER USE_PROXY APEX_USER "
+
 # env_assignment <name> <value>
 # Prints name=value, the value in double quotes when it holds anything but
 # plain characters, so that sourcing apply.env gives the value back.
@@ -899,6 +903,22 @@ function env_assignment() {
   fi
 }
 
+# previous_apply_value <name> [<file>]
+# Prints the value <name> has in the previous apply.env (default ./apply.env),
+# without the environment overrides: the file is sourced in a subshell.
+function previous_apply_value() {
+  local name=$1 file=${2:-./apply.env}
+
+  [[ -f ${file} ]] || return 0
+  (
+    set +o errexit +o errtrace
+    unset "${name}"
+    # shellcheck source=/dev/null
+    source "${file}" >/dev/null 2>&1
+    printf '%s' "${!name-}"
+  )
+}
+
 # kept_apply_lines [<file>]
 # Prints, exactly as they are, the lines of the previous apply.env (default
 # ./apply.env) that assign a variable write_apply does not write itself, such
@@ -912,6 +932,7 @@ function kept_apply_lines() {
   while IFS= read -r line || [[ -n ${line} ]]; do
     [[ ${line} =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)= ]] || continue
     [[ ${APPLY_ENV_NAMES} == *" ${BASH_REMATCH[2]} "* ]] && continue
+    [[ ${RETIRED_APPLY_ENV_NAMES} == *" ${BASH_REMATCH[2]} "* ]] && continue
     bash -n <<< "${line}" 2>/dev/null || continue
     echo "${line}"
   done < "${file}"
@@ -920,12 +941,13 @@ function kept_apply_lines() {
 # write_apply [<conn_mode>]
 # Without an argument (setup.sh -a) the modes are resolved and validated here.
 # generate passes the connection mode it has already validated.
-# Values the wizard does not ask for (APP_OFFSET, REST_PROXY, REST_CLIENT_TOKEN,
-# TEAMS_WEBHOOK_URL, VAR_LIST) keep their loaded value, from the previous
-# apply.env or the environment; the user's own variables are kept as well.
+# Values the wizard does not ask for (APP_OFFSET, REST_PROXY, TEAMS_WEBHOOK_URL,
+# VAR_LIST) keep their loaded value, from the previous apply.env or the
+# environment; the user's own variables are kept as well. REST_CLIENT_TOKEN is
+# a secret: it comes from wiz_rest_client_token or the previous apply.env only.
 function write_apply() {
   local effective_conn_mode=${1:-}
-  local effective_app_id_map kept_lines
+  local effective_app_id_map kept_lines client_token
 
   if [[ -z ${effective_conn_mode} ]]; then
     effective_conn_mode=$(normalize_conn_mode "${wiz_conn_mode:-${CONN_MODE:-SQLNET}}")
@@ -934,6 +956,9 @@ function write_apply() {
   effective_app_id_map=${wiz_app_id_map:-$(resolve_app_id_map_default)}
   # read before apply.env is overwritten
   kept_lines=$(kept_apply_lines ./apply.env)
+  # a secret: the given one, else the one from the previous apply.env, never
+  # one from the environment (docs/adr/0002)
+  client_token=${wiz_rest_client_token:-$(previous_apply_value REST_CLIENT_TOKEN ./apply.env)}
 
   # apply.env
   {
@@ -959,9 +984,9 @@ function write_apply() {
       echo "REST_OAUTH_BASIC_B64=${wiz_rest_oauth_basic_b64}"
       echo "REST_USES_OAUTH=${wiz_rest_uses_oauth:-TRUE}"
       env_assignment REST_PROXY "${REST_PROXY:-}"
-      if [[ -n ${REST_CLIENT_TOKEN:-} ]]; then
+      if [[ -n ${client_token} ]]; then
         echo "# value printed by rest_compile_api_client.sql"
-        env_assignment REST_CLIENT_TOKEN "${REST_CLIENT_TOKEN}"
+        env_assignment REST_CLIENT_TOKEN "${client_token}"
       else
         echo "# REST_CLIENT_TOKEN=  # set to the value printed by rest_compile_api_client.sql"
       fi

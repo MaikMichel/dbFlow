@@ -174,6 +174,53 @@ assert_line "REST -a -w: keeps REST_PROXY" "${env_file}" "REST_PROXY=http://prox
 assert_line "REST -a -w: keeps REST_CLIENT_TOKEN as an assignment" "${env_file}" "REST_CLIENT_TOKEN=0123abcd"
 assert_line "REST -a -w: keeps APP_OFFSET" "${env_file}" "APP_OFFSET=1000"
 
+#########################################
+# the client token is a secret
+#########################################
+
+project="$(new_project REST)"
+env_file="${project}/apply.env"
+run_setup "${project}" REST_CLIENT_TOKEN=env_token "${COMMON[@]}" "${REST[@]}" -- -a -w
+assert_line "client token from the environment is not written" "${env_file}" \
+  "# REST_CLIENT_TOKEN=  # set to the value printed by rest_compile_api_client.sql"
+assert_no_match "client token from the environment: no assignment" "${env_file}" "^REST_CLIENT_TOKEN="
+
+project="$(new_project REST)"
+env_file="${project}/apply.env"
+customize "${project}"
+run_setup "${project}" REST_CLIENT_TOKEN=env_token "${COMMON[@]}" "${REST[@]}" -- -a -w
+assert_line "client token from the environment: the stored one is kept" "${env_file}" "REST_CLIENT_TOKEN=0123abcd"
+
+run_setup "${project}" wiz_rest_client_token=new_token "${COMMON[@]}" "${REST[@]}" -- -a -w
+assert_line "wiz_rest_client_token replaces the stored one" "${env_file}" "REST_CLIENT_TOKEN=new_token"
+
+project="$(mktemp -d "${WORK}/project.XXXXXX")"
+ln -s "${DBFLOW_DIR}" "${project}/.dbFlow"
+run_setup "${project}" wiz_project_mode=S wiz_rest_client_token=first_token "${COMMON[@]}" "${REST[@]}" -- -g foo -w
+assert_line "new project: wiz_rest_client_token is written" "${project}/apply.env" "REST_CLIENT_TOKEN=first_token"
+
+#########################################
+# retired names
+#########################################
+
+project="$(new_project REST)"
+env_file="${project}/apply.env"
+cat >> "${env_file}" <<'EOF'
+REST_APP_ID_MAP="100:200"
+DO_NOT_CLEAR_SCHEMA_ON_INIT=YES
+DB_PASSWORD=plain
+DB_ADMINUSER=sys
+USE_PROXY=TRUE
+APEX_USER=ADMIN
+EOF
+run_setup "${project}" "${COMMON[@]}" "${REST[@]}" -- -a -w
+assert_no_match "retired names are dropped" "${env_file}" \
+  "^(REST_APP_ID_MAP|DO_NOT_CLEAR_SCHEMA_ON_INIT|DB_PASSWORD|DB_ADMINUSER|USE_PROXY|APEX_USER)="
+
+project="$(new_project REST)"
+env_file="${project}/apply.env"
+customize "${project}"
+run_setup "${project}" "${COMMON[@]}" "${REST[@]}" -- -a -w
 run_setup "${project}" "${COMMON[@]}" "${SQLNET[@]}" -- -a -w
 assert_eq "REST to SQLNET: exits 0" "0" "${rc}"
 assert_no_match "REST to SQLNET: leaves out the REST lines" "${env_file}" "^(# )?REST_"
