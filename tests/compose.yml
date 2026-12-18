@@ -1,0 +1,45 @@
+# Docker test harness (#70): the paired test images (docs/adr/0006) as one
+# compose project. Started by tests/run.sh, which passes tests/versions.env as
+# --env-file, so TEST_IMAGES_TAG and the passwords come from there.
+#
+#   IMAGE_PREFIX  image name prefix, default ghcr.io/maikmichel/dbflow-test-
+#                 (images built locally with tests/images/build.sh: dbflow-test-)
+#   HARNESS_OUT   host folder for the failure folders, default tests/out
+#
+# The ORDS image expects the DB at db:1521/FREEPDB1, so the DB service is db.
+
+name: dbflow-harness
+
+services:
+  db:
+    image: ${IMAGE_PREFIX:-ghcr.io/maikmichel/dbflow-test-}db:${TEST_IMAGES_TAG:?run through tests/run.sh, which reads tests/versions.env}
+    # the image's own check, polled more often than its 60s default
+    healthcheck:
+      test: ["CMD-SHELL", "\"$$ORACLE_BASE/$$CHECK_DB_FILE\" > /dev/null || exit 1"]
+      interval: 5s
+      timeout: 30s
+      start_period: 15m
+      retries: 3
+
+  ords:
+    image: ${IMAGE_PREFIX:-ghcr.io/maikmichel/dbflow-test-}ords:${TEST_IMAGES_TAG:?}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  runner:
+    image: ${IMAGE_PREFIX:-ghcr.io/maikmichel/dbflow-test-}runner:${TEST_IMAGES_TAG:?}
+    command: ["sleep", "infinity"]
+    # no zombie sqlplus/java processes piling up under sleep
+    init: true
+    environment:
+      DB_SYS_PWD: ${DB_SYS_PWD:?}
+      HOST_UID: ${HOST_UID:-0}
+      HOST_GID: ${HOST_GID:-0}
+    volumes:
+      # this dbFlow checkout: every generated project gets it as .dbFlow
+      - ..:/dbflow
+      - ${HARNESS_OUT:-./out}:/out
+
+  # The REST token-only cases go through an nginx service under the compose
+  # profile `cdn`. It comes with #67, its image pinned in versions.env.

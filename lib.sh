@@ -123,8 +123,12 @@ function is_from_environment() {
 }
 
 # load_project_env [dir]
-# Loads the project settings from <dir> (default .): build.env, then apply.env
-# with the environment overrides. A missing file is skipped.
+# Loads the project in <dir>, the project root (default .): build.env, then
+# apply.env with the environment overrides. A missing file is skipped.
+# source_build_env and source_apply_env check each file first: an env file that
+# holds anything but assignments and comments stops the script. Then the
+# schemas and their folders below <dir>/db are determined: they depend on
+# PROJECT_MODE and the *_SCHEMA settings from build.env.
 function load_project_env() {
   local dir=${1:-.}
 
@@ -135,15 +139,205 @@ function load_project_env() {
   if [[ -e ${dir}/apply.env ]]; then
     source_apply_env "${dir}/apply.env"
   fi
+
+  define_folders_and_schemas "${dir}"
+}
+
+# Env files (docs/adr/0008-env-files-hold-only-assignments.md): build.env and
+# apply.env only assign values to variables. Allowed lines, each on its own:
+#   - blank lines and comments, also indented
+#   - [export ]NAME=value, also indented, with an optional trailing " # comment"
+#   - [export ]NAME=( word word ... ): a bash array on one line
+# A value or array element is unquoted without spaces, 'single quoted' or
+# "double quoted". Values may refer to variables ($NAME, ${NAME}), but command
+# substitution, the old arithmetic $[...], parameter transformations, indirect
+# references (${!NAME}), array indexes and substring offsets or lengths that
+# are not a plain number, array elements whose index is not a plain number
+# (A=( [Y]=v )), ;, &&, ||, |, redirects, blocks and values spanning several
+# lines are rejected. The files are still sourced, this is no parser of its
+# own.
+ENV_FILE_NAME='[A-Za-z_][A-Za-z0-9_]*'
+ENV_FILE_SINGLE_QUOTED="'[^']*'"
+# a $ must not start a command substitution: it is followed by anything but (
+ENV_FILE_DOUBLE_QUOTED='"([^"\\`$]|\\.|\$+([^"\\`$(]|\\.))*\$*"'
+ENV_FILE_UNQUOTED_CHAR='[^[:space:]'"'"'"\\`;&|<>()]|\\[^[:space:]]'
+ENV_FILE_UNQUOTED_FIRST_CHAR='[^[:space:]#'"'"'"\\`;&|<>()]|\\[^[:space:]]'
+ENV_FILE_VALUE="(${ENV_FILE_SINGLE_QUOTED}|${ENV_FILE_DOUBLE_QUOTED}|(${ENV_FILE_UNQUOTED_CHAR})+)"
+# the explicit index of an array element, [N]= or [N]+=, where N is a plain
+# number of digits (bash rejects a negative one, [-1]=x, as a bad subscript)
+ENV_FILE_ELEMENT_INDEX='\[[0-9]+\]\+?='
+# in an array, a word starting with # is a comment; a quoted element may have
+# an index, [0]="x" (an unquoted one, [0]=x, is checked by
+# is_env_file_unsafe_element_index)
+ENV_FILE_ELEMENT="((${ENV_FILE_ELEMENT_INDEX})?(${ENV_FILE_SINGLE_QUOTED}|${ENV_FILE_DOUBLE_QUOTED})|(${ENV_FILE_UNQUOTED_FIRST_CHAR})(${ENV_FILE_UNQUOTED_CHAR})*)"
+ENV_FILE_END='([[:space:]]+#.*)?[[:space:]]*$'
+# the start of an assignment; BASH_REMATCH[2] is the name of the variable
+ENV_FILE_ASSIGN="^[[:space:]]*(export[[:space:]]+)?(${ENV_FILE_NAME})="
+ENV_FILE_LINE_RE="${ENV_FILE_ASSIGN}${ENV_FILE_VALUE}?${ENV_FILE_END}"
+ENV_FILE_ARRAY_RE="${ENV_FILE_ASSIGN}\\([[:space:]]*(${ENV_FILE_ELEMENT}[[:space:]]+)*(${ENV_FILE_ELEMENT})?[[:space:]]*\\)${ENV_FILE_END}"
+
+# the start of a reference: ${NAME, ${#NAME, ${!NAME, optionally followed by
+# an array index [...]; BASH_REMATCH[3] is the index
+ENV_FILE_REF_START_RE='^\$\{[!#]?([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])(\[([^]]*)\])?'
+# ${NAME@op}, ${ARR[@]@op}, ${!NAME@op}: a parameter transformation; @P runs
+# the command substitutions in the value of NAME (bash 4.4 and later)
+ENV_FILE_TRANSFORMATION_RE="${ENV_FILE_REF_START_RE}@[^}]"
+# a plain number: 1, -1, (-1), also with spaces around it
+ENV_FILE_NUMBER_RE='^[[:space:]]*(-?[0-9]+|\([[:space:]]*-?[0-9]+[[:space:]]*\))[[:space:]]*$'
+# after the name and index of a reference: a substring :offset or
+# :offset:length; BASH_REMATCH[1] is the offset, BASH_REMATCH[3] the length
+ENV_FILE_SUBSTRING_RE='^:([^:}]*)(:([^}]*))?'
+
+# ${!NAME[@]} and ${!NAME[*]}: the keys of an array
+ENV_FILE_KEYS_RE='^\$\{!'"${ENV_FILE_NAME}"'\[[@*]\]\}'
+
+# is_env_file_indirect_ref <text>: true when <text> starts with an indirect
+# reference ${!NAME...}, which expands the reference held in NAME, such as
+# X[$(cmd)]. Allowed are only the keys of an array, ${!NAME[@]} and ${!NAME[*]}.
+function is_env_file_indirect_ref() {
+  local text=$1
+  [[ ${text} == '${!'* ]] || return 1
+  [[ ${text} =~ ${ENV_FILE_KEYS_RE} ]] && return 1
+  return 0
+}
+
+# is_env_file_old_arithmetic <text>: true when <text> starts with the old
+# arithmetic $[...]. Bash evaluates it as arithmetic, which expands the value
+# of a variable in it again and runs a $(...) hidden there.
+function is_env_file_old_arithmetic() {
+  [[ $1 == '$['* ]]
+}
+
+# is_env_file_unsafe_arithmetic_ref <text>: true when <text> starts with a
+# reference whose array index, substring offset or substring length is not a
+# plain number, such as ${X[Y]}, ${X:Y} or ${X:0:Y}. Bash evaluates these as
+# arithmetic, which expands the value of Y again and runs a $(...) hidden there.
+# Allowed are a plain number (${X[0]}, ${X:1}, ${X:0:3}, ${X: -1}), the index
+# @ or * (${X[@]}, ${X[*]}) and the defaults ${X:-v}, ${X:=v}, ${X:+v}, ${X:?v}.
+function is_env_file_unsafe_arithmetic_ref() {
+  local text=$1 index offset length has_length
+  [[ ${text} =~ ${ENV_FILE_REF_START_RE} ]] || return 1
+  if [[ -n ${BASH_REMATCH[2]} ]]; then
+    index=${BASH_REMATCH[3]}
+    [[ ${index} == @ || ${index} == '*' || ${index} =~ ${ENV_FILE_NUMBER_RE} ]] || return 0
+  fi
+
+  # ${X:-v}, ${X:=v}, ${X:+v}, ${X:?v} are no substrings
+  text=${text:${#BASH_REMATCH[0]}}
+  [[ ${text} == :[-=+?]* ]] && return 1
+  [[ ${text} =~ ${ENV_FILE_SUBSTRING_RE} ]] || return 1
+  offset=${BASH_REMATCH[1]} has_length=${BASH_REMATCH[2]} length=${BASH_REMATCH[3]}
+  [[ ${offset} =~ ${ENV_FILE_NUMBER_RE} ]] || return 0
+  [[ -z ${has_length} || ${length} =~ ${ENV_FILE_NUMBER_RE} ]] || return 0
+  return 1
+}
+
+# is_env_file_unsafe_element_index <text>: true when <text> starts with an
+# unquoted array element [INDEX]=value whose INDEX is not a plain number, such
+# as [Y]=v, [$Y]=v or []=v. In A=( [Y]=v ) bash evaluates the index as
+# arithmetic, which expands the value of Y again and runs a $(...) hidden there.
+# Bash takes a word as an index assignment only when the ] that closes its
+# leading [ is directly followed by = or +=. It pairs nested brackets, as in
+# [a[Y]]=v, and nothing else: no quote, backslash or ${...}, so [Y\]=v is one
+# too. "[A-Z]", '[x]=y', x[1]=y, [Y]x=v, [1]]=v and [1][Y]=v stay literal.
+function is_env_file_unsafe_element_index() {
+  local word=${1%%[[:space:]]*} i depth=0
+  for (( i = 0; i < ${#word}; i++ )); do
+    case ${word:i:1} in
+      '[') depth=$((depth + 1)) ;;
+      ']') depth=$((depth - 1)); [[ ${depth} -eq 0 ]] && break ;;
+    esac
+  done
+  [[ ${depth} -eq 0 && ( ${word:i+1} == '='* || ${word:i+1} == '+='* ) ]] || return 1
+  [[ ${word} =~ ^${ENV_FILE_ELEMENT_INDEX} ]] && return 1
+  return 0
+}
+
+# has_env_file_unsafe_ref <line>: true when <line> holds, outside single
+# quotes, the old arithmetic $[...] (is_env_file_old_arithmetic), a
+# parameter transformation, an indirect reference (is_env_file_indirect_ref),
+# a reference whose number positions are not plain numbers
+# (is_env_file_unsafe_arithmetic_ref) or an array element whose index is not
+# a plain number (is_env_file_unsafe_element_index). Each of these holds ${
+# or [. $$ is the process id, so a $[...] or ${...} right after it is literal
+# text. <line> matches ENV_FILE_LINE_RE or ENV_FILE_ARRAY_RE, so quotes are
+# balanced, and an unquoted word starts after unquoted whitespace or the ( of
+# an array only.
+function has_env_file_unsafe_ref() {
+  local line=$1 i char quote="" word_start=""
+  [[ ${line} == *'${'* || ${line} == *'['* ]] || return 1
+
+  for (( i = 0; i < ${#line}; i++ )); do
+    char=${line:i:1}
+    if [[ ${quote} == "'" ]]; then
+      [[ ${char} == "'" ]] && quote=""
+      continue
+    fi
+    if [[ -n ${word_start} && ${char} == '[' ]]; then
+      is_env_file_unsafe_element_index "${line:i}" && return 0
+    fi
+    word_start=""
+    case ${char} in
+      \\) i=$((i + 1)) ;;
+      \") if [[ ${quote} == '"' ]]; then quote=""; else quote='"'; fi ;;
+      \') [[ -z ${quote} ]] && quote="'" ;;
+      \$) if [[ ${line:i+1:1} == '$' ]]; then i=$((i + 1)); continue; fi
+          is_env_file_old_arithmetic "${line:i}" && return 0
+          [[ ${line:i} =~ ${ENV_FILE_TRANSFORMATION_RE} ]] && return 0
+          is_env_file_indirect_ref "${line:i}" && return 0
+          is_env_file_unsafe_arithmetic_ref "${line:i}" && return 0 ;;
+      '#') [[ -z ${quote} && ${i} -gt 0 && ${line:i-1:1} == [[:space:]] ]] && return 1 ;;
+      [[:space:]]|'(') [[ -z ${quote} ]] && word_start=1 ;;
+    esac
+  done
+  return 1
+}
+
+# is_env_file_line <line>: true when <line> is allowed in an env file
+function is_env_file_line() {
+  local line=$1
+  [[ ${line} =~ ^[[:space:]]*(#.*)?$ ]] && return 0
+  if [[ ${line} =~ ${ENV_FILE_LINE_RE} || ${line} =~ ${ENV_FILE_ARRAY_RE} ]]; then
+    has_env_file_unsafe_ref "${line}" && return 1
+    return 0
+  fi
+  return 1
+}
+
+# check_env_file <file>
+# Prints an error naming <file>, the line number and the line for every line
+# that is not allowed in an env file, and returns 1 when there is one.
+function check_env_file() {
+  local file=$1 line nr=0 invalid=0
+
+  while IFS= read -r line || [[ -n ${line} ]]; do
+    nr=$((nr + 1))
+    is_env_file_line "${line}" && continue
+    if [[ ${invalid} -eq 0 ]]; then
+      echo_fatal "${file} may only hold assignments and comments (docs/adr/0008-env-files-hold-only-assignments.md):"
+    fi
+    invalid=1
+    echo_error "${file}:${nr}: ${line%$'\r'}"
+  done < "${file}"
+
+  if [[ ${invalid} -eq 1 ]]; then
+    echo_error "Allowed: blank lines, comments, NAME=value, export NAME=value and NAME=( ... ) on one line. A value may refer to variables, but runs no commands."
+    return 1
+  fi
 }
 
 # source_build_env <file>
-# Sources build.env with errexit, errtrace, pipefail and nullglob switched off
-# (a failing command in build.env does not stop the script) and restores them
-# afterwards. DEBUG set in build.env enables xtrace.
+# Checks build.env (check_env_file) and stops the script when it holds anything
+# but assignments and comments. Then sources it with nullglob switched off, so
+# an unquoted glob such as MY_FOLDERS=( db/* ) expands as it always did (a pattern
+# that matches nothing stays as it is), and with errexit, errtrace and pipefail
+# switched off; all are restored afterwards. DEBUG set in build.env enables
+# xtrace.
 function source_build_env() {
   local file=$1
   local shellopts=":${SHELLOPTS}:" nullglob_was_on=""
+
+  check_env_file "${file}" || exit 1
   shopt -q nullglob && nullglob_was_on="yes"
 
   set +o errexit +o errtrace +o pipefail
@@ -161,12 +355,16 @@ function source_build_env() {
 }
 
 # source_apply_env [file]
-# Sources apply.env (default ./apply.env), then puts back the environment value
-# of every variable the file defines that was in the environment at start.
-# Prints the names (never the values) of those variables in one line.
+# Checks apply.env (default ./apply.env, check_env_file) and stops the script
+# when it holds anything but assignments and comments. Then sources it and puts
+# back the environment value of every variable the file defines that was in the
+# environment at start. Prints the names (never the values) of those variables
+# in one line.
 function source_apply_env() {
   local file=${1:-./apply.env}
   local name saved names=""
+
+  check_env_file "${file}" || exit 1
 
   # shellcheck source=/dev/null
   source "${file}"
@@ -727,12 +925,17 @@ function get_schema_from_file_name() {
 }
 
 
-# fill dbschema and dbfolder
+# define_folders_and_schemas [dir]
+# Sets DBFOLDERS, DBSCHEMAS and SCHEMAS for the project in <dir> (default .).
+# In FLEX they come from the folders below <dir>/db, otherwise from the
+# *_SCHEMA settings. They hold bare names: a caller whose <dir> is not the
+# current directory puts <dir>/db/ in front itself.
 function define_folders_and_schemas() {
+  local dir=${1:-.}
   DBFOLDERS=()
   DBSCHEMAS=()
-  if [[ -d "db" ]]; then
-    for d in $(find db -maxdepth 1 -mindepth 1 -type d | sort -f)
+  if [[ -d "${dir}/db" ]]; then
+    for d in $(find "${dir}/db" -maxdepth 1 -mindepth 1 -type d | sort -f)
     do
       folder=$(basename "${d}")
       if [[ ${folder} != "_setup" ]] && [[ ${folder} != ".hooks" ]]; then
@@ -758,8 +961,6 @@ function define_folders_and_schemas() {
     DBFOLDERS=(${SCHEMAS[@]})
   fi
 }
-
-define_folders_and_schemas
 
 function write_line_if_not_exists () {
   local line=$1
@@ -929,6 +1130,22 @@ function rewrite_file() {
 # decode_or_write_back_pwd <name>: a value starting with ! is base64 encoded
 # and gets decoded; any other non-empty value is written back to ./apply.env
 # encoded, unless it came from the environment.
+# apply_env_value_refers_to_variable <name>
+# Returns 0 when the last line of ./apply.env assigning <name> holds a $ outside
+# single quotes: its value refers to a variable (DB_APP_PWD=${CI_SECRET}) and
+# may come from the environment, so it is never written back.
+function apply_env_value_refers_to_variable() {
+  local name=$1 line found="" value
+
+  [[ -f ./apply.env ]] || return 1
+  while IFS= read -r line || [[ -n ${line} ]]; do
+    [[ ${line} =~ ${ENV_FILE_ASSIGN} && ${BASH_REMATCH[2]} == "${name}" ]] && found=${line}
+  done < ./apply.env
+  value=${found#*=}
+  [[ ${value} == \'* ]] && return 1
+  [[ ${value} == *\$* ]]
+}
+
 function decode_or_write_back_pwd() {
   local var=$1
   local var_content="${!var}"
@@ -936,7 +1153,8 @@ function decode_or_write_back_pwd() {
 
   if [[ $var_content == !* ]]; then
     printf -v "${var}" '%s' "$(echo "${var_content:1}" | base64 --decode)"
-  elif [[ -n $var_content ]] && ! is_from_environment "${var}"; then
+  elif [[ -n $var_content ]] && ! is_from_environment "${var}" \
+       && ! apply_env_value_refers_to_variable "${var}"; then
     pwd_enc=$(encode_pwd "${var_content}")
 
     # sed delimiter |: the base64 alphabet contains / but not |, so the

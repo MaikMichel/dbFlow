@@ -690,17 +690,17 @@ function wizard() {
     read -r -p "$(printf "Enter username of admin user (${BUNLINE}admin${NC}, ${BUNLINE}sys${NC}, ...) [${BGRAY}${local_db_admin_user}${NC}]: ")" wiz_db_admin_user
     wiz_db_admin_user=${wiz_db_admin_user:-"${local_db_admin_user}"}
 
-    wizard_ask4pwd "$(printf "Enter password for ${BUNLINE}${wiz_db_admin_user}${NC} [${BGRAY}leave blank and you will be asked for${NC}]: ")"
+    wizard_ask4pwd "$(printf "Enter password for ${BUNLINE}${wiz_db_admin_user}${NC} [${BGRAY}$(password_hint DB_ADMIN_PWD DB_ADMIN_USER "${wiz_db_admin_user}")${NC}]: ")"
     if [[ ${pass} != "" ]]; then
       wiz_db_admin_pwd=`echo "${pass}"`
     fi
 
     if [[ $(toLowerCase "${wiz_project_mode}") != "s" ]]; then
       wiz_db_app_user=${DB_APP_USER-"${wiz_project_name}_depl"}
-      wizard_ask4pwd "$(printf "Enter password for deployment_user (proxyuser: ${BUNLINE}${wiz_db_app_user}${NC}) [${BGRAY}leave blank and you will be asked for${NC}]: ")"
+      wizard_ask4pwd "$(printf "Enter password for deployment_user (proxyuser: ${BUNLINE}${wiz_db_app_user}${NC}) [${BGRAY}$(password_hint DB_APP_PWD DB_APP_USER "${wiz_db_app_user}")${NC}]: ")"
     else
       wiz_db_app_user=${DB_APP_USER-"${wiz_project_name}"}
-      wizard_ask4pwd "$(printf "Enter password for user ${BUNLINE}${wiz_db_app_user}${NC} [${BGRAY}leave blank and you will be asked for${NC}]: ")"
+      wizard_ask4pwd "$(printf "Enter password for user ${BUNLINE}${wiz_db_app_user}${NC} [${BGRAY}$(password_hint DB_APP_PWD DB_APP_USER "${wiz_db_app_user}")${NC}]: ")"
     fi
     if [[ ${pass} != "" ]]; then
       wiz_db_app_pwd=`echo "${pass}"`
@@ -845,18 +845,160 @@ function check_apply_wiz_vars() {
   fi
 }
 
+# The variables write_apply writes itself, in either connection mode. Any other
+# assignment in the previous apply.env is kept, see kept_apply_lines.
+APPLY_ENV_NAMES=" CONN_MODE APP_ID_MAP REST_SQL_URL REST_APP_SCHEMA REST_WORKSPACE \
+REST_OAUTH_TOKEN_URL REST_OAUTH_BASIC_B64 REST_USES_OAUTH REST_PROXY REST_CLIENT_TOKEN \
+DB_TNS DB_APP_USER DB_APP_PWD DB_ADMIN_USER DB_ADMIN_PWD DEPOT_PATH STAGE APP_OFFSET \
+SQLCLI CLEAR_SCHEMA_ON_INIT TEAMS_WEBHOOK_URL LOG_PATH VAR_LIST "
+
+# Variables older dbFlow versions wrote to apply.env and nothing reads any
+# more. They are dropped, not kept as the user's own.
+RETIRED_APPLY_ENV_NAMES=" REST_APP_ID_MAP DO_NOT_CLEAR_SCHEMA_ON_INIT DB_PASSWORD DB_ADMINUSER USE_PROXY APEX_USER "
+
+# env_assignment <name> <value>
+# Prints name=value, the value in double quotes when it holds anything but
+# plain characters, so that sourcing apply.env gives the value back.
+function env_assignment() {
+  local name=$1 value=$2
+
+  if [[ ${value} =~ ^[A-Za-z0-9_./:,@%+=-]*$ ]]; then
+    echo "${name}=${value}"
+  else
+    value=${value//\\/\\\\}
+    value=${value//\"/\\\"}
+    value=${value//\$/\\\$}
+    value=${value//\`/\\\`}
+    echo "${name}=\"${value}\""
+  fi
+}
+
+# previous_apply_value <name> [<file>]
+# Prints the value <name> has in the previous apply.env (default ./apply.env),
+# without the environment overrides: the file is sourced in a subshell.
+function previous_apply_value() {
+  local name=$1 file=${2:-./apply.env}
+
+  [[ -f ${file} ]] || return 0
+  (
+    set +o errexit +o errtrace
+    unset "${name}"
+    # shellcheck source=/dev/null
+    source "${file}" >/dev/null 2>&1
+    printf '%s' "${!name-}"
+  )
+}
+
+# stored_secret_line <name> [<file>]
+# Prints, exactly as it is, the last line of the previous apply.env (default
+# ./apply.env) that assigns <name> a value that is not empty. Prints nothing
+# when there is none. The line is copied, not built from the sourced value:
+# a value that refers to a variable (DB_APP_PWD=${CI_SECRET}) stays a
+# reference, so a secret from the environment is never written to apply.env
+# (docs/adr/0002). The file has passed check_env_file (docs/adr/0008), so the
+# line is a complete top-level assignment.
+function stored_secret_line() {
+  local name=$1 file=${2:-./apply.env} line found="" value
+
+  [[ -f ${file} ]] || return 0
+  while IFS= read -r line || [[ -n ${line} ]]; do
+    [[ ${line} =~ ${ENV_FILE_ASSIGN} ]] || continue
+    [[ ${BASH_REMATCH[2]} == "${name}" ]] && found=${line}
+  done < "${file}"
+  [[ -n ${found} ]] || return 0
+
+  value=${found#*=}
+  [[ ${value} =~ ^(\"\"|\'\')?([[:space:]]+#.*)?[[:space:]]*$ ]] && return 0
+  echo "${found}"
+}
+
+# stored_password_line <pwd_name> <user_name> <user> [<file>]
+# Prints the stored password line of <pwd_name> (see stored_secret_line), still
+# encoded, when <user_name> in the previous apply.env is <user> (ignoring
+# case, like Oracle does for unquoted names). Prints nothing otherwise: the
+# password belongs to another user or there is none.
+function stored_password_line() {
+  local pwd_name=$1 user_name=$2 user=$3 file=${4:-./apply.env}
+  local line previous_user
+
+  line=$(stored_secret_line "${pwd_name}" "${file}")
+  [[ -n ${line} ]] || return 0
+  previous_user=$(previous_apply_value "${user_name}" "${file}")
+  [[ $(toLowerCase "${previous_user}") == $(toLowerCase "${user}") ]] || return 0
+
+  echo "${line}"
+}
+
+# password_hint <pwd_name> <user_name> <user>
+# The hint of the wizard's password question for <user>.
+function password_hint() {
+  if [[ -n $(stored_password_line "$1" "$2" "$3") ]]; then
+    echo "leave blank to keep the stored password"
+  else
+    echo "leave blank and you will be asked for"
+  fi
+}
+
+# write_password <pwd_name> <user_name> <user> <new_password>
+# Prints the line of <pwd_name>: the new password encoded when one is given,
+# else the stored password of <user>, else an empty assignment.
+function write_password() {
+  local pwd_name=$1 user_name=$2 user=$3 new_pwd=$4 line
+
+  if [[ -n ${new_pwd} ]]; then
+    echo "${pwd_name}=\"!$(encode_pwd "${new_pwd}")\""
+    return 0
+  fi
+
+  line=$(stored_password_line "${pwd_name}" "${user_name}" "${user}")
+  echo "${line:-${pwd_name}=}"
+}
+
+# kept_apply_lines [<file>]
+# Prints, exactly as they are, the lines of the previous apply.env (default
+# ./apply.env) that assign a variable write_apply does not write itself, such
+# as the variables VAR_LIST hands to the hooks. Comments are left out. The file
+# has passed check_env_file in source_apply_env (docs/adr/0008), so every
+# assignment is complete on its own line.
+function kept_apply_lines() {
+  local file=${1:-./apply.env} line
+
+  [[ -f ${file} ]] || return 0
+  while IFS= read -r line || [[ -n ${line} ]]; do
+    [[ ${line} =~ ${ENV_FILE_ASSIGN} ]] || continue
+    [[ ${APPLY_ENV_NAMES} == *" ${BASH_REMATCH[2]} "* ]] && continue
+    [[ ${RETIRED_APPLY_ENV_NAMES} == *" ${BASH_REMATCH[2]} "* ]] && continue
+    echo "${line}"
+  done < "${file}"
+}
+
 # write_apply [<conn_mode>]
 # Without an argument (setup.sh -a) the modes are resolved and validated here.
 # generate passes the connection mode it has already validated.
+# Values the wizard does not ask for (APP_OFFSET, REST_PROXY, TEAMS_WEBHOOK_URL,
+# VAR_LIST) keep their loaded value, from the previous apply.env or the
+# environment; the user's own variables are kept as well. REST_CLIENT_TOKEN is
+# a secret: it comes from wiz_rest_client_token or the previous apply.env only.
 function write_apply() {
   local effective_conn_mode=${1:-}
-  local effective_app_id_map
+  local effective_app_id_map kept_lines client_token_line app_pwd_line admin_pwd_line
 
   if [[ -z ${effective_conn_mode} ]]; then
     effective_conn_mode=$(normalize_conn_mode "${wiz_conn_mode:-${CONN_MODE:-SQLNET}}")
     check_apply_wiz_vars "${effective_conn_mode}" "$(normalize_project_mode "${wiz_project_mode:-${PROJECT_MODE:-SINGLE}}")"
   fi
   effective_app_id_map=${wiz_app_id_map:-$(resolve_app_id_map_default)}
+  # read before apply.env is overwritten
+  kept_lines=$(kept_apply_lines ./apply.env)
+  # a secret: the given one, else the one from the previous apply.env, never
+  # one from the environment (docs/adr/0002)
+  if [[ -n ${wiz_rest_client_token:-} ]]; then
+    client_token_line=$(env_assignment REST_CLIENT_TOKEN "${wiz_rest_client_token}")
+  else
+    client_token_line=$(stored_secret_line REST_CLIENT_TOKEN ./apply.env)
+  fi
+  app_pwd_line=$(write_password DB_APP_PWD DB_APP_USER "${wiz_db_app_user:-}" "${wiz_db_app_pwd:-}")
+  admin_pwd_line=$(write_password DB_ADMIN_PWD DB_ADMIN_USER "${wiz_db_admin_user:-}" "${wiz_db_admin_pwd:-}")
 
   # apply.env
   {
@@ -881,8 +1023,13 @@ function write_apply() {
       echo "REST_OAUTH_TOKEN_URL=${wiz_rest_oauth_token_url}"
       echo "REST_OAUTH_BASIC_B64=${wiz_rest_oauth_basic_b64}"
       echo "REST_USES_OAUTH=${wiz_rest_uses_oauth:-TRUE}"
-      echo "REST_PROXY="
-      echo "# REST_CLIENT_TOKEN=  # set to the value printed by rest_compile_api_client.sql"
+      env_assignment REST_PROXY "${REST_PROXY:-}"
+      if [[ -n ${client_token_line} ]]; then
+        echo "# value printed by rest_compile_api_client.sql"
+        echo "${client_token_line}"
+      else
+        echo "# REST_CLIENT_TOKEN=  # set to the value printed by rest_compile_api_client.sql"
+      fi
       echo ""
     else
       echo "# DB Connection"
@@ -890,21 +1037,11 @@ function write_apply() {
       echo ""
       echo "# Deployment User"
       echo "DB_APP_USER=${wiz_db_app_user}"
-      if [[ ${wiz_db_app_pwd} != "" ]]; then
-        wiz_db_app_pwd=$(encode_pwd "${wiz_db_app_pwd}")
-        echo "DB_APP_PWD=\"!${wiz_db_app_pwd}\""
-      else
-        echo "DB_APP_PWD="
-      fi
+      echo "${app_pwd_line}"
       echo ""
       echo "# SYS/ADMIN Pass"
       echo "DB_ADMIN_USER=${wiz_db_admin_user}"
-      if [[ ${wiz_db_admin_pwd} != "" ]]; then
-        wiz_db_admin_pwd=$(encode_pwd "${wiz_db_admin_pwd}")
-        echo "DB_ADMIN_PWD=\"!${wiz_db_admin_pwd}\""
-      else
-        echo "DB_ADMIN_PWD="
-      fi
+      echo "${admin_pwd_line}"
       echo ""
     fi
 
@@ -917,7 +1054,7 @@ function write_apply() {
     echo ""
     echo ""
     echo "# ADD this to original APP-NUM"
-    echo "APP_OFFSET=0"
+    env_assignment APP_OFFSET "${wiz_app_offset:-${APP_OFFSET:-0}}"
     echo ""
     echo "# Scripts are executed with"
     echo "SQLCLI=${wiz_sqlcli}"
@@ -926,13 +1063,23 @@ function write_apply() {
     echo "CLEAR_SCHEMA_ON_INIT=${wiz_clear_schema_on_init}"
     echo ""
     echo "# TEAMS Channel to Post to on success"
-    echo "TEAMS_WEBHOOK_URL="
+    env_assignment TEAMS_WEBHOOK_URL "${TEAMS_WEBHOOK_URL:-}"
     echo ""
     echo "# Path to pace logs and artifacts into after installation"
     echo "LOG_PATH=${wiz_logpath}"
     echo ""
     echo "# List of Environment Vars to inject into global hooks, separated by colons"
-    echo "# VAR_LIST=\"LOG_PATH:STAGE:DEPOT_PATH\""
+    if [[ -n ${VAR_LIST:-} ]]; then
+      env_assignment VAR_LIST "${VAR_LIST}"
+    else
+      echo "# VAR_LIST=\"LOG_PATH:STAGE:DEPOT_PATH\""
+    fi
+
+    if [[ -n ${kept_lines} ]]; then
+      echo ""
+      echo "# Kept from the previous apply.env"
+      echo "${kept_lines}"
+    fi
 
   } > apply.env
 }
@@ -1478,7 +1625,7 @@ function check_params_and_run_command() {
 
   if [[ ${apply_option} == "YES" ]]; then
     if [[ -f "./build.env" ]]; then
-      source "./build.env"
+      source_build_env ./build.env
 
       if [[ ${wizard_option} != "YES" ]]; then
         wizard ${PROJECT} ${envonly_option} ${apply_option}
