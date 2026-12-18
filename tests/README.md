@@ -20,6 +20,7 @@ bash tests/unit/keep_stored_passwords.test.sh
 bash tests/unit/harness_assert.test.sh
 bash tests/unit/harness_run.test.sh
 bash tests/unit/harness_fixture.test.sh
+bash tests/unit/flex_schemas.test.sh
 ```
 
 ## Docker test harness

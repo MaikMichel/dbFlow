@@ -81,7 +81,7 @@ TRAILING_QUOTED="value" # a comment
 INTENT_PREFIXES=( Feat Fix )
 INTENT_NAMES=(Features Fixes)
 EMPTY_ARRAY=()
-SCHEMAS=( $PROJECT ${APP_SCHEMA} "quoted word" 'single word' )
+MY_SCHEMAS=( $PROJECT ${APP_SCHEMA} "quoted word" 'single word' )
 ALL_SCHEMAS=( "${SCHEMAS[@]}" ${INTENT_PREFIXES[@]} )
 ARRAY_WITH_COMMENT=( a b ) # a comment
 export EXPORTED_ARRAY=( a )
@@ -119,7 +119,7 @@ PID_BRACES=$${X[Y]}
 PID_INDIRECT=$${!Y}
 PID_SUBSTRING=$${X:Y}
 EOF
-  load "${dir}" 'echo "loaded: [${PROJECT}] [${APP_SCHEMA}] [${SCHEMAS[2]}] [${DOUBLE}] [${INTENT_NAMES[1]}] [${INDEX_NUMBER}] [${INDEX_COUNT}] [${INDEX_SINGLE}] [${SUBSTR_OFFSET}] [${SUBSTR_LENGTH}] [${SUBSTR_NEGATIVE}] [${SUBSTR_PARENS}] [${SUBSTR_ARRAY[0]}] [${DEFAULT_ASSIGN}] [${DEFAULT_ALT}] [${DEFAULT_PLAIN}] [${KEYS_AT}] [${KEYS_STAR}] [${ELEMENT_INDEX[12]}] [${ELEMENT_INDEX[13]}] [${ELEMENT_INDEX_NO_SPACE[1]}] [${ELEMENT_INDEX_MIXED[6]}] [${ELEMENT_BRACKETS[0]}] [${ELEMENT_BRACKETS[1]}] [${ELEMENT_INDEX_APPEND[12]}] [${ELEMENT_INDEX_APPEND[14]}] [${ELEMENT_NOT_AN_INDEX[*]}] [${OLD_ARITHMETIC_SINGLE}] [${OLD_ARITHMETIC_ESCAPED}] [${OLD_ARITHMETIC_ESCAPED_DOUBLE}] [${OLD_ARITHMETIC_ARRAY[*]}] [${PID_BRACKETS#$$}] [${PID_BRACKETS_DOUBLE#$$}] [${PID_BRACES#$$}] [${PID_INDIRECT#$$}] [${PID_SUBSTRING#$$}]"'
+  load "${dir}" 'echo "loaded: [${PROJECT}] [${APP_SCHEMA}] [${MY_SCHEMAS[2]}] [${DOUBLE}] [${INTENT_NAMES[1]}] [${INDEX_NUMBER}] [${INDEX_COUNT}] [${INDEX_SINGLE}] [${SUBSTR_OFFSET}] [${SUBSTR_LENGTH}] [${SUBSTR_NEGATIVE}] [${SUBSTR_PARENS}] [${SUBSTR_ARRAY[0]}] [${DEFAULT_ASSIGN}] [${DEFAULT_ALT}] [${DEFAULT_PLAIN}] [${KEYS_AT}] [${KEYS_STAR}] [${ELEMENT_INDEX[12]}] [${ELEMENT_INDEX[13]}] [${ELEMENT_INDEX_NO_SPACE[1]}] [${ELEMENT_INDEX_MIXED[6]}] [${ELEMENT_BRACKETS[0]}] [${ELEMENT_BRACKETS[1]}] [${ELEMENT_INDEX_APPEND[12]}] [${ELEMENT_INDEX_APPEND[14]}] [${ELEMENT_NOT_AN_INDEX[*]}] [${OLD_ARITHMETIC_SINGLE}] [${OLD_ARITHMETIC_ESCAPED}] [${OLD_ARITHMETIC_ESCAPED_DOUBLE}] [${OLD_ARITHMETIC_ARRAY[*]}] [${PID_BRACKETS#$$}] [${PID_BRACKETS_DOUBLE#$$}] [${PID_BRACES#$$}] [${PID_INDIRECT#$$}] [${PID_SUBSTRING#$$}]"'
   assert_eq "${env_name}: every allowed line form passes" "0" "${rc}"
   assert_contains "${env_name}: the file is sourced after the check" \
     "loaded: [foo] [foo_app] [quoted word] [a b # not a comment] [Fixes] [Feat] [2] [\${X[Y]}] [oo] [fo] [o] [oo] [Fix] [v] [alt] [default] [0 1] [0 1] [x] [y z] [b] [c] [[A-Z]] [[x]=y] [x] [y] [[1]]=v [1][Y]=v [a]b]=v [[]=v] [\$[Y]] [\$[Y]] [\$[Y]] [\$[Y] \$[Y]] [[Y]] [[Y]] [{X[Y]}] [{!Y}] [{X:Y}]" "${out}"
