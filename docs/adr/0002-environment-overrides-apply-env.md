@@ -13,6 +13,6 @@ Every variable that exists in the environment when a dbFlow script starts wins o
 - A variable still exported in a developer's shell (e.g. `DB_TNS` from another project) silently changes the target, which is why the override is always printed.
 - The environment has to be recorded at script start, before `build.env` is sourced, so that a value from `build.env` is not mistaken for an environment value.
 
-## Amendment (2026-12-18)
+## Amendment: generating apply.env writes environment values, except secrets (#110)
 
 Generating `apply.env` with `setup.sh` is not a run: there a value from the environment is the default for its variable and is written to the new file (#110). Secrets are the exception: a password or the client token from the environment is never written; the value from the previous `apply.env` is kept, or one given through a `wiz_*` variable is written.
