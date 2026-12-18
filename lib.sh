@@ -146,9 +146,10 @@ function load_project_env() {
 #   - [export ]NAME=( word word ... ): a bash array on one line
 # A value or array element is unquoted without spaces, 'single quoted' or
 # "double quoted". Values may refer to variables ($NAME, ${NAME}), but command
-# substitution, parameter transformations, array indexes and substring
-# offsets or lengths that are no plain number, ;, &&, ||, |, redirects, blocks
-# and values spanning several lines are rejected. The files are still sourced, this is no parser of its own.
+# substitution, parameter transformations, indirect references (${!NAME}),
+# array indexes and substring offsets or lengths that are not a plain number,
+# ;, &&, ||, |, redirects, blocks and values spanning several lines are
+# rejected. The files are still sourced, this is no parser of its own.
 ENV_FILE_NAME='[A-Za-z_][A-Za-z0-9_]*'
 ENV_FILE_SINGLE_QUOTED="'[^']*'"
 # a $ must not start a command substitution: it is followed by anything but (
@@ -164,15 +165,14 @@ ENV_FILE_ASSIGN="^[[:space:]]*(export[[:space:]]+)?(${ENV_FILE_NAME})="
 ENV_FILE_LINE_RE="${ENV_FILE_ASSIGN}${ENV_FILE_VALUE}?${ENV_FILE_END}"
 ENV_FILE_ARRAY_RE="${ENV_FILE_ASSIGN}\\([[:space:]]*(${ENV_FILE_ELEMENT}[[:space:]]+)*(${ENV_FILE_ELEMENT})?[[:space:]]*\\)${ENV_FILE_END}"
 
-# ${NAME@op}, ${ARR[@]@op}, ${!NAME@op}: a parameter transformation; @P runs
-# the command substitutions in the value of NAME (bash 4.4 and later)
-ENV_FILE_TRANSFORMATION_RE='^\$\{[!#]?([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])(\[[^]]*\])?@[^}]'
 # the start of a reference: ${NAME, ${#NAME, ${!NAME, optionally followed by
 # an array index [...]; BASH_REMATCH[3] is the index
 ENV_FILE_REF_START_RE='^\$\{[!#]?([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])(\[([^]]*)\])?'
+# ${NAME@op}, ${ARR[@]@op}, ${!NAME@op}: a parameter transformation; @P runs
+# the command substitutions in the value of NAME (bash 4.4 and later)
+ENV_FILE_TRANSFORMATION_RE="${ENV_FILE_REF_START_RE}@[^}]"
 # a plain number: 1, -1, (-1), also with spaces around it
 ENV_FILE_NUMBER_RE='^[[:space:]]*(-?[0-9]+|\([[:space:]]*-?[0-9]+[[:space:]]*\))[[:space:]]*$'
-
 # after the name and index of a reference: a substring :offset or
 # :offset:length; BASH_REMATCH[1] is the offset, BASH_REMATCH[3] the length
 ENV_FILE_SUBSTRING_RE='^:([^:}]*)(:([^}]*))?'
@@ -190,11 +190,13 @@ function is_env_file_indirect_ref() {
   return 0
 }
 
-# is_env_file_arithmetic_ref <text>: true when <text> starts with a reference
-# whose array index (a plain number, @ or *), substring offset or substring
-# length is not a plain number. Bash evaluates these as arithmetic, which
-# expands the value of a variable in them again and runs a $(...) hidden there.
-function is_env_file_arithmetic_ref() {
+# is_env_file_unsafe_arithmetic_ref <text>: true when <text> starts with a
+# reference whose array index, substring offset or substring length is not a
+# plain number, such as ${X[Y]}, ${X:Y} or ${X:0:Y}. Bash evaluates these as
+# arithmetic, which expands the value of Y again and runs a $(...) hidden there.
+# Allowed are a plain number (${X[0]}, ${X:1}, ${X:0:3}, ${X: -1}), the index
+# @ or * (${X[@]}, ${X[*]}) and the defaults ${X:-v}, ${X:=v}, ${X:+v}, ${X:?v}.
+function is_env_file_unsafe_arithmetic_ref() {
   local text=$1 index offset length has_length
   [[ ${text} =~ ${ENV_FILE_REF_START_RE} ]] || return 1
   if [[ -n ${BASH_REMATCH[2]} ]]; then
@@ -215,7 +217,7 @@ function is_env_file_arithmetic_ref() {
 # has_env_file_unsafe_ref <line>: true when <line> holds, outside single
 # quotes, a parameter transformation, an indirect reference
 # (is_env_file_indirect_ref) or a reference whose number positions are not
-# plain numbers (is_env_file_arithmetic_ref). <line> matches
+# plain numbers (is_env_file_unsafe_arithmetic_ref). <line> matches
 # ENV_FILE_LINE_RE or ENV_FILE_ARRAY_RE, so quotes are balanced.
 function has_env_file_unsafe_ref() {
   local line=$1 i char quote=""
@@ -233,7 +235,7 @@ function has_env_file_unsafe_ref() {
       \') [[ -z ${quote} ]] && quote="'" ;;
       \$) [[ ${line:i} =~ ${ENV_FILE_TRANSFORMATION_RE} ]] && return 0
           is_env_file_indirect_ref "${line:i}" && return 0
-          is_env_file_arithmetic_ref "${line:i}" && return 0 ;;
+          is_env_file_unsafe_arithmetic_ref "${line:i}" && return 0 ;;
       '#') [[ -z ${quote} && ${i} -gt 0 && ${line:i-1:1} == [[:space:]] ]] && return 1 ;;
     esac
   done
