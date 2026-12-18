@@ -146,8 +146,9 @@ function load_project_env() {
 #   - [export ]NAME=( word word ... ): a bash array on one line
 # A value or array element is unquoted without spaces, 'single quoted' or
 # "double quoted". Values may refer to variables ($NAME, ${NAME}), but command
-# substitution, ;, &&, ||, |, redirects, blocks and values spanning several
-# lines are rejected. The files are still sourced, this is no parser of its own.
+# substitution, parameter transformations, array indexes and substring
+# offsets or lengths that are no plain number, ;, &&, ||, |, redirects, blocks
+# and values spanning several lines are rejected. The files are still sourced, this is no parser of its own.
 ENV_FILE_NAME='[A-Za-z_][A-Za-z0-9_]*'
 ENV_FILE_SINGLE_QUOTED="'[^']*'"
 # a $ must not start a command substitution: it is followed by anything but (
