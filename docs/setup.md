@@ -101,15 +101,16 @@ To configure a **dbFlow** project, set it up initially with the command `.dbFlow
 - `NAME=value` or `export NAME=value`, also indented, optionally followed by ` # comment`
 - a bash array on one line: `NAME=( word word "quoted word" )`
 
-A value (or array element) is, on one line, unquoted without spaces, `'single quoted'` or `"double quoted"`. A `#` inside quotes is part of the value. Values may refer to variables, such as `APP_SCHEMA=${PROJECT}_app` or `SCHEMAS=( $DATA_SCHEMA $LOGIC_SCHEMA $APP_SCHEMA )`, but they run no commands: command substitution (`$(…)`, backticks), `;`, `&&`, `||`, `|`, redirects, `if`/`case`/function blocks and values spanning several lines are rejected.
+A value (or array element) is, on one line, unquoted without spaces, `'single quoted'` or `"double quoted"`, quoted as a whole: `A="${PROJECT}"_app`, `A="a"'b'` and `A=$'…'` are rejected, write `A="${PROJECT}_app"` instead. A `#` inside quotes is part of the value. Values may refer to variables, such as `APP_SCHEMA=${PROJECT}_app` or `SCHEMAS=( $DATA_SCHEMA $LOGIC_SCHEMA $APP_SCHEMA )`, but they run no commands: command substitution (`$(…)`, backticks), parameter transformations (`${NAME@P}`), `;`, `&&`, `||`, `|`, redirects, `if`/`case`/function blocks and values spanning several lines are rejected.
 
 ```bash
 # rejected                                      # write instead
 DEPOT_PATH=$(pwd)/../depot                      DEPOT_PATH=/home/me/projects/depot
+APP_SCHEMA="${PROJECT}"_app                     APP_SCHEMA="${PROJECT}_app"
 if [[ $STAGE == prod ]]; then HOOK=prod; fi     HOOK=prod   # in the apply.env of the prod instance
 ```
 
-A value that depends on the instance belongs in the `apply.env` of that instance, or in the environment of your pipeline. dbFlux reads the same files as plain `NAME=value` lines, so both tools see the same values.
+A value that depends on the instance belongs in the `apply.env` of that instance, or in the environment of your pipeline. dbFlux reads the same files as plain `NAME=value` lines, so both tools see the same lines (dbFlux does not expand variables such as `${PROJECT}` or arrays).
 
 !!! info
 
