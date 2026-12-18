@@ -14,7 +14,9 @@
 #     expect: ok              the command must exit 0
 #             fail:<regex>    the command must exit non-zero, and its output or
 #                             a log written during the step must match <regex>
-#   Runs the command with its output in <step-log>, prints "ok   - step <id>: <title>"
+#   Runs the command in a subshell with its output in <step-log>, so an exit or
+#   an unbound variable in it fails the step instead of ending the caller.
+#   Prints "ok   - step <id>: <title>"
 #   or "FAIL - step <id>: <title>" with the reason, appends "ok:<id>:<title>" or
 #   "FAIL:<id>:<title>" to ASSERT_RESULTS and returns 0 (pass) or 1 (fail).
 #
@@ -61,7 +63,7 @@ assert_step() {
   marker="${step_log}.start"
   : > "${marker}"
 
-  "$@" > "${step_log}" 2>&1
+  ( "$@" ) > "${step_log}" 2>&1
   rc=$?
 
   case "${expect}" in

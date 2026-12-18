@@ -79,7 +79,10 @@ skipped (`SKIP`) until the REST install and steps come with #71.
 **On failure** the case's folder goes to `tests/out/<case>/` (`HARNESS_OUT`):
 the generated `project/` (with its depot), the `instance/` (with the dbFlow
 apply logs in `_log/`), the output of every step in `steps/`, and
-`compose.log` with `docker compose logs`. `run.sh` exits 1.
+`compose.log` with `docker compose logs`. This holds however the case ends,
+also on an `exit` or an unbound variable in a step; if `case.sh` ends before
+it sets up the case's folder, the folder holds `case-exit.txt` and
+`compose.log`. `run.sh` prints what the folder holds and exits 1.
 
 Environment: `IMAGE_PREFIX`, `HARNESS_OUT`, `HARNESS_PROJECT` (compose
 project name, default `dbflow-harness`), `HARNESS_KEEP=YES` (leave the

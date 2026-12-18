@@ -154,7 +154,9 @@ stop_stack() {
 }
 
 # run_case <case> : runs its steps in the runner; on failure the runner has
-# copied the work folder to <HARNESS_OUT>/<case>, the compose logs go next to it.
+# copied the work folder (or, if case.sh ended before it set one up,
+# case-exit.txt) to <HARNESS_OUT>/<case>, the compose logs go next to it, and
+# the folder's contents are printed.
 # Returns 0 (pass), 1 (fail) or 77 (skipped).
 run_case() {
   local name=$1 rc
@@ -164,7 +166,7 @@ run_case() {
   if [[ ${rc} -ne 0 && ${rc} -ne 77 ]]; then
     mkdir -p "${HARNESS_OUT}/${name}"
     compose logs --no-color --timestamps > "${HARNESS_OUT}/${name}/compose.log" 2>&1
-    echo "failure folder: ${HARNESS_OUT}/${name} (project, dbFlow logs, step logs, compose.log)"
+    echo "failure folder: ${HARNESS_OUT}/${name} ($(ls -m "${HARNESS_OUT}/${name}"))"
     [[ ${rc} -eq 1 ]] || rc=1
   fi
   return "${rc}"
