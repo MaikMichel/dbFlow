@@ -333,24 +333,57 @@ function resolve_app_id_map_default() {
   echo "${APP_ID_MAP:-}"
 }
 
-function resolve_rest_url_prefix_default() {
-  local workspace_name=$1
-  local sql_suffix=""
+# Both REST URLs are <url stem>/<path>, where the url stem is
+# <ORDS base URL>/<ORDS alias> (#122)
+rest_sql_url_path="/dbflow/deploy"
+rest_oauth_token_url_path="/oauth/token"
 
-  if [[ -n ${REST_SQL_URL:-} ]] && [[ -n ${workspace_name} ]]; then
-    sql_suffix="/${workspace_name}/dbflow/deploy"
-    if [[ "${REST_SQL_URL}" == *"${sql_suffix}" ]]; then
-      echo "${REST_SQL_URL%"${sql_suffix}"}"
-      return 0
-    fi
+# resolve_rest_url_stem
+# Prints <base>/<alias> from REST_SQL_URL, else from REST_OAUTH_TOKEN_URL,
+# or nothing when neither ends with its path.
+function resolve_rest_url_stem() {
+  if [[ "${REST_SQL_URL:-}" == ?*"${rest_sql_url_path}" ]]; then
+    echo "${REST_SQL_URL%"${rest_sql_url_path}"}"
+  elif [[ "${REST_OAUTH_TOKEN_URL:-}" == ?*"${rest_oauth_token_url_path}" ]]; then
+    echo "${REST_OAUTH_TOKEN_URL%"${rest_oauth_token_url_path}"}"
   fi
+}
 
-  if [[ -n ${REST_OAUTH_TOKEN_URL:-} ]] && [[ "${REST_OAUTH_TOKEN_URL}" == */oauth/token ]]; then
-    echo "${REST_OAUTH_TOKEN_URL%/oauth/token}"
-    return 0
+# has_ords_context_root <base> : the base has a path after scheme and host
+# (https://host/ords), so the segment after it can be the ORDS alias
+function has_ords_context_root() {
+  [[ "$1" == *://*/?* ]]
+}
+
+# resolve_rest_ords_base_default
+# The wizard's default ORDS base URL: the url stem without its last segment.
+# An older wizard wrote REST_OAUTH_TOKEN_URL without the alias
+# (https://host/ords/oauth/token): when cutting the last segment leaves no
+# context root, that segment is the context root and the whole stem the base.
+function resolve_rest_ords_base_default() {
+  local url_stem
+  url_stem=$(resolve_rest_url_stem)
+
+  if has_ords_context_root "${url_stem%/*}"; then
+    echo "${url_stem%/*}"
+  elif [[ "${url_stem}" == *://?* ]]; then
+    echo "${url_stem}"
   fi
+}
 
-  echo ""
+# resolve_rest_ords_alias_default <app_schema>
+# The wizard's default ORDS alias: the last segment of the url stem, else the
+# lowercased app schema, as REST is SINGLE only and ORDS names the alias after
+# the schema by default.
+function resolve_rest_ords_alias_default() {
+  local url_stem
+  url_stem=$(resolve_rest_url_stem)
+
+  if has_ords_context_root "${url_stem%/*}"; then
+    echo "${url_stem##*/}"
+  else
+    toLowerCase "$1"
+  fi
 }
 
 # ensure_rest_single_mode <project_mode> [<conn_mode>]
@@ -720,14 +753,21 @@ function wizard() {
     read -r -p "$(printf "Enter REST target app schema [${BGRAY}${local_rest_app_schema}${NC}]: ")" wiz_rest_app_schema
     wiz_rest_app_schema=${wiz_rest_app_schema:-"${local_rest_app_schema}"}
 
-    local local_rest_url_prefix
-    local_rest_url_prefix=$(resolve_rest_url_prefix_default "${wiz_rest_workspace}")
-    read -r -p "$(printf "Enter REST URL prefix (example: https://oracleapex.com/ords/<WORKSPACE>/dbflow/deploy) [${BGRAY}${local_rest_url_prefix}${NC}]: ")" wiz_rest_url_prefix
-    wiz_rest_url_prefix=${wiz_rest_url_prefix:-"${local_rest_url_prefix}"}
-    wiz_rest_url_prefix=$(rem_trailing_slash "${wiz_rest_url_prefix}")
-    if [[ -n ${wiz_rest_url_prefix} ]]; then
-      wiz_rest_sql_url="${wiz_rest_url_prefix}/${wiz_rest_workspace}/dbflow/deploy"
-      wiz_rest_oauth_token_url="${wiz_rest_url_prefix}/oauth/token"
+    local local_rest_ords_base local_rest_ords_alias
+    local_rest_ords_base=$(resolve_rest_ords_base_default)
+    local_rest_ords_alias=$(resolve_rest_ords_alias_default "${wiz_rest_app_schema}")
+
+    read -r -p "$(printf "Enter ORDS base URL: scheme, host and context root (example: https://oracleapex.com/ords) [${BGRAY}${local_rest_ords_base}${NC}]: ")" wiz_rest_ords_base
+    wiz_rest_ords_base=${wiz_rest_ords_base:-"${local_rest_ords_base}"}
+    wiz_rest_ords_base=$(rem_trailing_slash "${wiz_rest_ords_base}")
+
+    read -r -p "$(printf "Enter ORDS alias, the path segment after the base in the URLs printed by the install script (example: ${BUNLINE}myalias${NC} in https://oracleapex.com/ords/${BUNLINE}myalias${NC}/dbflow/deploy) [${BGRAY}${local_rest_ords_alias}${NC}]: ")" wiz_rest_ords_alias
+    wiz_rest_ords_alias=${wiz_rest_ords_alias:-"${local_rest_ords_alias}"}
+    wiz_rest_ords_alias=$(rem_trailing_slash "${wiz_rest_ords_alias#/}")
+
+    if [[ -n ${wiz_rest_ords_base} ]] && [[ -n ${wiz_rest_ords_alias} ]]; then
+      wiz_rest_sql_url="${wiz_rest_ords_base}/${wiz_rest_ords_alias}${rest_sql_url_path}"
+      wiz_rest_oauth_token_url="${wiz_rest_ords_base}/${wiz_rest_ords_alias}${rest_oauth_token_url_path}"
     else
       wiz_rest_sql_url=""
       wiz_rest_oauth_token_url=""

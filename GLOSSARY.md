@@ -44,6 +44,10 @@ _Avoid_: no-OAuth mode, insecure mode
 The random secret, created when rest_compile is installed, that every REST request must present in both OAuth mode and token-only mode. It is not derived from schema or workspace names.
 _Avoid_: dbflow token, API key
 
+**ORDS alias**:
+The URL mapping pattern of the schema rest_compile is installed in (`user_ords_schemas.pattern`), by default the lowercased schema name. It is the path segment after the ORDS base URL in `REST_SQL_URL` and `REST_OAUTH_TOKEN_URL` (`https://host/ords/<alias>/dbflow/deploy`); it is not the workspace name.
+_Avoid_: schema alias, workspace path, URL prefix
+
 **API level**:
 The single number the health check of a rest_compile installation reports as its contract with clients. It only ever goes up. A client states the minimum it needs and accepts any higher level; a breaking change raises that minimum. It is separate from the package version, which names the dbFlow release that last changed rest_compile.
 _Avoid_: API version, protocol version
