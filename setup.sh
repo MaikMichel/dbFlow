@@ -919,25 +919,44 @@ function previous_apply_value() {
   )
 }
 
-# stored_password_line <pwd_name> <user_name> <user> [<file>]
-# Prints an assignment of the stored password <pwd_name> with the value it has
-# in the previous apply.env (default ./apply.env), still encoded, when it has
-# a value and <user_name> there is <user> (ignoring case, like Oracle does for
-# unquoted names). The value is the one sourcing the file gives, so a line
-# inside an if block or a heredoc is never copied out of it. Prints nothing
-# otherwise: the password belongs to another user or there is none. A password
-# from the environment is never printed.
-function stored_password_line() {
-  local pwd_name=$1 user_name=$2 user=$3 file=${4:-./apply.env}
-  local previous_pwd previous_user
+# stored_secret_line <name> [<file>]
+# Prints, exactly as it is, the last line of the previous apply.env (default
+# ./apply.env) that assigns <name> a value that is not empty. Prints nothing
+# when there is none. The line is copied, not built from the sourced value:
+# a value that refers to a variable (DB_APP_PWD=${CI_SECRET}) stays a
+# reference, so a secret from the environment is never written to apply.env
+# (docs/adr/0002). The file has passed check_env_file (docs/adr/0008), so the
+# line is a complete top-level assignment.
+function stored_secret_line() {
+  local name=$1 file=${2:-./apply.env} line found="" value
 
   [[ -f ${file} ]] || return 0
-  previous_pwd=$(previous_apply_value "${pwd_name}" "${file}")
-  [[ -n ${previous_pwd} ]] || return 0
+  while IFS= read -r line || [[ -n ${line} ]]; do
+    [[ ${line} =~ ${ENV_FILE_ASSIGN} ]] || continue
+    [[ ${BASH_REMATCH[2]} == "${name}" ]] && found=${line}
+  done < "${file}"
+  [[ -n ${found} ]] || return 0
+
+  value=${found#*=}
+  [[ ${value} =~ ^(\"\"|\'\')?([[:space:]]+#.*)?[[:space:]]*$ ]] && return 0
+  echo "${found}"
+}
+
+# stored_password_line <pwd_name> <user_name> <user> [<file>]
+# Prints the stored password line of <pwd_name> (see stored_secret_line), still
+# encoded, when <user_name> in the previous apply.env is <user> (ignoring
+# case, like Oracle does for unquoted names). Prints nothing otherwise: the
+# password belongs to another user or there is none.
+function stored_password_line() {
+  local pwd_name=$1 user_name=$2 user=$3 file=${4:-./apply.env}
+  local line previous_user
+
+  line=$(stored_secret_line "${pwd_name}" "${file}")
+  [[ -n ${line} ]] || return 0
   previous_user=$(previous_apply_value "${user_name}" "${file}")
   [[ $(toLowerCase "${previous_user}") == $(toLowerCase "${user}") ]] || return 0
 
-  env_assignment "${pwd_name}" "${previous_pwd}"
+  echo "${line}"
 }
 
 # password_hint <pwd_name> <user_name> <user>
@@ -992,7 +1011,7 @@ function kept_apply_lines() {
 # a secret: it comes from wiz_rest_client_token or the previous apply.env only.
 function write_apply() {
   local effective_conn_mode=${1:-}
-  local effective_app_id_map kept_lines client_token app_pwd_line admin_pwd_line
+  local effective_app_id_map kept_lines client_token_line app_pwd_line admin_pwd_line
 
   if [[ -z ${effective_conn_mode} ]]; then
     effective_conn_mode=$(normalize_conn_mode "${wiz_conn_mode:-${CONN_MODE:-SQLNET}}")
@@ -1003,7 +1022,11 @@ function write_apply() {
   kept_lines=$(kept_apply_lines ./apply.env)
   # a secret: the given one, else the one from the previous apply.env, never
   # one from the environment (docs/adr/0002)
-  client_token=${wiz_rest_client_token:-$(previous_apply_value REST_CLIENT_TOKEN ./apply.env)}
+  if [[ -n ${wiz_rest_client_token:-} ]]; then
+    client_token_line=$(env_assignment REST_CLIENT_TOKEN "${wiz_rest_client_token}")
+  else
+    client_token_line=$(stored_secret_line REST_CLIENT_TOKEN ./apply.env)
+  fi
   app_pwd_line=$(write_password DB_APP_PWD DB_APP_USER "${wiz_db_app_user:-}" "${wiz_db_app_pwd:-}")
   admin_pwd_line=$(write_password DB_ADMIN_PWD DB_ADMIN_USER "${wiz_db_admin_user:-}" "${wiz_db_admin_pwd:-}")
 
@@ -1031,9 +1054,9 @@ function write_apply() {
       echo "REST_OAUTH_BASIC_B64=${wiz_rest_oauth_basic_b64}"
       echo "REST_USES_OAUTH=${wiz_rest_uses_oauth:-TRUE}"
       env_assignment REST_PROXY "${REST_PROXY:-}"
-      if [[ -n ${client_token} ]]; then
+      if [[ -n ${client_token_line} ]]; then
         echo "# value printed by rest_compile_api_client.sql"
-        env_assignment REST_CLIENT_TOKEN "${client_token}"
+        echo "${client_token_line}"
       else
         echo "# REST_CLIENT_TOKEN=  # set to the value printed by rest_compile_api_client.sql"
       fi

@@ -69,6 +69,7 @@ hint() {
     source .dbFlow/lib.sh
     eval "$(sed -n -e "/^function env_assignment()/,/^}/p" \
                    -e "/^function previous_apply_value()/,/^}/p" \
+                   -e "/^function stored_secret_line()/,/^}/p" \
                    -e "/^function stored_password_line()/,/^}/p" \
                    -e "/^function password_hint()/,/^}/p" .dbFlow/setup.sh)"
     password_hint "$@"' _ "$2" "$3" "$4")
@@ -146,6 +147,34 @@ project="$(new_project)"
 run_setup "${project}" DB_APP_PWD=env_secret "${COMMON[@]}" "${SQLNET[@]}" -- -a -w
 assert_eq "password from the environment: not written without a stored one" "DB_APP_PWD=" \
   "$(line_of "${project}/apply.env" DB_APP_PWD)"
+
+# a stored value that refers to a variable stays a reference: the secret from
+# the environment is never written to apply.env
+project="$(new_project)"
+# shellcheck disable=SC2016 # the literal reference
+sed -i.bak 's/^DB_APP_PWD=$/DB_APP_PWD=${CI_SECRET}/' "${project}/apply.env"
+run_setup "${project}" CI_SECRET=topsecret "${COMMON[@]}" "${SQLNET[@]}" -- -a -w
+# shellcheck disable=SC2016 # the literal reference
+assert_eq "password referring to a variable: the reference is kept" 'DB_APP_PWD=${CI_SECRET}' \
+  "$(line_of "${project}/apply.env" DB_APP_PWD)"
+assert_eq "password referring to a variable: the secret is not written" "" \
+  "$(grep -F topsecret "${project}/apply.env")"
+
+project="$(new_project)"
+run_setup "${project}" "${COMMON[@]}" "${REST[@]}" -- -a -w
+# shellcheck disable=SC2016 # the literal reference
+echo 'REST_CLIENT_TOKEN=${CI_TOKEN}' >> "${project}/apply.env"
+run_setup "${project}" CI_TOKEN=topsecret "${COMMON[@]}" "${REST[@]}" -- -a -w
+# shellcheck disable=SC2016 # the literal reference
+assert_eq "client token referring to a variable: the reference is kept" 'REST_CLIENT_TOKEN=${CI_TOKEN}' \
+  "$(line_of "${project}/apply.env" REST_CLIENT_TOKEN)"
+assert_eq "client token referring to a variable: the secret is not written" "" \
+  "$(grep -F topsecret "${project}/apply.env")"
+
+project="$(new_project "${STORED[@]}")"
+sed -i.bak 's/^DB_APP_PWD=.*$/DB_APP_PWD=""  # none yet/' "${project}/apply.env"
+assert_eq "empty quoted password with a comment: hint says asked for" "leave blank and you will be asked for" \
+  "$(hint "${project}" DB_APP_PWD DB_APP_USER foo)"
 
 #########################################
 # the user
