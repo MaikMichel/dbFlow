@@ -124,19 +124,17 @@ function is_from_environment() {
 
 # load_project_env [dir]
 # Loads the project settings from <dir> (default .): build.env, then apply.env
-# with the environment overrides. A missing file is skipped. Each file is
-# checked first (check_env_file): an env file that holds anything but
-# assignments and comments stops the script.
+# with the environment overrides. A missing file is skipped. source_build_env
+# and source_apply_env check each file first: an env file that holds anything
+# but assignments and comments stops the script.
 function load_project_env() {
   local dir=${1:-.}
 
   if [[ -e ${dir}/build.env ]]; then
-    check_env_file "${dir}/build.env" || exit 1
     source_build_env "${dir}/build.env"
   fi
 
   if [[ -e ${dir}/apply.env ]]; then
-    check_env_file "${dir}/apply.env" || exit 1
     source_apply_env "${dir}/apply.env"
   fi
 }
@@ -226,12 +224,17 @@ function check_env_file() {
 }
 
 # source_build_env <file>
-# Sources build.env with errexit, errtrace, pipefail and nullglob switched off
-# (a failing command in build.env does not stop the script) and restores them
-# afterwards. DEBUG set in build.env enables xtrace.
+# Checks build.env (check_env_file) and stops the script when it holds anything
+# but assignments and comments. Then sources it with nullglob switched off, so
+# an unquoted glob such as SCHEMAS=( db/* ) expands as it always did (a pattern
+# that matches nothing stays as it is), and with errexit, errtrace and pipefail
+# switched off; all are restored afterwards. DEBUG set in build.env enables
+# xtrace.
 function source_build_env() {
   local file=$1
   local shellopts=":${SHELLOPTS}:" nullglob_was_on=""
+
+  check_env_file "${file}" || exit 1
   shopt -q nullglob && nullglob_was_on="yes"
 
   set +o errexit +o errtrace +o pipefail
@@ -249,12 +252,16 @@ function source_build_env() {
 }
 
 # source_apply_env [file]
-# Sources apply.env (default ./apply.env), then puts back the environment value
-# of every variable the file defines that was in the environment at start.
-# Prints the names (never the values) of those variables in one line.
+# Checks apply.env (default ./apply.env, check_env_file) and stops the script
+# when it holds anything but assignments and comments. Then sources it and puts
+# back the environment value of every variable the file defines that was in the
+# environment at start. Prints the names (never the values) of those variables
+# in one line.
 function source_apply_env() {
   local file=${1:-./apply.env}
   local name saved names=""
+
+  check_env_file "${file}" || exit 1
 
   # shellcheck source=/dev/null
   source "${file}"
