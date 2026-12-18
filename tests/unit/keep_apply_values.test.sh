@@ -165,14 +165,24 @@ assert_line "an own variable is kept as in the file, not from the environment" "
 # REST
 #########################################
 
-project="$(new_project REST)"
-env_file="${project}/apply.env"
-customize "${project}"
-run_setup "${project}" "${COMMON[@]}" "${REST[@]}" -- -a -w
-assert_eq "REST -a -w: exits 0" "0" "${rc}"
-assert_line "REST -a -w: keeps REST_PROXY" "${env_file}" "REST_PROXY=http://proxy.example.com:8080"
-assert_line "REST -a -w: keeps REST_CLIENT_TOKEN as an assignment" "${env_file}" "REST_CLIENT_TOKEN=0123abcd"
-assert_line "REST -a -w: keeps APP_OFFSET" "${env_file}" "APP_OFFSET=1000"
+for variant in "-a -w" "-a"; do
+  project="$(new_project REST)"
+  env_file="${project}/apply.env"
+  customize "${project}"
+
+  # shellcheck disable=SC2086
+  run_setup "${project}" "${COMMON[@]}" "${REST[@]}" -- ${variant}
+  assert_eq "REST ${variant}: exits 0" "0" "${rc}"
+  assert_line "REST ${variant}: keeps REST_PROXY" "${env_file}" "REST_PROXY=http://proxy.example.com:8080"
+  assert_line "REST ${variant}: keeps REST_CLIENT_TOKEN as an assignment" "${env_file}" "REST_CLIENT_TOKEN=0123abcd"
+  assert_line "REST ${variant}: keeps APP_OFFSET" "${env_file}" "APP_OFFSET=1000"
+
+  # a second run changes nothing
+  cp "${env_file}" "${WORK}/before"
+  # shellcheck disable=SC2086
+  run_setup "${project}" "${COMMON[@]}" "${REST[@]}" -- ${variant}
+  assert_eq "REST ${variant}: a second run gives the same apply.env" "" "$(diff "${WORK}/before" "${env_file}")"
+done
 
 #########################################
 # the client token is a secret
