@@ -148,6 +148,9 @@ rejected "an array with a comment inside" 'A=( a #b )'
 rejected "export without a value" 'export A'
 rejected "an append" 'A+=x'
 rejected "a heredoc" 'cat <<EOF'
+rejected "a value mixing double quotes and unquoted text" 'A="${PROJECT}"_app'
+rejected "a value mixing double and single quotes" "A=\"a\"'b'"
+rejected "an ANSI-C quoted value" "A=\$'ab'"
 rejected "a parameter transformation" 'A=${X@P}'
 rejected "a parameter transformation in double quotes" 'A="x ${X@P} y"'
 rejected "a parameter transformation after a single quote in double quotes" 'A="it'"'"'s ${X@P}"'
