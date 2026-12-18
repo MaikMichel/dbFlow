@@ -126,11 +126,12 @@ if [[ ${STAGE} == prod ]]; then
   DB_APP_PWD="!cHJvZAo="
 fi
 EOF
+cp "${project}/apply.env" "${WORK}/before"
 run_setup "${project}" "${COMMON[@]}" "${SQLNET[@]}" -- -a -w
-assert_eq "a password inside an if block is not copied out of it" "${APP_LINE}" \
-  "$(line_of "${project}/apply.env" DB_APP_PWD)"
-assert_eq "a password inside an if block: no indented line left" "" \
-  "$(grep -E '^[[:space:]]+DB_APP_PWD=' "${project}/apply.env")"
+# an env file holds only assignments (docs/adr/0008)
+assert_eq "a password inside an if block stops setup.sh -a" "1" "${rc}"
+assert_eq "a password inside an if block: apply.env stays as it is" "" \
+  "$(diff "${WORK}/before" "${project}/apply.env")"
 
 #########################################
 # the environment

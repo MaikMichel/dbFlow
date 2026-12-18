@@ -876,7 +876,7 @@ function check_apply_wiz_vars() {
 }
 
 # The variables write_apply writes itself, in either connection mode. Any other
-# single-line assignment in the previous apply.env is kept, see kept_apply_lines.
+# assignment in the previous apply.env is kept, see kept_apply_lines.
 APPLY_ENV_NAMES=" CONN_MODE APP_ID_MAP REST_SQL_URL REST_APP_SCHEMA REST_WORKSPACE \
 REST_OAUTH_TOKEN_URL REST_OAUTH_BASIC_B64 REST_USES_OAUTH REST_PROXY REST_CLIENT_TOKEN \
 DB_TNS DB_APP_USER DB_APP_PWD DB_ADMIN_USER DB_ADMIN_PWD DEPOT_PATH STAGE APP_OFFSET \
@@ -968,18 +968,17 @@ function write_password() {
 # kept_apply_lines [<file>]
 # Prints, exactly as they are, the lines of the previous apply.env (default
 # ./apply.env) that assign a variable write_apply does not write itself, such
-# as the variables VAR_LIST hands to the hooks. Only single-line assignments
-# are kept: a line that is no complete shell statement on its own (a value
-# spanning several lines) is left out, and so are comments and other code.
+# as the variables VAR_LIST hands to the hooks. Comments are left out. The file
+# has passed check_env_file in source_apply_env (docs/adr/0008), so every
+# assignment is complete on its own line.
 function kept_apply_lines() {
   local file=${1:-./apply.env} line
 
   [[ -f ${file} ]] || return 0
   while IFS= read -r line || [[ -n ${line} ]]; do
-    [[ ${line} =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)= ]] || continue
+    [[ ${line} =~ ${ENV_FILE_ASSIGN} ]] || continue
     [[ ${APPLY_ENV_NAMES} == *" ${BASH_REMATCH[2]} "* ]] && continue
     [[ ${RETIRED_APPLY_ENV_NAMES} == *" ${BASH_REMATCH[2]} "* ]] && continue
-    bash -n <<< "${line}" 2>/dev/null || continue
     echo "${line}"
   done < "${file}"
 }
@@ -1633,7 +1632,7 @@ function check_params_and_run_command() {
 
   if [[ ${apply_option} == "YES" ]]; then
     if [[ -f "./build.env" ]]; then
-      source "./build.env"
+      source_build_env ./build.env
 
       if [[ ${wizard_option} != "YES" ]]; then
         wizard ${PROJECT} ${envonly_option} ${apply_option}

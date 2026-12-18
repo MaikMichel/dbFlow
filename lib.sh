@@ -124,7 +124,9 @@ function is_from_environment() {
 
 # load_project_env [dir]
 # Loads the project settings from <dir> (default .): build.env, then apply.env
-# with the environment overrides. A missing file is skipped.
+# with the environment overrides. A missing file is skipped. source_build_env
+# and source_apply_env check each file first: an env file that holds anything
+# but assignments and comments stops the script.
 function load_project_env() {
   local dir=${1:-.}
 
@@ -137,13 +139,103 @@ function load_project_env() {
   fi
 }
 
+# Env files (docs/adr/0008-env-files-hold-only-assignments.md): build.env and
+# apply.env only assign values to variables. Allowed lines, each on its own:
+#   - blank lines and comments, also indented
+#   - [export ]NAME=value, also indented, with an optional trailing " # comment"
+#   - [export ]NAME=( word word ... ): a bash array on one line
+# A value or array element is unquoted without spaces, 'single quoted' or
+# "double quoted". Values may refer to variables ($NAME, ${NAME}), but command
+# substitution, ;, &&, ||, |, redirects, blocks and values spanning several
+# lines are rejected. The files are still sourced, this is no parser of its own.
+ENV_FILE_NAME='[A-Za-z_][A-Za-z0-9_]*'
+ENV_FILE_SINGLE_QUOTED="'[^']*'"
+# a $ must not start a command substitution: it is followed by anything but (
+ENV_FILE_DOUBLE_QUOTED='"([^"\\`$]|\\.|\$+([^"\\`$(]|\\.))*\$*"'
+ENV_FILE_UNQUOTED_CHAR='[^[:space:]'"'"'"\\`;&|<>()]|\\[^[:space:]]'
+ENV_FILE_UNQUOTED_FIRST_CHAR='[^[:space:]#'"'"'"\\`;&|<>()]|\\[^[:space:]]'
+ENV_FILE_VALUE="(${ENV_FILE_SINGLE_QUOTED}|${ENV_FILE_DOUBLE_QUOTED}|(${ENV_FILE_UNQUOTED_CHAR})+)"
+# in an array, a word starting with # is a comment
+ENV_FILE_ELEMENT="(${ENV_FILE_SINGLE_QUOTED}|${ENV_FILE_DOUBLE_QUOTED}|(${ENV_FILE_UNQUOTED_FIRST_CHAR})(${ENV_FILE_UNQUOTED_CHAR})*)"
+ENV_FILE_END='([[:space:]]+#.*)?[[:space:]]*$'
+# the start of an assignment; BASH_REMATCH[2] is the name of the variable
+ENV_FILE_ASSIGN="^[[:space:]]*(export[[:space:]]+)?(${ENV_FILE_NAME})="
+ENV_FILE_LINE_RE="${ENV_FILE_ASSIGN}${ENV_FILE_VALUE}?${ENV_FILE_END}"
+ENV_FILE_ARRAY_RE="${ENV_FILE_ASSIGN}\\([[:space:]]*(${ENV_FILE_ELEMENT}[[:space:]]+)*(${ENV_FILE_ELEMENT})?[[:space:]]*\\)${ENV_FILE_END}"
+
+# ${NAME@op}, ${ARR[@]@op}, ${!NAME@op}: a parameter transformation; @P runs
+# the command substitutions in the value of NAME (bash 4.4 and later)
+ENV_FILE_TRANSFORMATION_RE='^\$\{[!#]?([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])(\[[^]]*\])?@[^}]'
+
+# has_env_file_transformation <line>: true when <line> holds a parameter
+# transformation outside single quotes. <line> matches ENV_FILE_LINE_RE or
+# ENV_FILE_ARRAY_RE, so quotes are balanced.
+function has_env_file_transformation() {
+  local line=$1 i char quote=""
+  [[ ${line} == *'${'*@* ]] || return 1
+
+  for (( i = 0; i < ${#line}; i++ )); do
+    char=${line:i:1}
+    if [[ ${quote} == "'" ]]; then
+      [[ ${char} == "'" ]] && quote=""
+      continue
+    fi
+    case ${char} in
+      \\) i=$((i + 1)) ;;
+      \") if [[ ${quote} == '"' ]]; then quote=""; else quote='"'; fi ;;
+      \') [[ -z ${quote} ]] && quote="'" ;;
+      \$) [[ ${line:i} =~ ${ENV_FILE_TRANSFORMATION_RE} ]] && return 0 ;;
+      '#') [[ -z ${quote} && ${i} -gt 0 && ${line:i-1:1} == [[:space:]] ]] && return 1 ;;
+    esac
+  done
+  return 1
+}
+
+# is_env_file_line <line>: true when <line> is allowed in an env file
+function is_env_file_line() {
+  local line=$1
+  [[ ${line} =~ ^[[:space:]]*(#.*)?$ ]] && return 0
+  if [[ ${line} =~ ${ENV_FILE_LINE_RE} || ${line} =~ ${ENV_FILE_ARRAY_RE} ]]; then
+    has_env_file_transformation "${line}" && return 1
+    return 0
+  fi
+  return 1
+}
+
+# check_env_file <file>
+# Prints an error naming <file>, the line number and the line for every line
+# that is not allowed in an env file, and returns 1 when there is one.
+function check_env_file() {
+  local file=$1 line nr=0 invalid=0
+
+  while IFS= read -r line || [[ -n ${line} ]]; do
+    nr=$((nr + 1))
+    is_env_file_line "${line}" && continue
+    if [[ ${invalid} -eq 0 ]]; then
+      echo_fatal "${file} may only hold assignments and comments (docs/adr/0008-env-files-hold-only-assignments.md):"
+    fi
+    invalid=1
+    echo_error "${file}:${nr}: ${line%$'\r'}"
+  done < "${file}"
+
+  if [[ ${invalid} -eq 1 ]]; then
+    echo_error "Allowed: blank lines, comments, NAME=value, export NAME=value and NAME=( ... ) on one line. A value may refer to variables, but runs no commands."
+    return 1
+  fi
+}
+
 # source_build_env <file>
-# Sources build.env with errexit, errtrace, pipefail and nullglob switched off
-# (a failing command in build.env does not stop the script) and restores them
-# afterwards. DEBUG set in build.env enables xtrace.
+# Checks build.env (check_env_file) and stops the script when it holds anything
+# but assignments and comments. Then sources it with nullglob switched off, so
+# an unquoted glob such as SCHEMAS=( db/* ) expands as it always did (a pattern
+# that matches nothing stays as it is), and with errexit, errtrace and pipefail
+# switched off; all are restored afterwards. DEBUG set in build.env enables
+# xtrace.
 function source_build_env() {
   local file=$1
   local shellopts=":${SHELLOPTS}:" nullglob_was_on=""
+
+  check_env_file "${file}" || exit 1
   shopt -q nullglob && nullglob_was_on="yes"
 
   set +o errexit +o errtrace +o pipefail
@@ -161,12 +253,16 @@ function source_build_env() {
 }
 
 # source_apply_env [file]
-# Sources apply.env (default ./apply.env), then puts back the environment value
-# of every variable the file defines that was in the environment at start.
-# Prints the names (never the values) of those variables in one line.
+# Checks apply.env (default ./apply.env, check_env_file) and stops the script
+# when it holds anything but assignments and comments. Then sources it and puts
+# back the environment value of every variable the file defines that was in the
+# environment at start. Prints the names (never the values) of those variables
+# in one line.
 function source_apply_env() {
   local file=${1:-./apply.env}
   local name saved names=""
+
+  check_env_file "${file}" || exit 1
 
   # shellcheck source=/dev/null
   source "${file}"
