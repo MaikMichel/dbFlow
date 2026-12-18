@@ -1123,6 +1123,22 @@ function rewrite_file() {
 # decode_or_write_back_pwd <name>: a value starting with ! is base64 encoded
 # and gets decoded; any other non-empty value is written back to ./apply.env
 # encoded, unless it came from the environment.
+# apply_env_value_refers_to_variable <name>
+# Returns 0 when the last line of ./apply.env assigning <name> holds a $ outside
+# single quotes: its value refers to a variable (DB_APP_PWD=${CI_SECRET}) and
+# may come from the environment, so it is never written back.
+function apply_env_value_refers_to_variable() {
+  local name=$1 line found="" value
+
+  [[ -f ./apply.env ]] || return 1
+  while IFS= read -r line || [[ -n ${line} ]]; do
+    [[ ${line} =~ ${ENV_FILE_ASSIGN} && ${BASH_REMATCH[2]} == "${name}" ]] && found=${line}
+  done < ./apply.env
+  value=${found#*=}
+  [[ ${value} == \'* ]] && return 1
+  [[ ${value} == *\$* ]]
+}
+
 function decode_or_write_back_pwd() {
   local var=$1
   local var_content="${!var}"
@@ -1130,7 +1146,8 @@ function decode_or_write_back_pwd() {
 
   if [[ $var_content == !* ]]; then
     printf -v "${var}" '%s' "$(echo "${var_content:1}" | base64 --decode)"
-  elif [[ -n $var_content ]] && ! is_from_environment "${var}"; then
+  elif [[ -n $var_content ]] && ! is_from_environment "${var}" \
+       && ! apply_env_value_refers_to_variable "${var}"; then
     pwd_enc=$(encode_pwd "${var_content}")
 
     # sed delimiter |: the base64 alphabet contains / but not |, so the
