@@ -93,6 +93,24 @@ git clone --recursive https://path-to-your-db-flow-project-where-dbFlow-is-alrea
 
 To configure a **dbFlow** project, set it up initially with the command `.dbFlow/setup.sh --generate <project_name>`. After that some informations about the project are expected. All entries are stored in the two files `build.env` and `apply.env`. `build.env` contains information about the project itself and `apply.env` contains information about the database connection and environment. The filename `apply.env` is stored in the file `.gitignore` and should not be versioned. Since this file contains environment related information, it is also exactly the one that changes per instance / environment. All settings in this file can be entered also from "outside", in order to fill these for example from a CI/CD Tool. A variable in the environment always wins over the same variable in `apply.env`, even when it is empty (see [Environment overrides apply.env](deployment.md#environment-overrides-applyenv)).
 
+### Env files hold only assignments
+
+`build.env` and `apply.env` are env files: they only assign values to variables ([ADR 0008](adr/0008-env-files-hold-only-assignments.md)). dbFlow checks both before it loads them and stops with an error naming the file, the line number and the line when one holds anything else. Allowed lines are:
+
+- blank lines and comments, also indented
+- `NAME=value` or `export NAME=value`, also indented, optionally followed by ` # comment`
+- a bash array on one line: `NAME=( word word "quoted word" )`
+
+A value (or array element) is, on one line, unquoted without spaces, `'single quoted'` or `"double quoted"`. A `#` inside quotes is part of the value. Values may refer to variables, such as `APP_SCHEMA=${PROJECT}_app` or `SCHEMAS=( $DATA_SCHEMA $LOGIC_SCHEMA $APP_SCHEMA )`, but they run no commands: command substitution (`$(…)`, backticks), `;`, `&&`, `||`, `|`, redirects, `if`/`case`/function blocks and values spanning several lines are rejected.
+
+```bash
+# rejected                                      # write instead
+DEPOT_PATH=$(pwd)/../depot                      DEPOT_PATH=/home/me/projects/depot
+if [[ $STAGE == prod ]]; then HOOK=prod; fi     HOOK=prod   # in the apply.env of the prod instance
+```
+
+A value that depends on the instance belongs in the `apply.env` of that instance, or in the environment of your pipeline. dbFlux reads the same files as plain `NAME=value` lines, so both tools see the same values.
+
 !!! info
 
     You can always execute a bash script/command inside `.dbFLow` folder without arguments to show usage help.
@@ -228,7 +246,7 @@ Running `--apply` (with or without `--wizard`) again in a project that already h
 
 Stored passwords (`DB_APP_PWD`, `DB_ADMIN_PWD`) are kept too, with the value they have in the file (still encoded), as long as their user (`DB_APP_USER`, `DB_ADMIN_USER`) stays the same; the case of the user name does not matter. A blank answer to the password question keeps the stored password (the question then says `leave blank to keep the stored password`), and so does a `wiz_db_app_pwd` / `wiz_db_admin_pwd` that is unset or empty. A new password replaces it. To remove a stored password, set `DB_APP_PWD=` in `apply.env` by hand. A password from the environment is never written to `apply.env`, also not here; give it as `wiz_db_app_pwd` to have it written. Switching to `REST` drops both passwords.
 
-Variables you added to `apply.env` yourself, for example the ones `VAR_LIST` hands to the hooks, are kept too. They are copied exactly as they are in the file, under `# Kept from the previous apply.env` at the end, even when the environment holds another value. Only assignments on a single line (`NAME=value` or `export NAME=value`) are kept. Values spanning several lines, other shell code and your own comment lines are not.
+Variables you added to `apply.env` yourself, for example the ones `VAR_LIST` hands to the hooks, are kept too. They are copied exactly as they are in the file (`NAME=value`, `export NAME=value`, one-line arrays, with their trailing comment), under `# Kept from the previous apply.env` at the end, even when the environment holds another value. Your own comment lines are not kept. An `apply.env` that holds anything but assignments and comments (see [Env files hold only assignments](#env-files-hold-only-assignments)) stops `setup.sh --apply` before it writes anything.
 
 ### Install Project
 
