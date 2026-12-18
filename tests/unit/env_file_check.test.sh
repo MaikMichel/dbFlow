@@ -1,0 +1,242 @@
+#!/usr/bin/env bash
+# Unit tests for env files (issue #114, docs/adr/0008-env-files-hold-only-assignments.md):
+# build.env and apply.env only assign values to variables. load_project_env
+# checks each file before sourcing it and stops on any other line, naming the
+# file, the line number and the line.
+# No database needed.
+#
+#   bash tests/unit/env_file_check.test.sh
+
+DBFLOW_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+WORK="$(mktemp -d)"
+trap 'rm -rf "${WORK}"' EXIT
+
+failures=0
+passes=0
+
+pass() { passes=$((passes + 1)); echo "ok   - $1"; }
+fail() { failures=$((failures + 1)); echo "FAIL - $1"; if [[ -n "${2:-}" ]]; then echo "       $2"; fi; }
+
+assert_eq() {
+  local name=$1 expected=$2 actual=$3
+  if [[ "${expected}" == "${actual}" ]]; then pass "${name}"; else fail "${name}" "expected '${expected}', got '${actual}'"; fi
+}
+
+assert_contains() {
+  local name=$1 needle=$2 haystack=$3
+  if [[ "${haystack}" == *"${needle}"* ]]; then pass "${name}"; else fail "${name}" "expected to find '${needle}' in: ${haystack}"; fi
+}
+
+assert_not_contains() {
+  local name=$1 needle=$2 haystack=$3
+  if [[ "${haystack}" != *"${needle}"* ]]; then pass "${name}"; else fail "${name}" "did not expect '${needle}' in: ${haystack}"; fi
+}
+
+# new_dir : an empty project dir, prints its path
+new_dir() {
+  mktemp -d "${WORK}/project.XXXXXX"
+}
+
+# load <dir> <snippet> : sources lib.sh in a fresh bash in <dir>, runs
+# load_project_env and then the snippet. Sets $out and $rc.
+load() {
+  out="$(cd "$1" && env -i PATH="${PATH}" HOME="${HOME}" bash -c \
+    "source '${DBFLOW_DIR}/lib.sh'; load_project_env; $2" 2>&1 </dev/null)"
+  rc=$?
+}
+
+#########################################
+# allowed lines
+#########################################
+
+for env_name in build.env apply.env; do
+  dir="$(new_dir)"
+  cat > "${dir}/${env_name}" <<'EOF'
+# a comment
+
+   # an indented comment
+
+PROJECT=foo
+  INDENTED=yes
+export EXPORTED=1
+EMPTY=
+EMPTY_WITH_COMMENT= # nothing here
+PLAIN=a/b:c@d,e%f+g=h-i.j~k[0]{x}
+WITH_HASH=a#b
+SINGLE='a b; $(no) `no` | && > "x"'
+DOUBLE="a b # not a comment"
+DOUBLE_ESCAPED="say \"hi\" \\ \$HOME"
+DOUBLE_DOLLAR_AT_END="cost: 5$"
+STORED_PWD="!c2VjcmV0Cg=="
+TICKET_MATCH="[A-Z]\+-[0-9]\+"
+APP_SCHEMA=${PROJECT}_app
+REF=$PROJECT
+REF_IN_DOUBLE="${PROJECT}/x"
+TRAILING=value # a comment
+TRAILING_QUOTED="value" # a comment
+INTENT_PREFIXES=( Feat Fix )
+INTENT_NAMES=(Features Fixes)
+EMPTY_ARRAY=()
+SCHEMAS=( $PROJECT ${APP_SCHEMA} "quoted word" 'single word' )
+ARRAY_WITH_COMMENT=( a b ) # a comment
+export EXPORTED_ARRAY=( a )
+EOF
+  load "${dir}" 'echo "loaded: [${PROJECT}] [${APP_SCHEMA}] [${SCHEMAS[2]}] [${DOUBLE}] [${INTENT_NAMES[1]}]"'
+  assert_eq "${env_name}: every allowed line form passes" "0" "${rc}"
+  assert_contains "${env_name}: the file is sourced after the check" \
+    "loaded: [foo] [foo_app] [quoted word] [a b # not a comment] [Fixes]" "${out}"
+done
+
+dir="$(new_dir)"
+printf 'PROJECT=foo\r\nSTAGE=develop\r\n' > "${dir}/apply.env"
+load "${dir}" 'echo loaded'
+assert_eq "a file with CRLF line ends passes" "0" "${rc}"
+
+dir="$(new_dir)"
+printf 'PROJECT=foo\nSTAGE=develop' > "${dir}/apply.env"
+load "${dir}" 'echo "loaded: [${STAGE}]"'
+assert_contains "a last line without a line break passes and is sourced" "loaded: [develop]" "${out}"
+
+#########################################
+# rejected lines
+#########################################
+
+# rejected <description> <line>
+rejected() {
+  local description=$1 line=$2 env_name dir
+  for env_name in build.env apply.env; do
+    dir="$(new_dir)"
+    printf '# first\nPROJECT=foo\n%s\nAFTER=1\n' "${line}" > "${dir}/${env_name}"
+    load "${dir}" 'echo "went on"'
+    assert_eq "${env_name}: ${description} stops the script" "1" "${rc}"
+    assert_contains "${env_name}: ${description}: the error names file, line number and line" \
+      "./${env_name}:3: ${line}" "${out}"
+    assert_not_contains "${env_name}: ${description}: nothing runs after the error" "went on" "${out}"
+  done
+}
+
+rejected "command substitution" 'NOW=$(date)'
+rejected "command substitution in double quotes" 'NOW="today $(date)"'
+rejected "command substitution in a default" 'X=${Y:-$(date)}'
+rejected "backticks" 'NOW=`date`'
+rejected "backticks in double quotes" 'NOW="`date`"'
+rejected "a semicolon" 'A=1; B=2'
+rejected "&&" 'A=1 && B=2'
+rejected "||" 'A=1 || B=2'
+rejected "a pipe" 'A=1 | cat'
+rejected "a redirect" 'A=1 > out.txt'
+rejected "an input redirect" 'A=1 < in.txt'
+rejected "an if line" 'if [[ ${STAGE} == prod ]]; then'
+rejected "a fi line" 'fi'
+rejected "a one-line if" 'if [[ $STAGE == prod ]]; then MY_HOOK_VAR=prod; fi'
+rejected "a case line" 'case ${STAGE} in'
+rejected "a function" 'f() { echo x; }'
+rejected "a function keyword" 'function f {'
+rejected "a command" 'echo hello'
+rejected "a command with a variable in front" 'A=1 echo hello'
+rejected "an unterminated double quoted value" 'MULTI="first'
+rejected "an unterminated single quoted value" "MULTI='first"
+rejected "a trailing backslash" 'A=first\'
+rejected "a value with spaces, unquoted" 'A=a b'
+rejected "an array spanning several lines" 'A=( a'
+rejected "an array with a comment inside" 'A=( a #b )'
+rejected "export without a value" 'export A'
+rejected "an append" 'A+=x'
+rejected "a heredoc" 'cat <<EOF'
+
+dir="$(new_dir)"
+printf 'A=1\nMULTI="first\nsecond"\nB=2\n' > "${dir}/apply.env"
+load "${dir}" 'echo "went on"'
+assert_eq "a value spanning several lines stops the script" "1" "${rc}"
+assert_contains "a value spanning several lines: the error names its first line" './apply.env:2: MULTI="first' "${out}"
+
+dir="$(new_dir)"
+printf 'A=$(date)\nB=1\nC=`date`\n' > "${dir}/apply.env"
+load "${dir}" 'echo "went on"'
+assert_contains "every invalid line is named: the first" './apply.env:1: A=$(date)' "${out}"
+assert_contains "every invalid line is named: the second" './apply.env:3: C=`date`' "${out}"
+
+dir="$(new_dir)"
+printf 'A=$(touch sourced)\n' > "${dir}/build.env"
+load "${dir}" 'true'
+assert_eq "an invalid build.env is not sourced" "no" "$([[ -e ${dir}/sourced ]] && echo yes || echo no)"
+
+dir="$(new_dir)"
+printf 'A=$(touch sourced)\n' > "${dir}/apply.env"
+load "${dir}" 'true'
+assert_eq "an invalid apply.env is not sourced" "no" "$([[ -e ${dir}/sourced ]] && echo yes || echo no)"
+
+#########################################
+# the files setup.sh generates pass
+#########################################
+
+COMMON=( wiz_build_branch=develop wiz_create_changelogs=Y wiz_chl_schema=foo_app wiz_depot_path=_depot
+         wiz_stage=develop wiz_sqlcli=sqlplus wiz_logpath=_log wiz_clear_schema_on_init=NO
+         wiz_app_id_map=100:200 TEAMS_WEBHOOK_URL='https://hook.example.com/x?a=1&b=c d'
+         VAR_LIST=LOG_PATH:STAGE )
+SQLNET=( wiz_conn_mode=SQLNET wiz_db_tns=localhost:1521/freepdb1 wiz_db_admin_user=sys wiz_db_app_user=foo
+         wiz_db_app_pwd='p@ss "word" $x' wiz_db_admin_pwd=admin_secret )
+REST=( wiz_conn_mode=REST wiz_rest_sql_url=https://example.com/ords/ws/dbflow/deploy
+       wiz_rest_app_schema=foo wiz_rest_workspace=ws wiz_rest_client_token='tok en$'
+       wiz_rest_oauth_token_url=https://example.com/ords/oauth/token wiz_rest_oauth_basic_b64=abc )
+
+# generate <mode> <conn vars...> : setup.sh -g foo -w in a new project. Sets $dir, $out, $rc.
+generate() {
+  local mode=$1
+  shift
+  dir="$(new_dir)"
+  ln -s "${DBFLOW_DIR}" "${dir}/.dbFlow"
+  out="$(cd "${dir}" && env -i PATH="${PATH}" HOME="${HOME}" TERM=dumb wiz_project_mode="${mode}" \
+           "${COMMON[@]}" "$@" bash .dbFlow/setup.sh -g foo -w 2>&1 </dev/null)"
+  rc=$?
+}
+
+for mode in S M F; do
+  generate "${mode}" "${SQLNET[@]}"
+  assert_eq "generated ${mode} x SQLNET: setup.sh exits 0" "0" "${rc}"
+  load "${dir}" 'echo "loaded: [${INTENT_PREFIXES[1]}] [${TICKET_MATCH}]"'
+  assert_eq "generated ${mode} x SQLNET: build.env and apply.env pass" "0" "${rc}"
+  assert_contains "generated ${mode} x SQLNET: the arrays and TICKET_MATCH are loaded" 'loaded: [Fix] [[A-Z]\+-[0-9]\+]' "${out}"
+done
+
+generate S "${SQLNET[@]}"
+assert_contains "generated apply.env holds a stored password" 'DB_APP_PWD="!' "$(cat "${dir}/apply.env")"
+out="$(cd "${dir}" && env -i PATH="${PATH}" HOME="${HOME}" TERM=dumb "${COMMON[@]}" "${SQLNET[@]}" \
+         wiz_db_app_pwd= wiz_db_admin_pwd= bash .dbFlow/setup.sh -a -w 2>&1 </dev/null)"
+rc=$?
+assert_eq "regenerated apply.env with the stored passwords kept: setup.sh exits 0" "0" "${rc}"
+load "${dir}" 'echo loaded'
+assert_eq "regenerated apply.env with the stored passwords kept passes" "0" "${rc}"
+
+generate S "${REST[@]}"
+assert_eq "generated S x REST: setup.sh exits 0" "0" "${rc}"
+load "${dir}" 'echo "loaded: [${REST_CLIENT_TOKEN}]"'
+assert_contains "generated S x REST: build.env and apply.env pass" 'loaded: [tok en$]' "${out}"
+
+#########################################
+# every dbFlow script stops the same way
+#########################################
+
+# exec-sql.sh prints its usage before loading the env files: give it arguments
+for script in apply.sh build.sh setup.sh exec-sql.sh; do
+  args=( --help )
+  [[ ${script} == exec-sql.sh ]] && args=( foo "select 1 from dual;" )
+  for env_name in build.env apply.env; do
+    dir="$(new_dir)"
+    ln -s "${DBFLOW_DIR}" "${dir}/.dbFlow"
+    printf 'PROJECT=foo\nPROJECT_MODE=SINGLE\n' > "${dir}/build.env"
+    printf 'DB_TNS=localhost:1521/freepdb1\nDB_APP_USER=foo\nDB_APP_PWD=secret\n' > "${dir}/apply.env"
+    printf 'if [[ $STAGE == prod ]]; then MY_HOOK_VAR=prod; fi\n' >> "${dir}/${env_name}"
+    line_nr=$(wc -l < "${dir}/${env_name}" | tr -d ' ')
+    out="$(cd "${dir}" && env -i PATH="${PATH}" HOME="${HOME}" bash ".dbFlow/${script}" "${args[@]}" 2>&1 </dev/null)"
+    rc=$?
+    assert_eq "${script}: an invalid ${env_name} stops the script" "1" "${rc}"
+    assert_contains "${script}: an invalid ${env_name}: the error names file, line number and line" \
+      "./${env_name}:${line_nr}: if [[ \$STAGE == prod ]]; then MY_HOOK_VAR=prod; fi" "${out}"
+  done
+done
+
+#########################################
+echo
+echo "${passes} passed, ${failures} failed"
+[[ ${failures} -eq 0 ]]

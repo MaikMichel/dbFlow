@@ -124,16 +124,74 @@ function is_from_environment() {
 
 # load_project_env [dir]
 # Loads the project settings from <dir> (default .): build.env, then apply.env
-# with the environment overrides. A missing file is skipped.
+# with the environment overrides. A missing file is skipped. Each file is
+# checked first (check_env_file): an env file that holds anything but
+# assignments and comments stops the script.
 function load_project_env() {
   local dir=${1:-.}
 
   if [[ -e ${dir}/build.env ]]; then
+    check_env_file "${dir}/build.env" || exit 1
     source_build_env "${dir}/build.env"
   fi
 
   if [[ -e ${dir}/apply.env ]]; then
+    check_env_file "${dir}/apply.env" || exit 1
     source_apply_env "${dir}/apply.env"
+  fi
+}
+
+# Env files (docs/adr/0008-env-files-hold-only-assignments.md): build.env and
+# apply.env only assign values to variables. Allowed lines, each on its own:
+#   - blank lines and comments, also indented
+#   - [export ]NAME=value, also indented, with an optional trailing " # comment"
+#   - [export ]NAME=( word word ... ): a bash array on one line
+# A value or array element is unquoted without spaces, 'single quoted' or
+# "double quoted". Values may refer to variables ($NAME, ${NAME}), but command
+# substitution, ;, &&, ||, |, redirects, blocks and values spanning several
+# lines are rejected. The files are still sourced, this is no parser of its own.
+ENV_FILE_NAME='[A-Za-z_][A-Za-z0-9_]*'
+ENV_FILE_SQ="'[^']*'"
+# a $ must not start a command substitution: it is followed by anything but (
+ENV_FILE_DQ='"([^"\\`$]|\\.|\$+([^"\\`$(]|\\.))*\$*"'
+ENV_FILE_UQ_CHAR='[^[:space:]'"'"'"\\`;&|<>()]|\\[^[:space:]]'
+ENV_FILE_UQ_FIRST='[^[:space:]#'"'"'"\\`;&|<>()]|\\[^[:space:]]'
+ENV_FILE_VALUE="(${ENV_FILE_SQ}|${ENV_FILE_DQ}|(${ENV_FILE_UQ_CHAR})+)"
+# in an array, a word starting with # is a comment
+ENV_FILE_ELEMENT="(${ENV_FILE_SQ}|${ENV_FILE_DQ}|(${ENV_FILE_UQ_FIRST})(${ENV_FILE_UQ_CHAR})*)"
+ENV_FILE_END='([[:space:]]+#.*)?[[:space:]]*$'
+ENV_FILE_ASSIGN="^[[:space:]]*(export[[:space:]]+)?${ENV_FILE_NAME}="
+ENV_FILE_LINE_RE="${ENV_FILE_ASSIGN}${ENV_FILE_VALUE}?${ENV_FILE_END}"
+ENV_FILE_ARRAY_RE="${ENV_FILE_ASSIGN}\\([[:space:]]*(${ENV_FILE_ELEMENT}[[:space:]]+)*(${ENV_FILE_ELEMENT})?[[:space:]]*\\)${ENV_FILE_END}"
+
+# is_env_file_line <line>: true when <line> is allowed in an env file
+function is_env_file_line() {
+  local line=$1
+  [[ ${line} =~ ^[[:space:]]*(#.*)?$ ]] && return 0
+  [[ ${line} =~ ${ENV_FILE_LINE_RE} ]] && return 0
+  [[ ${line} =~ ${ENV_FILE_ARRAY_RE} ]] && return 0
+  return 1
+}
+
+# check_env_file <file>
+# Prints an error naming <file>, the line number and the line for every line
+# that is not allowed in an env file, and returns 1 when there is one.
+function check_env_file() {
+  local file=$1 line nr=0 invalid=0
+
+  while IFS= read -r line || [[ -n ${line} ]]; do
+    nr=$((nr + 1))
+    is_env_file_line "${line}" && continue
+    if [[ ${invalid} -eq 0 ]]; then
+      echo_fatal "${file} may only hold assignments and comments (docs/adr/0008-env-files-hold-only-assignments.md):"
+    fi
+    invalid=1
+    echo_error "${file}:${nr}: ${line%$'\r'}"
+  done < "${file}"
+
+  if [[ ${invalid} -eq 1 ]]; then
+    echo_error "Allowed: blank lines, comments, NAME=value and NAME=( ... ) on one line. A value may refer to variables, but runs no commands."
+    return 1
   fi
 }
 
