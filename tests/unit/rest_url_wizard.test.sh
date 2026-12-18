@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unit tests for the REST questions of the setup.sh wizard (issue #122):
-# the wizard asks for the ORDS base URL and the ORDS schema alias and builds
+# the wizard asks for the ORDS base URL and the ORDS alias and builds
 #   REST_SQL_URL         = <base>/<alias>/dbflow/deploy
 #   REST_OAUTH_TOKEN_URL = <base>/<alias>/oauth/token
 # The defaults come from an existing apply.env, else the alias defaults to the
@@ -101,6 +101,17 @@ set_apply "${project}" REST_OAUTH_TOKEN_URL '"https://oracleapex.com/ords/die21/
 run_wizard "${project}" "" "T_WS" "T_APP" "" ""
 assert_line "only REST_OAUTH_TOKEN_URL: REST_SQL_URL" "${env_file}" "REST_SQL_URL=https://oracleapex.com/ords/die21/dbflow/deploy"
 assert_line "only REST_OAUTH_TOKEN_URL: same REST_OAUTH_TOKEN_URL" "${env_file}" "REST_OAUTH_TOKEN_URL=https://oracleapex.com/ords/die21/oauth/token"
+
+# An old wizard wrote REST_OAUTH_TOKEN_URL without the alias
+# (<base>/oauth/token). Its last path segment is the context root, not an
+# alias: the whole stem is the base, the alias the lowercased app schema.
+project="$(new_rest_project)"
+env_file="${project}/apply.env"
+set_apply "${project}" REST_SQL_URL ''
+set_apply "${project}" REST_OAUTH_TOKEN_URL '"https://oracleapex.com/ords/oauth/token"'
+run_wizard "${project}" "" "T_WS" "T_APP" "" ""
+assert_line "REST_OAUTH_TOKEN_URL without alias: REST_SQL_URL" "${env_file}" "REST_SQL_URL=https://oracleapex.com/ords/t_app/dbflow/deploy"
+assert_line "REST_OAUTH_TOKEN_URL without alias: REST_OAUTH_TOKEN_URL" "${env_file}" "REST_OAUTH_TOKEN_URL=https://oracleapex.com/ords/t_app/oauth/token"
 
 #########################################
 # no URLs yet: the alias defaults to the lowercased app schema
