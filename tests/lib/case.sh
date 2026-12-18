@@ -24,7 +24,9 @@
 #   instance/  the target instance: build.env, apply.env, .dbFlow; apply.sh runs here
 #   origin.git the project's remote, for release.sh
 #   steps/     the output of every step
-# On failure the folder is copied to /out/<case> (tests/out/<case> on the host).
+# On failure the folder is copied to /out/<case> (tests/out/<case> on the host),
+# however case.sh ends; if it ends before the folder is set up, /out/<case>
+# gets case-exit.txt instead.
 #
 # After a failed step, every later step is reported as SKIP.
 # Exits 0 (every step passed), 1 (a step failed) or 77 (skipped).
@@ -49,6 +51,34 @@ source "${TESTS_DIR}/lib/common.sh"
 source "${TESTS_DIR}/lib/assert.sh"
 # shellcheck source=fixture.sh
 source "${TESTS_DIR}/lib/fixture.sh"
+
+# WORK holds this run's case once main has set it up, before that a stale one
+WORK_READY=NO
+
+# collect_failure <exit-code> : the failure folder /out/<case>
+collect_failure() {
+  rm -rf "/out/${CASE:?}"
+  mkdir -p "/out/${CASE}"
+  if [[ ${WORK_READY} == "YES" ]]; then
+    log "Copying ${WORK} to /out/${CASE}"
+    # a bind-mounted /out (Docker Desktop on macOS) refuses the runner's owner
+    # and the times of a symlink (.dbFlow -> /dbflow), and cp would report each
+    # file; the owner is set below, the dbFlow logs carry the time in their name
+    cp -a --no-preserve=ownership,timestamps "${WORK}/." "/out/${CASE}/"
+  else
+    echo "case.sh ended with exit $1 before ${WORK} was set up; its output is in the run's output" \
+      > "/out/${CASE}/case-exit.txt"
+  fi
+  chown -R "${HOST_UID:-0}:${HOST_GID:-0}" "/out/${CASE}" 2> /dev/null || true
+}
+
+# however case.sh ends (a failed step, an exit or an unbound variable), a
+# failure gets its folder; pass (0) and skip (77) do not
+on_exit() {
+  local rc=$?
+  [[ ${rc} -eq 0 || ${rc} -eq 77 ]] || collect_failure "${rc}"
+}
+trap on_exit EXIT
 
 [[ -f "${CASE_FILE}" ]] || { echo "case.sh: no test case ${CASE}" >&2; exit 1; }
 
@@ -264,13 +294,6 @@ step_release() {
 
 #########################################
 
-collect_failure() {
-  log "Copying ${WORK} to /out/${CASE}"
-  mkdir -p "/out/${CASE}"
-  cp -a "${WORK}/." "/out/${CASE}/"
-  chown -R "${HOST_UID:-0}:${HOST_GID:-0}" "/out/${CASE}" 2> /dev/null || true
-}
-
 main() {
   log "Test case ${CASE}: ${CASE_MODE} x ${CASE_CONN} x ${CASE_SQLCLI}, project ${CASE_PROJECT}, workspace ${CASE_WORKSPACE}"
   if [[ ${CASE_CONN} == "REST" ]]; then
@@ -280,6 +303,7 @@ main() {
 
   rm -rf "${WORK}"
   mkdir -p "${STEPS_DIR}"
+  WORK_READY=YES
   # the dbFlow logs of build.sh (project) and apply.sh (instance) are scanned too
   export ASSERT_LOG_DIRS="${PROJECT_DIR} ${INSTANCE_DIR}"
 
@@ -296,7 +320,6 @@ main() {
   fi
 
   echo "--- ${CASE}: ${ASSERT_RESULTS[*]}"
-  [[ ${rc} -eq 0 ]] || collect_failure
   return "${rc}"
 }
 

@@ -6,7 +6,7 @@ source ./.dbFlow/lib.sh
 
 # set project-settings from build.env if exists
 if [[ -e ./build.env ]]; then
-  source ./build.env
+  source_build_env ./build.env
 fi
 
 

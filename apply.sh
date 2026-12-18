@@ -1316,6 +1316,13 @@ function extract_patchfile() {
     tar -zxf "${install_target_file}"
 
 
+    # the build.env of the artifact: checked like the one of the project, so a
+    # failure ends the deployment through manage_result
+    if [[ -e ./build.env ]] && ! check_env_file ./build.env; then
+      timelog "build.env of ${install_target_file} may only hold assignments and comments" "${failure}"
+      manage_result "failure"
+    fi
+
     # the artifact brings the build.env it was built with: load it, then
     # apply.env with the environment overrides again, as at start, so apply.env
     # and the environment still win over build.env (docs/adr/0002). This also

@@ -167,7 +167,8 @@ trap 'rm -rf "${STUB_ROOT}"' EXIT
 
 # a fake compose: containers in $STUB_STATE/existing, running ones in
 # $STUB_STATE/running, every call logged to $STUB_STATE/calls. COMPOSE_FLAVOUR
-# v1 rejects `ps --status` like docker-compose 1.x does.
+# v1 rejects `ps --status` like docker-compose 1.x does. `exec` (a test case)
+# exits with $STUB_CASE_RC, default 0 (pass).
 mkdir -p "${STUB_ROOT}/bin"
 cat > "${STUB_ROOT}/bin/fake-compose" <<'STUB'
 #!/usr/bin/env bash
@@ -200,6 +201,7 @@ case "${cmd}" in
     done
     ;;
   down) : > "${state}/running"; : > "${state}/existing" ;;
+  exec) exit "${STUB_CASE_RC:-0}" ;;
 esac
 exit 0
 STUB
@@ -226,8 +228,9 @@ STUB
 cp "${STUB_ROOT}/bin/fake-compose" "${STUB_ROOT}/bin/docker-compose"
 chmod +x "${STUB_ROOT}/bin/"*
 
-# stub_run <flavour> <existing> <running> [env...] : runs one case through
-# run.sh against the stubs; sets $calls (the compose calls) and $rc
+# stub_run <flavour> <existing> <running> [env...] : runs one case
+# (STUB_SELECTION, default single-sqlnet-sql) through run.sh against the stubs;
+# sets $calls (the compose calls) and $rc
 stub_run() {
   local flavour=$1 existing=$2 running=$3
   shift 3
@@ -240,7 +243,7 @@ stub_run() {
   : > "${STUB_STATE}/calls"
   env PATH="${STUB_ROOT}/bin:${PATH}" STUB_STATE="${STUB_STATE}" COMPOSE_FLAVOUR="${flavour}" \
     HARNESS_OUT="${STUB_ROOT}/out" HARNESS_KEEP= DB_TIMEOUT=5 "$@" \
-    bash "${RUN}" single-sqlnet-sql > "${STUB_ROOT}/run.log" 2>&1
+    bash "${RUN}" "${STUB_SELECTION:-single-sqlnet-sql}" > "${STUB_ROOT}/run.log" 2>&1
   rc=$?
   calls="$(sed 's/ --project-name [^ ]* --env-file [^ ]* --file [^ ]*//' "${STUB_STATE}/calls")"
 }
@@ -272,6 +275,25 @@ for flavour in v1 v2; do
   assert_call "${flavour}: a stopped db is started" yes '^compose up -d db'
   assert_call "${flavour}: a stack whose db was stopped is removed" yes '^compose down --volumes'
 done
+
+#########################################
+# the exit code of a run: a run that tested nothing does not pass
+#########################################
+
+stub_run v2 "" "" STUB_CASE_RC=77
+assert_eq "every case skipped: the run exits 77" "77" "${rc}"
+grep -q "every selected case was skipped" "${STUB_ROOT}/run.log" && pass "every case skipped: the run says so" || fail "every case skipped: the run says so" "$(cat "${STUB_ROOT}/run.log")"
+
+STUB_SELECTION=single-sqlnet-sql,single-sqlnet-sqlplus
+stub_run v2 "" "" STUB_CASE_RC=77
+assert_eq "several cases, all skipped: the run exits 77" "77" "${rc}"
+unset STUB_SELECTION
+
+stub_run v2 "" "" STUB_CASE_RC=1
+assert_eq "a failed case: the run exits 1" "1" "${rc}"
+
+stub_run v2 "" ""
+assert_eq "a passed case: the run exits 0" "0" "${rc}"
 
 #########################################
 echo

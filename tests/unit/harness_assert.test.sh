@@ -121,6 +121,23 @@ step "bogus" say "x"
 assert_eq "an unknown expectation fails the step" "1" "${rc}"
 
 #########################################
+# a step that ends the shell fails, the caller goes on
+#########################################
+
+exits() { echo "$*"; exit 3; }
+unbound() { set -o nounset; echo "${NOT_SET_ANYWHERE}"; }
+
+step ok exits "bye"
+assert_eq "a step that calls exit fails" "1" "${rc}"
+[[ "${report}" == "FAIL - step 9: a step"*"exit 3"* ]] && pass "an exit in a step is reported with its code" || fail "an exit in a step is reported with its code" "${report}"
+
+ASSERT_RESULTS=()
+ASSERT_LOG_DIRS="${WORK}/none"
+assert_step 1 "exits" ok "${WORK}/1.log" exits "bye" > /dev/null
+assert_step 2 "unbound" ok "${WORK}/2.log" unbound > /dev/null
+assert_eq "after an exit or an unbound variable in a step, the caller records both" "FAIL:1:exits FAIL:2:unbound" "${ASSERT_RESULTS[*]}"
+
+#########################################
 # the summary
 #########################################
 
@@ -134,8 +151,11 @@ assert_eq "assert_step records every result" "ok:1:first FAIL:2:second" "${ASSER
 # the steps of a case: after a failure, every later step is reported as SKIP
 #########################################
 
-ran=""
-mark() { ran="${ran} $1"; }
+# a step runs in a subshell, so it records that it ran in a file
+RAN="${WORK}/ran"
+: > "${RAN}"
+mark() { echo "$1" >> "${RAN}"; }
+ran() { tr '\n' ' ' < "${RAN}"; }
 
 ASSERT_RESULTS=()
 assert_next 1 "first" ok "${WORK}/1.log" mark 1 > /dev/null
@@ -146,7 +166,7 @@ report="$(assert_next 3 "third" ok "${WORK}/3.log" mark 3)"
 rc=$?
 assert_next 3 "third" ok "${WORK}/3.log" mark 3 > /dev/null
 assert_next 4 "fourth" "fail:ORA-00955" "${WORK}/4.log" mark 4 > /dev/null
-assert_eq "a step after a failed one does not run" " 1" "${ran}"
+assert_eq "a step after a failed one does not run" "1 " "$(ran)"
 assert_eq "a skipped step returns 1, so the case fails" "1" "${rc}"
 assert_eq "a skipped step is reported as SKIP" "SKIP - step 3: third: an earlier step failed" "${report}"
 assert_eq "assert_next records every later step as SKIP" "ok:1:first FAIL:2:second SKIP:3:third SKIP:4:fourth" "${ASSERT_RESULTS[*]}"

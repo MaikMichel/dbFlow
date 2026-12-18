@@ -93,6 +93,27 @@ git clone --recursive https://path-to-your-db-flow-project-where-dbFlow-is-alrea
 
 To configure a **dbFlow** project, set it up initially with the command `.dbFlow/setup.sh --generate <project_name>`. After that some informations about the project are expected. All entries are stored in the two files `build.env` and `apply.env`. `build.env` contains information about the project itself and `apply.env` contains information about the database connection and environment. The filename `apply.env` is stored in the file `.gitignore` and should not be versioned. Since this file contains environment related information, it is also exactly the one that changes per instance / environment. All settings in this file can be entered also from "outside", in order to fill these for example from a CI/CD Tool. A variable in the environment always wins over the same variable in `apply.env`, even when it is empty (see [Environment overrides apply.env](deployment.md#environment-overrides-applyenv)).
 
+### Env files hold only assignments
+
+`build.env` and `apply.env` are env files: they only assign values to variables ([ADR 0008](adr/0008-env-files-hold-only-assignments.md)). dbFlow checks both before it loads them and stops with an error naming the file, the line number and the line when one holds anything else. Allowed lines are:
+
+- blank lines and comments, also indented
+- `NAME=value` or `export NAME=value`, also indented, optionally followed by ` # comment`
+- a bash array on one line: `NAME=( word word "quoted word" )`
+
+A value (or array element) is, on one line, unquoted without spaces, `'single quoted'` or `"double quoted"`, quoted as a whole: `A="${PROJECT}"_app`, `A="a"'b'` and `A=$'…'` are rejected, write `A="${PROJECT}_app"` instead. A `#` inside quotes is part of the value. Values may refer to variables, such as `APP_SCHEMA=${PROJECT}_app` or `MY_SCHEMAS=( $DATA_SCHEMA $LOGIC_SCHEMA $APP_SCHEMA )`, but they run no commands: command substitution (`$(…)`, backticks), the old arithmetic `$[…]` (`B=$[1+2]`, `B="$[Y]"`; write the value itself, `B=3`, or `\$[Y]` / `'$[Y]'` for the text), parameter transformations (`${NAME@P}`), indirect references (`${!NAME}`; the keys of an array, `${!X[@]}` and `${!X[*]}`, are allowed), array indexes, substring offsets and lengths that are not a plain number (`${X[Y]}`, `${X:Y}`, `${X:0:Y}`; write `${X[0]}`, `${X:1}` or `${X:0:3}`, and a negative offset in double quotes, `"${X: -1}"`), array elements whose explicit index is not a plain number of digits (`A=( [Y]=v )`, `A=( [$Y]=v )`, `A=( [i+1]=v )`, `A=( ["k"]=v )`, `A=( []=v )`, `A=( [-1]=v )`; write digits without a sign, also before a quoted value or with `+=`, `A=( [0]=v [12]="x" [13]+=y )`, or leave out the index), `;`, `&&`, `||`, `|`, redirects, `if`/`case`/function blocks and values spanning several lines are rejected.
+
+```bash
+# rejected                                      # write instead
+DEPOT_PATH=$(pwd)/../depot                      DEPOT_PATH=/home/me/projects/depot
+APP_SCHEMA="${PROJECT}"_app                     APP_SCHEMA="${PROJECT}_app"
+PORTS=( [I]=8080 )                              PORTS=( [0]=8080 )
+TIMEOUT=$[60*5]                                 TIMEOUT=300
+if [[ $STAGE == prod ]]; then HOOK=prod; fi     HOOK=prod   # in the apply.env of the prod instance
+```
+
+A value that depends on the instance belongs in the `apply.env` of that instance, or in the environment of your pipeline. dbFlux reads the same files as plain `NAME=value` lines, so both tools see the same lines (dbFlux does not expand variables such as `${PROJECT}` or arrays).
+
 !!! info
 
     You can always execute a bash script/command inside `.dbFLow` folder without arguments to show usage help.
@@ -114,8 +135,8 @@ You will be asked the following questions when creating the project:
 | What is the schema the changelog is processed with [schema_name] | If you want changelogs to be displayed within your application, you can specify the target schema here, with which the corresponding TemplateCode should be executed. ( see: [changelog]) |
 | Enter database connections [localhost:1521/freepdb1] | Place your connection string like: host:port/service |
 | Enter username of admin user (admin, sys, ...) [sys] | This user is responsible for all scripts inside `db/_setup` folder |
-| Enter password for sys [leave blank and you will be asked for] | Nothing more to clarify. Password is written to apply.env which is mentioned in .gitignore. (Keep in mind that passwords are saved obfuscated) |
-| Enter password for deployment_user (proxyuser: ?_depl) [leave blank and you will be asked for] | Nothing more to clarify. Password is written to apply.env which is mentioned in .gitignore. (Keep in mind that passwords are saved obfuscated) |
+| Enter password for sys [leave blank and you will be asked for] | Nothing more to clarify. Password is written to apply.env which is mentioned in .gitignore. Passwords are saved base64 encoded, which is not encryption. When `apply.env` already has a stored password for this user, a blank answer keeps it. |
+| Enter password for deployment_user (proxyuser: ?_depl) [leave blank and you will be asked for] | Nothing more to clarify. Password is written to apply.env which is mentioned in .gitignore. Passwords are saved base64 encoded, which is not encryption. When `apply.env` already has a stored password for this user, a blank answer keeps it. |
 | Enter path to depot [_depot] | This is a relative path which points to the depot (artifactory) and is also mentioned in .gitignore (see: [depot])|
 | Enter stage of this configuration mapped to branch (develop, test, master) [develop] | When importing the deployment, this setting assigns the database connection to the source branch |
 | Do you wish to generate and install default tooling? (Logger, utPLSQL, teplsql, tapi) [Y] | Here you activate the initial installation of the different components/dependencies. These are placed in the `db/_setup/features` folder. There you can also place other features by yourself. If you don't need certain components, you can delete the corresponding file from the features folder (before running the actual installation)..
@@ -162,20 +183,22 @@ The `wiz_*` variables are the public interface for generating a project non-inte
 | `wiz_logpath` | Path for logs and artifacts after installation, `LOG_PATH` | **required** | all |
 | `wiz_clear_schema_on_init` | `YES` or `NO`, `CLEAR_SCHEMA_ON_INIT` | **required** | all |
 | `wiz_app_id_map` | APEX app id mapping `source:target[,source:target]`, `APP_ID_MAP` | `APP_ID_MAP` from the environment, else one `id:id` per `apex/f<id>` folder, else a commented example | all |
+| `wiz_app_offset` | Number added to each APEX app id on import, `APP_OFFSET`. Only used with `SQLNET` and without `APP_ID_MAP` | `APP_OFFSET` from `apply.env` or the environment, else `0` | all |
 | `wiz_with_tools` | `Y` copies the default features (Logger, utPLSQL, teplsql, tapi) to `db/_setup/features` | none: no features | all, not with `--envonly` |
 | `wiz_apex_ids` | Comma separated APEX application ids, creates `apex/f<id>` and `static/f<id>` | none | SINGLE, MULTI, not with `--envonly` |
 | `wiz_rest_modules` | Comma separated REST modules, creates `rest/modules/<module>` | none | SINGLE, MULTI, not with `--envonly` |
 | `wiz_db_tns` | Connection `host:port/service`, `DB_TNS` | **required** | SQLNET |
 | `wiz_db_admin_user` | Admin user for the scripts in `db/_setup` (`sys`, `admin`, ...), `DB_ADMIN_USER` | **required** | SQLNET |
-| `wiz_db_admin_pwd` | Password of the admin user, written obfuscated, `DB_ADMIN_PWD` | none: asked for when needed | SQLNET |
+| `wiz_db_admin_pwd` | Password of the admin user, written as a stored password, `DB_ADMIN_PWD`. Unset or empty keeps the stored password of an unchanged `DB_ADMIN_USER` | the stored password, else none: asked for when needed | SQLNET |
 | `wiz_db_app_user` | Deployment user, `DB_APP_USER`. SINGLE: the schema user itself, MULTI/FLEX: the proxy user (the wizard uses `<project_name>_depl`) | **required** | SQLNET |
-| `wiz_db_app_pwd` | Password of the deployment user, written obfuscated, `DB_APP_PWD` | none: asked for when needed | SQLNET |
+| `wiz_db_app_pwd` | Password of the deployment user, written as a stored password, `DB_APP_PWD`. Unset or empty keeps the stored password of an unchanged `DB_APP_USER` | the stored password, else none: asked for when needed | SQLNET |
 | `wiz_rest_sql_url` | `REST_SQL_URL`, e.g. `https://host/ords/<prefix>/<workspace>/dbflow/deploy` | **required** | REST |
 | `wiz_rest_app_schema` | Target app schema, `REST_APP_SCHEMA` | **required** | REST |
 | `wiz_rest_workspace` | Target workspace, `REST_WORKSPACE` | **required** | REST |
 | `wiz_rest_oauth_token_url` | `REST_OAUTH_TOKEN_URL`, e.g. `https://host/ords/<prefix>/oauth/token` | **required** | REST |
 | `wiz_rest_oauth_basic_b64` | Base64 of `client_id:client_secret`, `REST_OAUTH_BASIC_B64` | **required** | REST |
 | `wiz_rest_uses_oauth` | `TRUE` or `FALSE`, `REST_USES_OAUTH` | `TRUE` | REST |
+| `wiz_rest_client_token` | Client token printed by `rest_compile_api_client.sql`, `REST_CLIENT_TOKEN`. A token from the environment is never written | the token from `apply.env`, else a comment line | REST |
 
 Example for a SINGLE project with SQLNET:
 
@@ -219,6 +242,14 @@ This will walk you through the wizard steps and outputs the file apply.env. So t
 # clone the repo recursive and change into it
 $ git clone --recursive https://path-to-your-db-flow-project-where-dbFlow-is-already-installed.git your_project && cd your_project && .dbFLow/setup.sh --apply
 ```
+
+#### Running it again
+
+Running `--apply` (with or without `--wizard`) again in a project that already has an `apply.env` asks the same questions, with the current values as defaults. Values the wizard does not ask for are kept: `APP_OFFSET`, `TEAMS_WEBHOOK_URL`, `VAR_LIST`, and in REST mode `REST_PROXY` and `REST_CLIENT_TOKEN`. A value set in the environment wins over the one in `apply.env` (see [Environment overrides apply.env](deployment.md#environment-overrides-applyenv)) and is written to the new file, except a secret: `REST_CLIENT_TOKEN` is only written from `wiz_rest_client_token` or the previous `apply.env`, never from the environment. Variables older dbFlow versions wrote and nothing reads any more (`REST_APP_ID_MAP`, `DO_NOT_CLEAR_SCHEMA_ON_INIT`, `DB_PASSWORD`, `DB_ADMINUSER`, `USE_PROXY`, `APEX_USER`) are dropped. A value is kept for the connection mode chosen: switching from `REST` to `SQLNET` leaves out the `REST_*` lines, the client token included.
+
+Stored passwords (`DB_APP_PWD`, `DB_ADMIN_PWD`) are kept too, as their line in the file (still encoded; a value like `${CI_SECRET}` stays a reference), as long as their user (`DB_APP_USER`, `DB_ADMIN_USER`) stays the same; the case of the user name does not matter. A blank answer to the password question keeps the stored password (the question then says `leave blank to keep the stored password`), and so does a `wiz_db_app_pwd` / `wiz_db_admin_pwd` that is unset or empty. A new password replaces it. To remove a stored password, set `DB_APP_PWD=` in `apply.env` by hand. A password from the environment is never written to `apply.env`, also not here; give it as `wiz_db_app_pwd` to have it written. Switching to `REST` drops both passwords.
+
+Variables you added to `apply.env` yourself, for example the ones `VAR_LIST` hands to the hooks, are kept too. They are copied exactly as they are in the file (`NAME=value`, `export NAME=value`, one-line arrays, with their trailing comment), under `# Kept from the previous apply.env` at the end, even when the environment holds another value. Your own comment lines are not kept. An `apply.env` that holds anything but assignments and comments (see [Env files hold only assignments](#env-files-hold-only-assignments)) stops `setup.sh --apply` before it writes anything.
 
 ### Install Project
 

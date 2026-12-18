@@ -219,9 +219,11 @@ for script in apply.sh build.sh; do
   assert_contains "${script}: a run writes back the passwords from apply.env (the run reaches validate_passes)" \
     "DB_APP_PWD=\"!$(echo file_app | base64)\"" "$(cat "${project}/apply.env")"
 
+  # build.env holds only assignments (docs/adr/0008): a command stops the script
   project="$(make_script_project $'DB_TNS=file_tns' $'false\nSTAGE=build_stage')"
   out="$(bash -c "cd '${project}' && .dbFlow/${script} --help; echo \"exit=[\$?]\"" 2>&1 </dev/null)"
-  assert_contains "${script}: a failing command in build.env does not stop the script" "Usage" "${out}"
+  assert_contains "${script}: a command in build.env stops the script" "./build.env:1: false" "${out}"
+  assert_contains "${script}: a command in build.env: exit 1" "exit=[1]" "${out}"
 done
 
 #########################################

@@ -15,6 +15,8 @@ bash tests/unit/generate_without_wizard.test.sh
 bash tests/unit/portability.test.sh
 bash tests/unit/rewrite_file.test.sh
 bash tests/unit/rest_file_end_marker.test.sh
+bash tests/unit/keep_apply_values.test.sh
+bash tests/unit/keep_stored_passwords.test.sh
 bash tests/unit/harness_assert.test.sh
 bash tests/unit/harness_run.test.sh
 bash tests/unit/harness_fixture.test.sh
@@ -75,12 +77,17 @@ output nor a `*.log` written during the step matches
 is checked only against what it expects), and when the fixture version's
 `checks.sql` passes after the deployment. After a failed step the later steps
 of the case do not run and are reported as `SKIP`. The REST cases are listed but
-skipped (`SKIP`) until the REST install and steps come with #71.
+skipped (`SKIP`) until the REST install and steps come with #71. A run whose
+selected cases were all skipped exits 77, not 0, so it does not pass in CI; a
+run with a skipped and a passed case (such as `--smoke`) exits 0.
 
 **On failure** the case's folder goes to `tests/out/<case>/` (`HARNESS_OUT`):
 the generated `project/` (with its depot), the `instance/` (with the dbFlow
 apply logs in `_log/`), the output of every step in `steps/`, and
-`compose.log` with `docker compose logs`. `run.sh` exits 1.
+`compose.log` with `docker compose logs`. This holds however the case ends,
+also on an `exit` or an unbound variable in a step; if `case.sh` ends before
+it sets up the case's folder, the folder holds `case-exit.txt` and
+`compose.log`. `run.sh` prints what the folder holds and exits 1.
 
 Environment: `IMAGE_PREFIX`, `HARNESS_OUT`, `HARNESS_PROJECT` (compose
 project name, default `dbflow-harness`), `HARNESS_KEEP=YES` (leave the
