@@ -64,6 +64,13 @@ Clients should always send the hyphen form: reverse proxies and CDNs in front of
 
 Upgrading is done by re-running `install.sql` in the target schema (all objects are created with `create or replace`, the ORDS module definition is re-applied). Note that re-running the install script drops and recreates the `rest_compile_logs` table, so previously logged payloads are lost.
 
+## Install output: the `apply.env` lines
+
+Both `install.sql` and `install_no_oauth.sql` end by printing the lines to put into `apply.env`. The URLs are built as `<instance url><ords alias>/dbflow/deploy` and `<instance url><ords alias>/oauth/token`:
+
+- The ORDS alias is the schema's URL mapping pattern (`user_ords_schemas.pattern`), not the workspace name. The schema must be REST-enabled; otherwise the script ends with an error instead of printing URLs.
+- The instance URL comes from APEX (`apex_mail.get_instance_url`) when the script runs in SQL Workshop. Run from SQLcl or SQL*Plus there is no APEX instance, so the script prints the placeholder `https://<ords-host>/ords/` with a comment line: replace it with your ORDS base URL.
+
 ## Testing the installation
 
 `test_endpoints.sh` runs a non-destructive smoke test suite against a live installation. It verifies the OAuth flow, the privilege protection, the header parameter bindings of every endpoint, the version/`api_level` contract, and the content-type discrimination of the export endpoints (ZIP on success, JSON on error). It is the recommended check after every `install.sql` run — initial install or upgrade.
