@@ -192,7 +192,7 @@ The `wiz_*` variables are the public interface for generating a project non-inte
 | `wiz_db_admin_pwd` | Password of the admin user, written as a stored password, `DB_ADMIN_PWD`. Unset or empty keeps the stored password of an unchanged `DB_ADMIN_USER` | the stored password, else none: asked for when needed | SQLNET |
 | `wiz_db_app_user` | Deployment user, `DB_APP_USER`. SINGLE: the schema user itself, MULTI/FLEX: the proxy user (the wizard uses `<project_name>_depl`) | **required** | SQLNET |
 | `wiz_db_app_pwd` | Password of the deployment user, written as a stored password, `DB_APP_PWD`. Unset or empty keeps the stored password of an unchanged `DB_APP_USER` | the stored password, else none: asked for when needed | SQLNET |
-| `wiz_rest_sql_url` | `REST_SQL_URL`, e.g. `https://host/ords/<alias>/dbflow/deploy`, where `<alias>` is the ORDS schema alias printed by the REST install script (the wizard asks for the ORDS base URL and the alias and builds both URLs) | **required** | REST |
+| `wiz_rest_sql_url` | `REST_SQL_URL`, e.g. `https://host/ords/<alias>/dbflow/deploy`, where `<alias>` is the ORDS alias printed by the REST install script (the wizard asks for the ORDS base URL and the alias and builds both URLs) | **required** | REST |
 | `wiz_rest_app_schema` | Target app schema, `REST_APP_SCHEMA` | **required** | REST |
 | `wiz_rest_workspace` | Target workspace, `REST_WORKSPACE` | **required** | REST |
 | `wiz_rest_oauth_token_url` | `REST_OAUTH_TOKEN_URL`, e.g. `https://host/ords/<alias>/oauth/token`, same `<alias>` as in `REST_SQL_URL` | **required** | REST |
