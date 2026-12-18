@@ -223,11 +223,19 @@ function is_env_file_unsafe_arithmetic_ref() {
 # unquoted array element [INDEX]=value whose INDEX is not a plain number, such
 # as [Y]=v, [$Y]=v or []=v. In A=( [Y]=v ) bash evaluates the index as
 # arithmetic, which expands the value of Y again and runs a $(...) hidden there.
-# Bash takes a word as an index assignment only when it starts with [ and a
-# ]= or ]+= follows, so "[A-Z]", '[x]=y', x[1]=y and [Y]x=v stay literal.
+# Bash takes a word as an index assignment only when the ] that closes its
+# leading [ is directly followed by = or +=. It pairs nested brackets, as in
+# [a[Y]]=v, and nothing else: no quote, backslash or ${...}, so [Y\]=v is one
+# too. "[A-Z]", '[x]=y', x[1]=y, [Y]x=v, [1]]=v and [1][Y]=v stay literal.
 function is_env_file_unsafe_element_index() {
-  local word=${1%%[[:space:]]*}
-  [[ ${word} == *']='* || ${word} == *']+='* ]] || return 1
+  local word=${1%%[[:space:]]*} i depth=0
+  for (( i = 0; i < ${#word}; i++ )); do
+    case ${word:i:1} in
+      '[') depth=$((depth + 1)) ;;
+      ']') depth=$((depth - 1)); [[ ${depth} -eq 0 ]] && break ;;
+    esac
+  done
+  [[ ${depth} -eq 0 && ( ${word:i+1} == '='* || ${word:i+1} == '+='* ) ]] || return 1
   [[ ${word} =~ ^${ENV_FILE_ELEMENT_INDEX} ]] && return 1
   return 0
 }
