@@ -245,9 +245,9 @@ load "${dir}" 'true'
 assert_eq "an invalid apply.env is not sourced" "no" "$([[ -e ${dir}/sourced ]] && echo yes || echo no)"
 
 # bash evaluates an array index (also an element index [Y]=v in an array
-# assignment) or substring offset as arithmetic, and an
-# indirect reference ${!Y} expands the reference held in Y: both run a $(...)
-# hidden in the value of a variable
+# assignment) or substring offset as arithmetic, and an indirect reference
+# ${!Y} expands the reference held in Y: both run a $(...) hidden in the value
+# of a variable
 for ref in '${X[Y]}' '${X[$Y]}' '${X:Y}' '${X:0:Y}' '${!Y}' '"${!Y}"' '${!Y:-x}' '( [Y]=v )' \
            '( [a[Y]]=v )' '( [Y\]=v )'; do
   dir="$(new_dir)"

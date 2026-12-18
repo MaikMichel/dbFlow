@@ -148,8 +148,9 @@ function load_project_env() {
 # "double quoted". Values may refer to variables ($NAME, ${NAME}), but command
 # substitution, parameter transformations, indirect references (${!NAME}),
 # array indexes and substring offsets or lengths that are not a plain number,
-# array elements whose index is not a plain number (A=( [Y]=v )), ;, &&, ||, |, redirects, blocks and values spanning several lines are
-# rejected. The files are still sourced, this is no parser of its own.
+# array elements whose index is not a plain number (A=( [Y]=v )), ;, &&, ||,
+# |, redirects, blocks and values spanning several lines are rejected. The
+# files are still sourced, this is no parser of its own.
 ENV_FILE_NAME='[A-Za-z_][A-Za-z0-9_]*'
 ENV_FILE_SINGLE_QUOTED="'[^']*'"
 # a $ must not start a command substitution: it is followed by anything but (
