@@ -148,7 +148,7 @@ function load_project_env() {
 # "double quoted". Values may refer to variables ($NAME, ${NAME}), but command
 # substitution, parameter transformations, indirect references (${!NAME}),
 # array indexes and substring offsets or lengths that are not a plain number,
-# ;, &&, ||, |, redirects, blocks and values spanning several lines are
+# array elements whose index is not a plain number (A=( [Y]=v )), ;, &&, ||, |, redirects, blocks and values spanning several lines are
 # rejected. The files are still sourced, this is no parser of its own.
 ENV_FILE_NAME='[A-Za-z_][A-Za-z0-9_]*'
 ENV_FILE_SINGLE_QUOTED="'[^']*'"
@@ -157,8 +157,10 @@ ENV_FILE_DOUBLE_QUOTED='"([^"\\`$]|\\.|\$+([^"\\`$(]|\\.))*\$*"'
 ENV_FILE_UNQUOTED_CHAR='[^[:space:]'"'"'"\\`;&|<>()]|\\[^[:space:]]'
 ENV_FILE_UNQUOTED_FIRST_CHAR='[^[:space:]#'"'"'"\\`;&|<>()]|\\[^[:space:]]'
 ENV_FILE_VALUE="(${ENV_FILE_SINGLE_QUOTED}|${ENV_FILE_DOUBLE_QUOTED}|(${ENV_FILE_UNQUOTED_CHAR})+)"
-# in an array, a word starting with # is a comment
-ENV_FILE_ELEMENT="(${ENV_FILE_SINGLE_QUOTED}|${ENV_FILE_DOUBLE_QUOTED}|(${ENV_FILE_UNQUOTED_FIRST_CHAR})(${ENV_FILE_UNQUOTED_CHAR})*)"
+# in an array, a word starting with # is a comment; a quoted element may have
+# an index that is a plain number, [0]="x" (an unquoted one, [0]=x, is checked
+# by is_env_file_unsafe_element_index)
+ENV_FILE_ELEMENT="((\\[[0-9]+\\]=)?${ENV_FILE_SINGLE_QUOTED}|(\\[[0-9]+\\]=)?${ENV_FILE_DOUBLE_QUOTED}|(${ENV_FILE_UNQUOTED_FIRST_CHAR})(${ENV_FILE_UNQUOTED_CHAR})*)"
 ENV_FILE_END='([[:space:]]+#.*)?[[:space:]]*$'
 # the start of an assignment; BASH_REMATCH[2] is the name of the variable
 ENV_FILE_ASSIGN="^[[:space:]]*(export[[:space:]]+)?(${ENV_FILE_NAME})="
@@ -176,6 +178,10 @@ ENV_FILE_NUMBER_RE='^[[:space:]]*(-?[0-9]+|\([[:space:]]*-?[0-9]+[[:space:]]*\))
 # after the name and index of a reference: a substring :offset or
 # :offset:length; BASH_REMATCH[1] is the offset, BASH_REMATCH[3] the length
 ENV_FILE_SUBSTRING_RE='^:([^:}]*)(:([^}]*))?'
+
+# an array element with an explicit index, [INDEX]=value or [INDEX]+=value;
+# BASH_REMATCH[1] is the index
+ENV_FILE_ELEMENT_INDEX_RE='^\[([^]]*)\]\+?='
 
 # ${!NAME[@]} and ${!NAME[*]}: the keys of an array
 ENV_FILE_KEYS_RE='^\$\{!'"${ENV_FILE_NAME}"'\[[@*]\]\}'
@@ -214,14 +220,29 @@ function is_env_file_unsafe_arithmetic_ref() {
   return 1
 }
 
+# is_env_file_unsafe_element_index <text>: true when <text> starts with an
+# unquoted array element [INDEX]=value whose INDEX is not a plain number, such
+# as [Y]=v, [$Y]=v or []=v. In A=( [Y]=v ) bash evaluates the index as
+# arithmetic, which expands the value of Y again and runs a $(...) hidden there.
+# Bash takes a word as an index assignment only when it starts with [ and a
+# ]= or ]+= follows, so "[A-Z]", '[x]=y', x[1]=y and [Y]x=v stay literal.
+function is_env_file_unsafe_element_index() {
+  local word=${1%%[[:space:]]*}
+  [[ ${word} == *']='* || ${word} == *']+='* ]] || return 1
+  [[ ${word} =~ ${ENV_FILE_ELEMENT_INDEX_RE} && ${BASH_REMATCH[1]} =~ ${ENV_FILE_NUMBER_RE} ]] && return 1
+  return 0
+}
+
 # has_env_file_unsafe_ref <line>: true when <line> holds, outside single
 # quotes, a parameter transformation, an indirect reference
-# (is_env_file_indirect_ref) or a reference whose number positions are not
-# plain numbers (is_env_file_unsafe_arithmetic_ref). <line> matches
-# ENV_FILE_LINE_RE or ENV_FILE_ARRAY_RE, so quotes are balanced.
+# (is_env_file_indirect_ref), a reference whose number positions are not
+# plain numbers (is_env_file_unsafe_arithmetic_ref) or an array element whose
+# index is not a plain number (is_env_file_unsafe_element_index). <line>
+# matches ENV_FILE_LINE_RE or ENV_FILE_ARRAY_RE, so quotes are balanced, and an
+# unquoted word starts after unquoted whitespace or the ( of an array only.
 function has_env_file_unsafe_ref() {
-  local line=$1 i char quote=""
-  [[ ${line} == *'${'* ]] || return 1
+  local line=$1 i char quote="" word_start=""
+  [[ ${line} == *'${'* || ${line} == *'['* ]] || return 1
 
   for (( i = 0; i < ${#line}; i++ )); do
     char=${line:i:1}
@@ -229,6 +250,10 @@ function has_env_file_unsafe_ref() {
       [[ ${char} == "'" ]] && quote=""
       continue
     fi
+    if [[ -n ${word_start} && ${char} == '[' ]]; then
+      is_env_file_unsafe_element_index "${line:i}" && return 0
+    fi
+    word_start=""
     case ${char} in
       \\) i=$((i + 1)) ;;
       \") if [[ ${quote} == '"' ]]; then quote=""; else quote='"'; fi ;;
@@ -237,6 +262,7 @@ function has_env_file_unsafe_ref() {
           is_env_file_indirect_ref "${line:i}" && return 0
           is_env_file_unsafe_arithmetic_ref "${line:i}" && return 0 ;;
       '#') [[ -z ${quote} && ${i} -gt 0 && ${line:i-1:1} == [[:space:]] ]] && return 1 ;;
+      [[:space:]]|'(') [[ -z ${quote} ]] && word_start=1 ;;
     esac
   done
   return 1

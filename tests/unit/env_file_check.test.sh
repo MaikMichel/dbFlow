@@ -102,11 +102,15 @@ DEFAULT_ERROR=${PROJECT:?msg}
 DEFAULT_PLAIN=${UNSET_B:-default}
 KEYS_AT=${!INTENT_PREFIXES[@]}
 KEYS_STAR="${!INTENT_PREFIXES[*]}"
+ELEMENT_INDEX=( [0]=a [12]="x" [13]='y z' )
+ELEMENT_INDEX_NO_SPACE=([0]=a b)
+ELEMENT_INDEX_MIXED=( a [5]=b c )
+ELEMENT_BRACKETS=( "[A-Z]" '[x]=y' x[1]=y [Y] [Y]x=v )
 EOF
-  load "${dir}" 'echo "loaded: [${PROJECT}] [${APP_SCHEMA}] [${SCHEMAS[2]}] [${DOUBLE}] [${INTENT_NAMES[1]}] [${INDEX_NUMBER}] [${INDEX_COUNT}] [${INDEX_SINGLE}] [${SUBSTR_OFFSET}] [${SUBSTR_LENGTH}] [${SUBSTR_NEGATIVE}] [${SUBSTR_PARENS}] [${SUBSTR_ARRAY[0]}] [${DEFAULT_ASSIGN}] [${DEFAULT_ALT}] [${DEFAULT_PLAIN}] [${KEYS_AT}] [${KEYS_STAR}]"'
+  load "${dir}" 'echo "loaded: [${PROJECT}] [${APP_SCHEMA}] [${SCHEMAS[2]}] [${DOUBLE}] [${INTENT_NAMES[1]}] [${INDEX_NUMBER}] [${INDEX_COUNT}] [${INDEX_SINGLE}] [${SUBSTR_OFFSET}] [${SUBSTR_LENGTH}] [${SUBSTR_NEGATIVE}] [${SUBSTR_PARENS}] [${SUBSTR_ARRAY[0]}] [${DEFAULT_ASSIGN}] [${DEFAULT_ALT}] [${DEFAULT_PLAIN}] [${KEYS_AT}] [${KEYS_STAR}] [${ELEMENT_INDEX[12]}] [${ELEMENT_INDEX[13]}] [${ELEMENT_INDEX_NO_SPACE[1]}] [${ELEMENT_INDEX_MIXED[6]}] [${ELEMENT_BRACKETS[0]}] [${ELEMENT_BRACKETS[1]}]"'
   assert_eq "${env_name}: every allowed line form passes" "0" "${rc}"
   assert_contains "${env_name}: the file is sourced after the check" \
-    "loaded: [foo] [foo_app] [quoted word] [a b # not a comment] [Fixes] [Feat] [2] [\${X[Y]}] [oo] [fo] [o] [oo] [Fix] [v] [alt] [default] [0 1] [0 1]" "${out}"
+    "loaded: [foo] [foo_app] [quoted word] [a b # not a comment] [Fixes] [Feat] [2] [\${X[Y]}] [oo] [fo] [o] [oo] [Fix] [v] [alt] [default] [0 1] [0 1] [x] [y z] [b] [c] [[A-Z]] [[x]=y]" "${out}"
 done
 
 dir="$(new_dir)"
@@ -193,6 +197,20 @@ rejected "an indirect reference with a default" 'A=${!Y:-x}'
 rejected "an indirect reference in an array element" 'A=( a "${!Y}" )'
 rejected "an indirect reference in a default" 'A=${B:-${!Y}}'
 rejected "an indirect reference to an array element" 'A=${!Y[0]}'
+rejected "an array element index that is not a number" 'A=( [Y]=v )'
+rejected "an array element index that is a variable" 'A=( [$Y]=v )'
+rejected "an array element index that is a braced variable" 'A=( [${Y}]=v )'
+rejected "an array element index that is an expression" 'A=( [i+1]=v )'
+rejected "an array element index in double quotes" 'A=( ["$Y"]=v )'
+rejected "an array element index that is a quoted string" 'A=( ["k"]=v )'
+rejected "an array element index that is not a number, before a quoted value" 'A=( [Y]="v" )'
+rejected "an empty array element index" 'A=( []=v )'
+rejected "an array element index that is not a number, appended" 'A=( [Y]+=v )'
+rejected "an array element index with brackets inside" 'A=( [a[1]]=v )'
+rejected "an array element index that is not a number, without spaces" 'A=([Y]=v)'
+rejected "an array element index that is not a number, after valid elements" 'A=( a [0]=b "c" [Y]=v )'
+rejected "an array element index that is not a number, in an exported array" 'export A=( [Y]=v )'
+rejected "an array element assignment outside an array" 'A[Y]=v'
 
 dir="$(new_dir)"
 printf 'A=1\nMULTI="first\nsecond"\nB=2\n' > "${dir}/apply.env"
@@ -218,10 +236,11 @@ printf 'A=$(touch sourced)\n' > "${dir}/apply.env"
 load "${dir}" 'true'
 assert_eq "an invalid apply.env is not sourced" "no" "$([[ -e ${dir}/sourced ]] && echo yes || echo no)"
 
-# bash evaluates an array index or substring offset as arithmetic, and an
+# bash evaluates an array index (also an element index [Y]=v in an array
+# assignment) or substring offset as arithmetic, and an
 # indirect reference ${!Y} expands the reference held in Y: both run a $(...)
 # hidden in the value of a variable
-for ref in '${X[Y]}' '${X[$Y]}' '${X:Y}' '${X:0:Y}' '${!Y}' '"${!Y}"' '${!Y:-x}'; do
+for ref in '${X[Y]}' '${X[$Y]}' '${X:Y}' '${X:0:Y}' '${!Y}' '"${!Y}"' '${!Y:-x}' '( [Y]=v )'; do
   dir="$(new_dir)"
   printf "X=( a b )\nY='a[\$(touch sourced)]'\nA=%s\n" "${ref}" > "${dir}/apply.env"
   load "${dir}" 'true'
