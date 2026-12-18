@@ -76,7 +76,9 @@ output nor a `*.log` written during the step matches
 is checked only against what it expects), and when the fixture version's
 `checks.sql` passes after the deployment. After a failed step the later steps
 of the case do not run and are reported as `SKIP`. The REST cases are listed but
-skipped (`SKIP`) until the REST install and steps come with #71.
+skipped (`SKIP`) until the REST install and steps come with #71. A run whose
+selected cases were all skipped exits 77, not 0, so it does not pass in CI; a
+run with a skipped and a passed case (such as `--smoke`) exits 0.
 
 **On failure** the case's folder goes to `tests/out/<case>/` (`HARNESS_OUT`):
 the generated `project/` (with its depot), the `instance/` (with the dbFlow

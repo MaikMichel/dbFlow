@@ -10,8 +10,9 @@
 #
 # Needs only Docker (with compose) and bash, also the bash 3.2 of macOS: the
 # steps themselves run in the runner container (tests/lib/case.sh). One DB
-# serves every case of a run. Exits 0 when every case passed, 1 when one
-# failed, 2 on a usage error.
+# serves every case of a run. Exits 0 when no case failed and at least one
+# passed, 1 when one failed, 2 on a usage error, and 77 when every selected
+# case was skipped, so a run that tested nothing does not pass in CI.
 #
 # Environment:
 #   IMAGE_PREFIX     image name prefix, default ghcr.io/maikmichel/dbflow-test-;
@@ -205,13 +206,13 @@ main() {
   trap stop_stack EXIT
   start_stack || return 1
 
-  local name rc results="" failed=0
+  local name rc results="" failed=0 passed=0
   for name in ${selection}; do
     log "Test case ${name}"
     run_case "${name}"
     rc=$?
     case ${rc} in
-      0)  results="${results}PASS ${name}\n" ;;
+      0)  results="${results}PASS ${name}\n"; passed=1 ;;
       77) results="${results}SKIP ${name}\n" ;;
       *)  results="${results}FAIL ${name}\n"; failed=1 ;;
     esac
@@ -220,6 +221,10 @@ main() {
   echo
   log "Summary"
   printf "%b" "${results}"
+  if [[ ${failed} -eq 0 && ${passed} -eq 0 ]]; then
+    echo "no test case ran: every selected case was skipped"
+    return 77
+  fi
   return "${failed}"
 }
 
