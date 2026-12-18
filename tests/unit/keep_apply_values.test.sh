@@ -2,7 +2,7 @@
 # Unit tests for regenerating apply.env (issue #110): re-running `setup.sh -a`
 # (with or without -w) keeps every value the wizard does not ask for
 # (APP_OFFSET, TEAMS_WEBHOOK_URL, REST_PROXY, REST_CLIENT_TOKEN, VAR_LIST) and
-# the user's own single-line variables. A new project gets the defaults.
+# the user's own variables. A new project gets the defaults.
 # No database needed.
 #
 #   bash tests/unit/keep_apply_values.test.sh
@@ -88,8 +88,8 @@ customize() {
 # my own hook settings
 MY_HOOK_VAR=a
 export MY_OTHER_VAR='x y'
-MY_MULTI="first
-second"
+  MY_INDENTED="${MY_HOOK_VAR}/x" # my comment
+MY_ARRAY=( a "b c" )
 EOF
 }
 
@@ -134,7 +134,9 @@ for variant in "-a -w" "-a"; do
   assert_line "SQLNET ${variant}: names the kept lines" "${env_file}" "# Kept from the previous apply.env"
   assert_line "SQLNET ${variant}: keeps an own variable" "${env_file}" "MY_HOOK_VAR=a"
   assert_line "SQLNET ${variant}: keeps an own export as it is" "${env_file}" "export MY_OTHER_VAR='x y'"
-  assert_no_match "SQLNET ${variant}: leaves out a multi-line value" "${env_file}" "MY_MULTI|^second"
+  assert_line "SQLNET ${variant}: keeps an indented own variable with its comment as it is" "${env_file}" \
+    '  MY_INDENTED="${MY_HOOK_VAR}/x" # my comment'
+  assert_line "SQLNET ${variant}: keeps an own array as it is" "${env_file}" 'MY_ARRAY=( a "b c" )'
   assert_no_match "SQLNET ${variant}: leaves out own comments" "${env_file}" "^# my own hook settings"
 
   # a second run changes nothing
@@ -143,6 +145,18 @@ for variant in "-a -w" "-a"; do
   run_setup "${project}" "${COMMON[@]}" "${SQLNET[@]}" -- ${variant}
   assert_eq "SQLNET ${variant}: a second run gives the same apply.env" "" "$(diff "${WORK}/before" "${env_file}")"
 done
+
+#########################################
+# an apply.env with more than assignments (docs/adr/0008)
+#########################################
+
+project="$(new_project SQLNET)"
+env_file="${project}/apply.env"
+printf 'MY_MULTI="first\nsecond"\n' >> "${env_file}"
+cp "${env_file}" "${WORK}/before"
+run_setup "${project}" "${COMMON[@]}" "${SQLNET[@]}" -- -a -w
+assert_eq "a value spanning several lines stops setup.sh -a" "1" "${rc}"
+assert_eq "a value spanning several lines: apply.env stays as it is" "" "$(diff "${WORK}/before" "${env_file}")"
 
 #########################################
 # wiz_app_offset and the environment
