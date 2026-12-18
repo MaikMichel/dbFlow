@@ -166,13 +166,33 @@ ENV_FILE_ARRAY_RE="${ENV_FILE_ASSIGN}\\([[:space:]]*(${ENV_FILE_ELEMENT}[[:space
 # ${NAME@op}, ${ARR[@]@op}, ${!NAME@op}: a parameter transformation; @P runs
 # the command substitutions in the value of NAME (bash 4.4 and later)
 ENV_FILE_TRANSFORMATION_RE='^\$\{[!#]?([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])(\[[^]]*\])?@[^}]'
+# the start of a reference: ${NAME, ${#NAME, ${!NAME, optionally followed by
+# an array index [...]; BASH_REMATCH[3] is the index
+ENV_FILE_REF_START_RE='^\$\{[!#]?([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])(\[([^]]*)\])?'
+# a plain number: 1, -1, (-1), also with spaces around it
+ENV_FILE_NUMBER_RE='^[[:space:]]*(-?[0-9]+|\([[:space:]]*-?[0-9]+[[:space:]]*\))[[:space:]]*$'
 
-# has_env_file_transformation <line>: true when <line> holds a parameter
-# transformation outside single quotes. <line> matches ENV_FILE_LINE_RE or
-# ENV_FILE_ARRAY_RE, so quotes are balanced.
-function has_env_file_transformation() {
+# is_env_file_arithmetic_ref <text>: true when <text> starts with a reference
+# whose array index is not a plain number, @ or *. Bash evaluates the index
+# as arithmetic, which expands the value of a variable in it again and runs
+# a $(...) hidden there.
+function is_env_file_arithmetic_ref() {
+  local text=$1 index
+  [[ ${text} =~ ${ENV_FILE_REF_START_RE} ]] || return 1
+  if [[ -n ${BASH_REMATCH[2]} ]]; then
+    index=${BASH_REMATCH[3]}
+    [[ ${index} == @ || ${index} == '*' || ${index} =~ ${ENV_FILE_NUMBER_RE} ]] || return 0
+  fi
+  return 1
+}
+
+# has_env_file_unsafe_ref <line>: true when <line> holds, outside single
+# quotes, a parameter transformation or a reference whose number positions
+# are not plain numbers (is_env_file_arithmetic_ref). <line> matches
+# ENV_FILE_LINE_RE or ENV_FILE_ARRAY_RE, so quotes are balanced.
+function has_env_file_unsafe_ref() {
   local line=$1 i char quote=""
-  [[ ${line} == *'${'*@* ]] || return 1
+  [[ ${line} == *'${'* ]] || return 1
 
   for (( i = 0; i < ${#line}; i++ )); do
     char=${line:i:1}
@@ -184,7 +204,8 @@ function has_env_file_transformation() {
       \\) i=$((i + 1)) ;;
       \") if [[ ${quote} == '"' ]]; then quote=""; else quote='"'; fi ;;
       \') [[ -z ${quote} ]] && quote="'" ;;
-      \$) [[ ${line:i} =~ ${ENV_FILE_TRANSFORMATION_RE} ]] && return 0 ;;
+      \$) [[ ${line:i} =~ ${ENV_FILE_TRANSFORMATION_RE} ]] && return 0
+          is_env_file_arithmetic_ref "${line:i}" && return 0 ;;
       '#') [[ -z ${quote} && ${i} -gt 0 && ${line:i-1:1} == [[:space:]] ]] && return 1 ;;
     esac
   done
@@ -196,7 +217,7 @@ function is_env_file_line() {
   local line=$1
   [[ ${line} =~ ^[[:space:]]*(#.*)?$ ]] && return 0
   if [[ ${line} =~ ${ENV_FILE_LINE_RE} || ${line} =~ ${ENV_FILE_ARRAY_RE} ]]; then
-    has_env_file_transformation "${line}" && return 1
+    has_env_file_unsafe_ref "${line}" && return 1
     return 0
   fi
   return 1

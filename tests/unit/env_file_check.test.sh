@@ -85,11 +85,17 @@ SCHEMAS=( $PROJECT ${APP_SCHEMA} "quoted word" 'single word' )
 ALL_SCHEMAS=( "${SCHEMAS[@]}" ${INTENT_PREFIXES[@]} )
 ARRAY_WITH_COMMENT=( a b ) # a comment
 export EXPORTED_ARRAY=( a )
+INDEX_NUMBER=${INTENT_PREFIXES[0]}
+INDEX_AT=${INTENT_PREFIXES[@]}
+INDEX_STAR=${INTENT_PREFIXES[*]}
+INDEX_COUNT=${#INTENT_PREFIXES[@]}
+INDEX_AT_QUOTED="${INTENT_PREFIXES[@]}"
+INDEX_SINGLE='${X[Y]}'
 EOF
-  load "${dir}" 'echo "loaded: [${PROJECT}] [${APP_SCHEMA}] [${SCHEMAS[2]}] [${DOUBLE}] [${INTENT_NAMES[1]}]"'
+  load "${dir}" 'echo "loaded: [${PROJECT}] [${APP_SCHEMA}] [${SCHEMAS[2]}] [${DOUBLE}] [${INTENT_NAMES[1]}] [${INDEX_NUMBER}] [${INDEX_COUNT}] [${INDEX_SINGLE}]"'
   assert_eq "${env_name}: every allowed line form passes" "0" "${rc}"
   assert_contains "${env_name}: the file is sourced after the check" \
-    "loaded: [foo] [foo_app] [quoted word] [a b # not a comment] [Fixes]" "${out}"
+    "loaded: [foo] [foo_app] [quoted word] [a b # not a comment] [Fixes] [Feat] [2] [\${X[Y]}]" "${out}"
 done
 
 dir="$(new_dir)"
@@ -157,6 +163,13 @@ rejected "a parameter transformation after a single quote in double quotes" 'A="
 rejected "a parameter transformation of an array" 'A=( "${X[@]@Q}" )'
 rejected "a parameter transformation in a default" 'A=${Y:-${X@E}}'
 rejected "an indirect parameter transformation" 'A=${!X@P}'
+rejected "an array index that is not a number" 'A=${X[Y]}'
+rejected "an array index that is a variable" 'A=${X[$Y]}'
+rejected "an array index that is an expression" 'A=${X[i+1]}'
+rejected "an array index that is not a number, in double quotes" 'A="x ${X[Y]} y"'
+rejected "an array index that is not a number, in an array element" 'A=( a "${X[Y]}" )'
+rejected "an array index that is not a number, in a default" 'A=${B:-${X[Y]}}'
+rejected "the length of an array element whose index is not a number" 'A=${#X[Y]}'
 
 dir="$(new_dir)"
 printf 'A=1\nMULTI="first\nsecond"\nB=2\n' > "${dir}/apply.env"
