@@ -108,19 +108,21 @@ ELEMENT_INDEX_MIXED=( a [5]=b c )
 ELEMENT_INDEX_APPEND=( [12]+=x [14]+="y" )
 ELEMENT_BRACKETS=( "[A-Z]" '[x]=y' x[1]=y [Y] [Y]x=v )
 ELEMENT_NOT_AN_INDEX=( [1]]=v [1][Y]=v [a]b]=v [[]=v )
-OLD_ARITH_SINGLE='$[Y]'
-OLD_ARITH_ESCAPED=\$[Y]
-OLD_ARITH_ESCAPED_DOUBLE="\$[Y]"
-OLD_ARITH_ARRAY=( '$[Y]' "\$[Y]" )
+OLD_ARITHMETIC_SINGLE='$[Y]'
+OLD_ARITHMETIC_ESCAPED=\$[Y]
+OLD_ARITHMETIC_ESCAPED_DOUBLE="\$[Y]"
+OLD_ARITHMETIC_ARRAY=( '$[Y]' "\$[Y]" )
 # $$ is the process id, followed by literal text: allowed
 PID_BRACKETS=$$[Y]
 PID_BRACKETS_DOUBLE="$$[Y]"
 PID_BRACES=$${X[Y]}
+PID_INDIRECT=$${!Y}
+PID_SUBSTRING=$${X:Y}
 EOF
-  load "${dir}" 'echo "loaded: [${PROJECT}] [${APP_SCHEMA}] [${SCHEMAS[2]}] [${DOUBLE}] [${INTENT_NAMES[1]}] [${INDEX_NUMBER}] [${INDEX_COUNT}] [${INDEX_SINGLE}] [${SUBSTR_OFFSET}] [${SUBSTR_LENGTH}] [${SUBSTR_NEGATIVE}] [${SUBSTR_PARENS}] [${SUBSTR_ARRAY[0]}] [${DEFAULT_ASSIGN}] [${DEFAULT_ALT}] [${DEFAULT_PLAIN}] [${KEYS_AT}] [${KEYS_STAR}] [${ELEMENT_INDEX[12]}] [${ELEMENT_INDEX[13]}] [${ELEMENT_INDEX_NO_SPACE[1]}] [${ELEMENT_INDEX_MIXED[6]}] [${ELEMENT_BRACKETS[0]}] [${ELEMENT_BRACKETS[1]}] [${ELEMENT_INDEX_APPEND[12]}] [${ELEMENT_INDEX_APPEND[14]}] [${ELEMENT_NOT_AN_INDEX[*]}] [${OLD_ARITH_SINGLE}] [${OLD_ARITH_ESCAPED}] [${OLD_ARITH_ESCAPED_DOUBLE}] [${OLD_ARITH_ARRAY[*]}] [${PID_BRACKETS#$$}] [${PID_BRACKETS_DOUBLE#$$}] [${PID_BRACES#$$}]"'
+  load "${dir}" 'echo "loaded: [${PROJECT}] [${APP_SCHEMA}] [${SCHEMAS[2]}] [${DOUBLE}] [${INTENT_NAMES[1]}] [${INDEX_NUMBER}] [${INDEX_COUNT}] [${INDEX_SINGLE}] [${SUBSTR_OFFSET}] [${SUBSTR_LENGTH}] [${SUBSTR_NEGATIVE}] [${SUBSTR_PARENS}] [${SUBSTR_ARRAY[0]}] [${DEFAULT_ASSIGN}] [${DEFAULT_ALT}] [${DEFAULT_PLAIN}] [${KEYS_AT}] [${KEYS_STAR}] [${ELEMENT_INDEX[12]}] [${ELEMENT_INDEX[13]}] [${ELEMENT_INDEX_NO_SPACE[1]}] [${ELEMENT_INDEX_MIXED[6]}] [${ELEMENT_BRACKETS[0]}] [${ELEMENT_BRACKETS[1]}] [${ELEMENT_INDEX_APPEND[12]}] [${ELEMENT_INDEX_APPEND[14]}] [${ELEMENT_NOT_AN_INDEX[*]}] [${OLD_ARITHMETIC_SINGLE}] [${OLD_ARITHMETIC_ESCAPED}] [${OLD_ARITHMETIC_ESCAPED_DOUBLE}] [${OLD_ARITHMETIC_ARRAY[*]}] [${PID_BRACKETS#$$}] [${PID_BRACKETS_DOUBLE#$$}] [${PID_BRACES#$$}] [${PID_INDIRECT#$$}] [${PID_SUBSTRING#$$}]"'
   assert_eq "${env_name}: every allowed line form passes" "0" "${rc}"
   assert_contains "${env_name}: the file is sourced after the check" \
-    "loaded: [foo] [foo_app] [quoted word] [a b # not a comment] [Fixes] [Feat] [2] [\${X[Y]}] [oo] [fo] [o] [oo] [Fix] [v] [alt] [default] [0 1] [0 1] [x] [y z] [b] [c] [[A-Z]] [[x]=y] [x] [y] [[1]]=v [1][Y]=v [a]b]=v [[]=v] [\$[Y]] [\$[Y]] [\$[Y]] [\$[Y] \$[Y]] [[Y]] [[Y]] [{X[Y]}]" "${out}"
+    "loaded: [foo] [foo_app] [quoted word] [a b # not a comment] [Fixes] [Feat] [2] [\${X[Y]}] [oo] [fo] [o] [oo] [Fix] [v] [alt] [default] [0 1] [0 1] [x] [y z] [b] [c] [[A-Z]] [[x]=y] [x] [y] [[1]]=v [1][Y]=v [a]b]=v [[]=v] [\$[Y]] [\$[Y]] [\$[Y]] [\$[Y] \$[Y]] [[Y]] [[Y]] [{X[Y]}] [{!Y}] [{X:Y}]" "${out}"
 done
 
 dir="$(new_dir)"
@@ -234,6 +236,8 @@ rejected "old arithmetic in an array element" 'A=( $[Y] )'
 rejected "old arithmetic in a double quoted array element" 'A=( "$[Y]" )'
 rejected "old arithmetic in a default" 'B=${A:-$[Y]}'
 rejected "old arithmetic after the process id" 'B=$$$[Y]'
+rejected "an array index that is not a number after the process id" 'B=$$${X[Y]}'
+rejected "an indirect reference after the process id" 'B=$$${!Y}'
 
 dir="$(new_dir)"
 printf 'A=1\nMULTI="first\nsecond"\nB=2\n' > "${dir}/apply.env"
