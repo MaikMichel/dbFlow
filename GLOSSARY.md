@@ -8,6 +8,10 @@ dbFlow builds and deploys Oracle/APEX projects from a git repository, consumed a
 How a project's schema folders under `db/` relate to database schemas: SINGLE has one schema, `DB_APP_USER`, and its folder name is only a label; MULTI has the fixed data/logic/app schemas and FLEX any number of them, where each folder name is a schema reached through `DB_APP_USER` by proxy.
 _Avoid_: schema mode, project type
 
+**Env file**:
+`build.env` or `apply.env`, a file that only assigns values to variables: blank lines, comments, `NAME=value` and one-line `NAME=( … )` arrays, where values may refer to variables but run no commands. dbFlow stops when an env file holds anything else (ADR 0008).
+_Avoid_: config script, settings file
+
 ## Deployments
 
 **Init deployment**:
@@ -57,6 +61,10 @@ _Avoid_: Jenkins mode, batch mode, non-interactive mode
 **Environment override**:
 A variable that exists in the environment when a script starts and therefore wins over the same variable in `apply.env`, even when it is empty (ADR 0002). Values from `build.env` are never environment overrides. Each run names its environment overrides (`DB_TNS <- environment`), and a run never writes their values back to `apply.env`. Generating `apply.env` with `setup.sh` is not a run: there an environment override is the default for its variable and is written to the new file, except a secret (a password or the client token), which is never written.
 _Avoid_: env var override, external value, CI variable
+
+**Stored password**:
+A password kept in `apply.env`, written base64 encoded behind a leading `!` so that it is not readable at a glance; this is not encryption. dbFlow writes a password it reads in plain text back in this form, unless it came from the environment.
+_Avoid_: encrypted password, saved password, obfuscated password
 
 ## Coding agents
 

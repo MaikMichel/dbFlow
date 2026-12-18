@@ -16,6 +16,7 @@ bash tests/unit/portability.test.sh
 bash tests/unit/rewrite_file.test.sh
 bash tests/unit/rest_file_end_marker.test.sh
 bash tests/unit/keep_apply_values.test.sh
+bash tests/unit/keep_stored_passwords.test.sh
 ```
 
 ## Test images
