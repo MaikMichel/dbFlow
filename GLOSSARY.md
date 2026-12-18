@@ -8,6 +8,10 @@ dbFlow builds and deploys Oracle/APEX projects from a git repository, consumed a
 How a project's schema folders under `db/` relate to database schemas: SINGLE has one schema, `DB_APP_USER`, and its folder name is only a label; MULTI has the fixed data/logic/app schemas and FLEX any number of them, where each folder name is a schema reached through `DB_APP_USER` by proxy.
 _Avoid_: schema mode, project type
 
+**Env file**:
+`build.env` or `apply.env`, a file that only assigns values to variables: blank lines, comments, `NAME=value` and one-line `NAME=( … )` arrays, where values may refer to variables but run no commands. dbFlow stops when an env file holds anything else (ADR 0008).
+_Avoid_: config script, settings file
+
 ## Deployments
 
 **Init deployment**:
