@@ -61,7 +61,10 @@ collect_failure() {
   mkdir -p "/out/${CASE}"
   if [[ ${WORK_READY} == "YES" ]]; then
     log "Copying ${WORK} to /out/${CASE}"
-    cp -a "${WORK}/." "/out/${CASE}/"
+    # a bind-mounted /out (Docker Desktop on macOS) refuses the runner's owner
+    # and the times of a symlink (.dbFlow -> /dbflow), and cp would report each
+    # file; the owner is set below, the dbFlow logs carry the time in their name
+    cp -a --no-preserve=ownership,timestamps "${WORK}/." "/out/${CASE}/"
   else
     echo "case.sh ended with exit $1 before ${WORK} was set up; its output is in the run's output" \
       > "/out/${CASE}/case-exit.txt"
