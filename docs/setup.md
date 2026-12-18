@@ -101,12 +101,13 @@ To configure a **dbFlow** project, set it up initially with the command `.dbFlow
 - `NAME=value` or `export NAME=value`, also indented, optionally followed by ` # comment`
 - a bash array on one line: `NAME=( word word "quoted word" )`
 
-A value (or array element) is, on one line, unquoted without spaces, `'single quoted'` or `"double quoted"`, quoted as a whole: `A="${PROJECT}"_app`, `A="a"'b'` and `A=$'…'` are rejected, write `A="${PROJECT}_app"` instead. A `#` inside quotes is part of the value. Values may refer to variables, such as `APP_SCHEMA=${PROJECT}_app` or `SCHEMAS=( $DATA_SCHEMA $LOGIC_SCHEMA $APP_SCHEMA )`, but they run no commands: command substitution (`$(…)`, backticks), parameter transformations (`${NAME@P}`), indirect references (`${!NAME}`; the keys of an array, `${!X[@]}` and `${!X[*]}`, are allowed), array indexes, substring offsets and lengths that are not a plain number (`${X[Y]}`, `${X:Y}`, `${X:0:Y}`; write `${X[0]}`, `${X:1}` or `${X:0:3}`, and a negative offset in double quotes, `"${X: -1}"`), `;`, `&&`, `||`, `|`, redirects, `if`/`case`/function blocks and values spanning several lines are rejected.
+A value (or array element) is, on one line, unquoted without spaces, `'single quoted'` or `"double quoted"`, quoted as a whole: `A="${PROJECT}"_app`, `A="a"'b'` and `A=$'…'` are rejected, write `A="${PROJECT}_app"` instead. A `#` inside quotes is part of the value. Values may refer to variables, such as `APP_SCHEMA=${PROJECT}_app` or `SCHEMAS=( $DATA_SCHEMA $LOGIC_SCHEMA $APP_SCHEMA )`, but they run no commands: command substitution (`$(…)`, backticks), parameter transformations (`${NAME@P}`), indirect references (`${!NAME}`; the keys of an array, `${!X[@]}` and `${!X[*]}`, are allowed), array indexes, substring offsets and lengths that are not a plain number (`${X[Y]}`, `${X:Y}`, `${X:0:Y}`; write `${X[0]}`, `${X:1}` or `${X:0:3}`, and a negative offset in double quotes, `"${X: -1}"`), array elements whose explicit index is not a plain number (`A=( [Y]=v )`, `A=( [$Y]=v )`, `A=( [i+1]=v )`, `A=( ["k"]=v )`; write a plain number, `A=( [0]=v [12]="x" )`, or leave out the index), `;`, `&&`, `||`, `|`, redirects, `if`/`case`/function blocks and values spanning several lines are rejected.
 
 ```bash
 # rejected                                      # write instead
 DEPOT_PATH=$(pwd)/../depot                      DEPOT_PATH=/home/me/projects/depot
 APP_SCHEMA="${PROJECT}"_app                     APP_SCHEMA="${PROJECT}_app"
+PORTS=( [I]=8080 )                              PORTS=( [0]=8080 )
 if [[ $STAGE == prod ]]; then HOOK=prod; fi     HOOK=prod   # in the apply.env of the prod instance
 ```
 
