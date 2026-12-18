@@ -29,6 +29,11 @@ assert_contains() {
   if [[ "${haystack}" == *"${needle}"* ]]; then pass "${name}"; else fail "${name}" "expected to find '${needle}' in: ${haystack}"; fi
 }
 
+assert_not_contains() {
+  local name=$1 needle=$2 haystack=$3
+  if [[ "${haystack}" != *"${needle}"* ]]; then pass "${name}"; else fail "${name}" "did not expect '${needle}' in: ${haystack}"; fi
+}
+
 # Creates a fresh project dir with the given apply.env content, prints its path.
 make_project() {
   local project
@@ -159,14 +164,21 @@ done
 unwrapped="$(echo "${LONG_PWD}" | "${REAL_BASE64}" | tr -d '\n')"
 wrapped="$(echo "${LONG_PWD}" | "${REAL_BASE64}" | tr -d '\n' | fold -w 76)"
 project="$(make_project "DB_APP_PWD=\"!${unwrapped}\"
-DB_ADMIN_PWD=\"!${wrapped}\"
 DBFLOW_X_PWD=\"!$(echo file_x | "${REAL_BASE64}")\"")"
 before="$(cat "${project}/apply.env")"
-out="$(unset DB_APP_PWD DB_ADMIN_PWD DBFLOW_X_PWD; in_lib "${project}" \
-  'source_apply_env; validate_passes; echo "app=[${DB_APP_PWD}] admin=[${DB_ADMIN_PWD}] x=[${DBFLOW_X_PWD}]"')"
-assert_contains "older values decode: unwrapped, wrapped after 76 characters, short" \
-  "app=[${LONG_PWD}] admin=[${LONG_PWD}] x=[file_x]" "${out}"
+out="$(unset DB_APP_PWD DBFLOW_X_PWD; in_lib "${project}" \
+  'source_apply_env; validate_passes; echo "app=[${DB_APP_PWD}] x=[${DBFLOW_X_PWD}]"')"
+assert_contains "older values decode: unwrapped, short" \
+  "app=[${LONG_PWD}] x=[file_x]" "${out}"
 assert_eq "decoding older values leaves apply.env unchanged" "${before}" "$(cat "${project}/apply.env")"
+
+# a value spanning several lines is no assignment on one line (docs/adr/0008)
+project="$(make_project "DB_APP_PWD=\"!${unwrapped}\"
+DB_ADMIN_PWD=\"!${wrapped}\"")"
+out="$(unset DB_APP_PWD DB_ADMIN_PWD; in_lib "${project}" 'source_apply_env; echo "went on"')"
+assert_contains "an older password wrapped after 76 characters stops the script, naming its first line" \
+  "./apply.env:2: DB_ADMIN_PWD=\"!${wrapped%%$'\n'*}" "${out}"
+assert_not_contains "an older password wrapped after 76 characters: nothing runs after the error" "went on" "${out}"
 
 #########################################
 # setup.sh -g -w writes the passwords as one base64 line

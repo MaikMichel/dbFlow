@@ -1316,8 +1316,13 @@ function extract_patchfile() {
     tar -zxf "${install_target_file}"
 
 
+    # the build.env of the artifact: checked like the one of the project
     if [[ -e ./build.env ]]; then
-      source ./build.env
+      if ! check_env_file ./build.env; then
+        timelog "build.env of ${install_target_file} may only hold assignments and comments" "${failure}"
+        manage_result "failure"
+      fi
+      source_build_env ./build.env
     fi
 
     # maybe something changed during the release
