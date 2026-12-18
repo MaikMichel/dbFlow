@@ -157,10 +157,13 @@ ENV_FILE_DOUBLE_QUOTED='"([^"\\`$]|\\.|\$+([^"\\`$(]|\\.))*\$*"'
 ENV_FILE_UNQUOTED_CHAR='[^[:space:]'"'"'"\\`;&|<>()]|\\[^[:space:]]'
 ENV_FILE_UNQUOTED_FIRST_CHAR='[^[:space:]#'"'"'"\\`;&|<>()]|\\[^[:space:]]'
 ENV_FILE_VALUE="(${ENV_FILE_SINGLE_QUOTED}|${ENV_FILE_DOUBLE_QUOTED}|(${ENV_FILE_UNQUOTED_CHAR})+)"
+# the explicit index of an array element, [N]= or [N]+=, where N is a plain
+# number of digits (bash rejects a negative one, [-1]=x, as a bad subscript)
+ENV_FILE_ELEMENT_INDEX='\[[0-9]+\]\+?='
 # in an array, a word starting with # is a comment; a quoted element may have
-# an index that is a plain number, [0]="x" (an unquoted one, [0]=x, is checked
-# by is_env_file_unsafe_element_index)
-ENV_FILE_ELEMENT="((\\[[0-9]+\\]=)?${ENV_FILE_SINGLE_QUOTED}|(\\[[0-9]+\\]=)?${ENV_FILE_DOUBLE_QUOTED}|(${ENV_FILE_UNQUOTED_FIRST_CHAR})(${ENV_FILE_UNQUOTED_CHAR})*)"
+# an index, [0]="x" (an unquoted one, [0]=x, is checked by
+# is_env_file_unsafe_element_index)
+ENV_FILE_ELEMENT="((${ENV_FILE_ELEMENT_INDEX})?(${ENV_FILE_SINGLE_QUOTED}|${ENV_FILE_DOUBLE_QUOTED})|(${ENV_FILE_UNQUOTED_FIRST_CHAR})(${ENV_FILE_UNQUOTED_CHAR})*)"
 ENV_FILE_END='([[:space:]]+#.*)?[[:space:]]*$'
 # the start of an assignment; BASH_REMATCH[2] is the name of the variable
 ENV_FILE_ASSIGN="^[[:space:]]*(export[[:space:]]+)?(${ENV_FILE_NAME})="
@@ -178,10 +181,6 @@ ENV_FILE_NUMBER_RE='^[[:space:]]*(-?[0-9]+|\([[:space:]]*-?[0-9]+[[:space:]]*\))
 # after the name and index of a reference: a substring :offset or
 # :offset:length; BASH_REMATCH[1] is the offset, BASH_REMATCH[3] the length
 ENV_FILE_SUBSTRING_RE='^:([^:}]*)(:([^}]*))?'
-
-# an array element with an explicit index, [INDEX]=value or [INDEX]+=value;
-# BASH_REMATCH[1] is the index
-ENV_FILE_ELEMENT_INDEX_RE='^\[([^]]*)\]\+?='
 
 # ${!NAME[@]} and ${!NAME[*]}: the keys of an array
 ENV_FILE_KEYS_RE='^\$\{!'"${ENV_FILE_NAME}"'\[[@*]\]\}'
@@ -229,7 +228,7 @@ function is_env_file_unsafe_arithmetic_ref() {
 function is_env_file_unsafe_element_index() {
   local word=${1%%[[:space:]]*}
   [[ ${word} == *']='* || ${word} == *']+='* ]] || return 1
-  [[ ${word} =~ ${ENV_FILE_ELEMENT_INDEX_RE} && ${BASH_REMATCH[1]} =~ ${ENV_FILE_NUMBER_RE} ]] && return 1
+  [[ ${word} =~ ^${ENV_FILE_ELEMENT_INDEX} ]] && return 1
   return 0
 }
 

@@ -105,12 +105,13 @@ KEYS_STAR="${!INTENT_PREFIXES[*]}"
 ELEMENT_INDEX=( [0]=a [12]="x" [13]='y z' )
 ELEMENT_INDEX_NO_SPACE=([0]=a b)
 ELEMENT_INDEX_MIXED=( a [5]=b c )
+ELEMENT_INDEX_APPEND=( [12]+=x [14]+="y" )
 ELEMENT_BRACKETS=( "[A-Z]" '[x]=y' x[1]=y [Y] [Y]x=v )
 EOF
-  load "${dir}" 'echo "loaded: [${PROJECT}] [${APP_SCHEMA}] [${SCHEMAS[2]}] [${DOUBLE}] [${INTENT_NAMES[1]}] [${INDEX_NUMBER}] [${INDEX_COUNT}] [${INDEX_SINGLE}] [${SUBSTR_OFFSET}] [${SUBSTR_LENGTH}] [${SUBSTR_NEGATIVE}] [${SUBSTR_PARENS}] [${SUBSTR_ARRAY[0]}] [${DEFAULT_ASSIGN}] [${DEFAULT_ALT}] [${DEFAULT_PLAIN}] [${KEYS_AT}] [${KEYS_STAR}] [${ELEMENT_INDEX[12]}] [${ELEMENT_INDEX[13]}] [${ELEMENT_INDEX_NO_SPACE[1]}] [${ELEMENT_INDEX_MIXED[6]}] [${ELEMENT_BRACKETS[0]}] [${ELEMENT_BRACKETS[1]}]"'
+  load "${dir}" 'echo "loaded: [${PROJECT}] [${APP_SCHEMA}] [${SCHEMAS[2]}] [${DOUBLE}] [${INTENT_NAMES[1]}] [${INDEX_NUMBER}] [${INDEX_COUNT}] [${INDEX_SINGLE}] [${SUBSTR_OFFSET}] [${SUBSTR_LENGTH}] [${SUBSTR_NEGATIVE}] [${SUBSTR_PARENS}] [${SUBSTR_ARRAY[0]}] [${DEFAULT_ASSIGN}] [${DEFAULT_ALT}] [${DEFAULT_PLAIN}] [${KEYS_AT}] [${KEYS_STAR}] [${ELEMENT_INDEX[12]}] [${ELEMENT_INDEX[13]}] [${ELEMENT_INDEX_NO_SPACE[1]}] [${ELEMENT_INDEX_MIXED[6]}] [${ELEMENT_BRACKETS[0]}] [${ELEMENT_BRACKETS[1]}] [${ELEMENT_INDEX_APPEND[12]}] [${ELEMENT_INDEX_APPEND[14]}]"'
   assert_eq "${env_name}: every allowed line form passes" "0" "${rc}"
   assert_contains "${env_name}: the file is sourced after the check" \
-    "loaded: [foo] [foo_app] [quoted word] [a b # not a comment] [Fixes] [Feat] [2] [\${X[Y]}] [oo] [fo] [o] [oo] [Fix] [v] [alt] [default] [0 1] [0 1] [x] [y z] [b] [c] [[A-Z]] [[x]=y]" "${out}"
+    "loaded: [foo] [foo_app] [quoted word] [a b # not a comment] [Fixes] [Feat] [2] [\${X[Y]}] [oo] [fo] [o] [oo] [Fix] [v] [alt] [default] [0 1] [0 1] [x] [y z] [b] [c] [[A-Z]] [[x]=y] [x] [y]" "${out}"
 done
 
 dir="$(new_dir)"
@@ -204,6 +205,10 @@ rejected "an array element index that is an expression" 'A=( [i+1]=v )'
 rejected "an array element index in double quotes" 'A=( ["$Y"]=v )'
 rejected "an array element index that is a quoted string" 'A=( ["k"]=v )'
 rejected "an array element index that is not a number, before a quoted value" 'A=( [Y]="v" )'
+rejected "a negative array element index" 'A=( [-1]=x )'
+rejected "a negative array element index, before a quoted value" 'A=( [-1]="x" )'
+rejected "a negative array element index, appended" 'A=( [-1]+=x )'
+rejected "an array element index in parentheses" 'A=( [(1)]=x )'
 rejected "an empty array element index" 'A=( []=v )'
 rejected "an array element index that is not a number, appended" 'A=( [Y]+=v )'
 rejected "an array element index with brackets inside" 'A=( [a[1]]=v )'
