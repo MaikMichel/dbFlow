@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Unit tests for env files (issue #114, docs/adr/0008-env-files-hold-only-assignments.md):
-# build.env and apply.env only assign values to variables. load_project_env
-# checks each file before sourcing it and stops on any other line, naming the
-# file, the line number and the line.
+# build.env and apply.env only assign values to variables. source_build_env
+# and source_apply_env check each file before sourcing it and stop on any other
+# line, naming the file, the line number and the line.
 # No database needed.
 #
 #   bash tests/unit/env_file_check.test.sh
