@@ -151,14 +151,14 @@ function load_project_env() {
 # substitution, ;, &&, ||, |, redirects, blocks and values spanning several
 # lines are rejected. The files are still sourced, this is no parser of its own.
 ENV_FILE_NAME='[A-Za-z_][A-Za-z0-9_]*'
-ENV_FILE_SQ="'[^']*'"
+ENV_FILE_SINGLE_QUOTED="'[^']*'"
 # a $ must not start a command substitution: it is followed by anything but (
-ENV_FILE_DQ='"([^"\\`$]|\\.|\$+([^"\\`$(]|\\.))*\$*"'
-ENV_FILE_UQ_CHAR='[^[:space:]'"'"'"\\`;&|<>()]|\\[^[:space:]]'
-ENV_FILE_UQ_FIRST='[^[:space:]#'"'"'"\\`;&|<>()]|\\[^[:space:]]'
-ENV_FILE_VALUE="(${ENV_FILE_SQ}|${ENV_FILE_DQ}|(${ENV_FILE_UQ_CHAR})+)"
+ENV_FILE_DOUBLE_QUOTED='"([^"\\`$]|\\.|\$+([^"\\`$(]|\\.))*\$*"'
+ENV_FILE_UNQUOTED_CHAR='[^[:space:]'"'"'"\\`;&|<>()]|\\[^[:space:]]'
+ENV_FILE_UNQUOTED_FIRST_CHAR='[^[:space:]#'"'"'"\\`;&|<>()]|\\[^[:space:]]'
+ENV_FILE_VALUE="(${ENV_FILE_SINGLE_QUOTED}|${ENV_FILE_DOUBLE_QUOTED}|(${ENV_FILE_UNQUOTED_CHAR})+)"
 # in an array, a word starting with # is a comment
-ENV_FILE_ELEMENT="(${ENV_FILE_SQ}|${ENV_FILE_DQ}|(${ENV_FILE_UQ_FIRST})(${ENV_FILE_UQ_CHAR})*)"
+ENV_FILE_ELEMENT="(${ENV_FILE_SINGLE_QUOTED}|${ENV_FILE_DOUBLE_QUOTED}|(${ENV_FILE_UNQUOTED_FIRST_CHAR})(${ENV_FILE_UNQUOTED_CHAR})*)"
 ENV_FILE_END='([[:space:]]+#.*)?[[:space:]]*$'
 ENV_FILE_ASSIGN="^[[:space:]]*(export[[:space:]]+)?${ENV_FILE_NAME}="
 ENV_FILE_LINE_RE="${ENV_FILE_ASSIGN}${ENV_FILE_VALUE}?${ENV_FILE_END}"
