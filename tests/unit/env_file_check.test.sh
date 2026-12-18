@@ -91,11 +91,20 @@ INDEX_STAR=${INTENT_PREFIXES[*]}
 INDEX_COUNT=${#INTENT_PREFIXES[@]}
 INDEX_AT_QUOTED="${INTENT_PREFIXES[@]}"
 INDEX_SINGLE='${X[Y]}'
+SUBSTR_OFFSET=${PROJECT:1}
+SUBSTR_LENGTH=${PROJECT:0:2}
+SUBSTR_NEGATIVE="${PROJECT: -1}"
+SUBSTR_PARENS="${PROJECT:(-2)}"
+SUBSTR_ARRAY=( "${INTENT_PREFIXES[@]:1:1}" )
+DEFAULT_ASSIGN=${UNSET_A:=v}
+DEFAULT_ALT=${PROJECT:+alt}
+DEFAULT_ERROR=${PROJECT:?msg}
+DEFAULT_PLAIN=${UNSET_B:-default}
 EOF
-  load "${dir}" 'echo "loaded: [${PROJECT}] [${APP_SCHEMA}] [${SCHEMAS[2]}] [${DOUBLE}] [${INTENT_NAMES[1]}] [${INDEX_NUMBER}] [${INDEX_COUNT}] [${INDEX_SINGLE}]"'
+  load "${dir}" 'echo "loaded: [${PROJECT}] [${APP_SCHEMA}] [${SCHEMAS[2]}] [${DOUBLE}] [${INTENT_NAMES[1]}] [${INDEX_NUMBER}] [${INDEX_COUNT}] [${INDEX_SINGLE}] [${SUBSTR_OFFSET}] [${SUBSTR_LENGTH}] [${SUBSTR_NEGATIVE}] [${SUBSTR_PARENS}] [${SUBSTR_ARRAY[0]}] [${DEFAULT_ASSIGN}] [${DEFAULT_ALT}] [${DEFAULT_PLAIN}]"'
   assert_eq "${env_name}: every allowed line form passes" "0" "${rc}"
   assert_contains "${env_name}: the file is sourced after the check" \
-    "loaded: [foo] [foo_app] [quoted word] [a b # not a comment] [Fixes] [Feat] [2] [\${X[Y]}]" "${out}"
+    "loaded: [foo] [foo_app] [quoted word] [a b # not a comment] [Fixes] [Feat] [2] [\${X[Y]}] [oo] [fo] [o] [oo] [Fix] [v] [alt] [default]" "${out}"
 done
 
 dir="$(new_dir)"
@@ -170,6 +179,12 @@ rejected "an array index that is not a number, in double quotes" 'A="x ${X[Y]} y
 rejected "an array index that is not a number, in an array element" 'A=( a "${X[Y]}" )'
 rejected "an array index that is not a number, in a default" 'A=${B:-${X[Y]}}'
 rejected "the length of an array element whose index is not a number" 'A=${#X[Y]}'
+rejected "a substring offset that is not a number" 'A=${X:Y}'
+rejected "a substring length that is not a number" 'A=${X:0:Y}'
+rejected "a substring offset that is not a number, in double quotes" 'A="x ${X:Y} y"'
+rejected "a substring length that is not a number, in an array element" 'A=( a "${X:0:Y}" )'
+rejected "a substring offset that is not a number, in a default" 'A=${B:-${X:Y}}'
+rejected "a substring offset of an array that is not a number" 'A=( "${X[@]:Y}" )'
 
 dir="$(new_dir)"
 printf 'A=1\nMULTI="first\nsecond"\nB=2\n' > "${dir}/apply.env"
@@ -194,6 +209,16 @@ dir="$(new_dir)"
 printf 'A=$(touch sourced)\n' > "${dir}/apply.env"
 load "${dir}" 'true'
 assert_eq "an invalid apply.env is not sourced" "no" "$([[ -e ${dir}/sourced ]] && echo yes || echo no)"
+
+# bash evaluates an array index or substring offset as arithmetic, which runs
+# a $(...) hidden in the value of a variable
+for ref in '${X[Y]}' '${X[$Y]}' '${X:Y}' '${X:0:Y}'; do
+  dir="$(new_dir)"
+  printf "X=( a b )\nY='a[\$(touch sourced)]'\nA=%s\n" "${ref}" > "${dir}/apply.env"
+  load "${dir}" 'true'
+  assert_contains "A=${ref} with a command hidden in Y stops the script" "./apply.env:3: A=${ref}" "${out}"
+  assert_eq "A=${ref} with a command hidden in Y is not sourced" "no" "$([[ -e ${dir}/sourced ]] && echo yes || echo no)"
+done
 
 #########################################
 # the files setup.sh generates pass

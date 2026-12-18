@@ -172,17 +172,29 @@ ENV_FILE_REF_START_RE='^\$\{[!#]?([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])(\[([^
 # a plain number: 1, -1, (-1), also with spaces around it
 ENV_FILE_NUMBER_RE='^[[:space:]]*(-?[0-9]+|\([[:space:]]*-?[0-9]+[[:space:]]*\))[[:space:]]*$'
 
+# after the name and index of a reference: a substring :offset or
+# :offset:length; BASH_REMATCH[1] is the offset, BASH_REMATCH[3] the length
+ENV_FILE_SUBSTRING_RE='^:([^:}]*)(:([^}]*))?'
+
 # is_env_file_arithmetic_ref <text>: true when <text> starts with a reference
-# whose array index is not a plain number, @ or *. Bash evaluates the index
-# as arithmetic, which expands the value of a variable in it again and runs
-# a $(...) hidden there.
+# whose array index (a plain number, @ or *), substring offset or substring
+# length is not a plain number. Bash evaluates these as arithmetic, which
+# expands the value of a variable in them again and runs a $(...) hidden there.
 function is_env_file_arithmetic_ref() {
-  local text=$1 index
+  local text=$1 index offset length has_length
   [[ ${text} =~ ${ENV_FILE_REF_START_RE} ]] || return 1
   if [[ -n ${BASH_REMATCH[2]} ]]; then
     index=${BASH_REMATCH[3]}
     [[ ${index} == @ || ${index} == '*' || ${index} =~ ${ENV_FILE_NUMBER_RE} ]] || return 0
   fi
+
+  # ${X:-v}, ${X:=v}, ${X:+v}, ${X:?v} are no substrings
+  text=${text:${#BASH_REMATCH[0]}}
+  [[ ${text} == :[-=+?]* ]] && return 1
+  [[ ${text} =~ ${ENV_FILE_SUBSTRING_RE} ]] || return 1
+  offset=${BASH_REMATCH[1]} has_length=${BASH_REMATCH[2]} length=${BASH_REMATCH[3]}
+  [[ ${offset} =~ ${ENV_FILE_NUMBER_RE} ]] || return 0
+  [[ -z ${has_length} || ${length} =~ ${ENV_FILE_NUMBER_RE} ]] || return 0
   return 1
 }
 
