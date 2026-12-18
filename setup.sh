@@ -1632,7 +1632,7 @@ function check_params_and_run_command() {
 
   if [[ ${apply_option} == "YES" ]]; then
     if [[ -f "./build.env" ]]; then
-      source "./build.env"
+      source_build_env ./build.env
 
       if [[ ${wizard_option} != "YES" ]]; then
         wizard ${PROJECT} ${envonly_option} ${apply_option}

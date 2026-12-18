@@ -249,6 +249,41 @@ for script in apply.sh build.sh setup.sh exec-sql.sh; do
   done
 done
 
+# scripts that load only one of the files
+for script_env in release.sh:build.env gentest.sh:build.env genchlog.sh:build.env test_webhook.sh:apply.env; do
+  script=${script_env%%:*}
+  env_name=${script_env#*:}
+  dir="$(new_dir)"
+  ln -s "${DBFLOW_DIR}" "${dir}/.dbFlow"
+  printf 'PROJECT=foo\nA=$(touch sourced)\n' > "${dir}/${env_name}"
+  out="$(cd "${dir}" && env -i PATH="${PATH}" HOME="${HOME}" bash ".dbFlow/${script}" --help 2>&1 </dev/null)"
+  rc=$?
+  assert_eq "${script}: an invalid ${env_name} stops the script" "1" "${rc}"
+  assert_contains "${script}: an invalid ${env_name}: the error names file, line number and line" \
+    "./${env_name}:2: A=\$(touch sourced)" "${out}"
+  assert_eq "${script}: an invalid ${env_name} is not sourced" "no" "$([[ -e ${dir}/sourced ]] && echo yes || echo no)"
+done
+
+# apply.sh sources the build.env from the artifact again after extracting it
+dir="$(new_dir)"
+ln -s "${DBFLOW_DIR}" "${dir}/.dbFlow"
+mkdir -p "${dir}/_depot/develop" "${dir}/stage/db/app"
+printf 'PROJECT=demo\nPROJECT_MODE=SINGLE\nAPP_SCHEMA=app\n' > "${dir}/build.env"
+printf 'DB_APP_USER=APP_DEV\nDB_APP_PWD=secret\nDB_TNS=db:1521/pdb\nCONN_MODE=SQLNET\nDEPOT_PATH=_depot\nSTAGE=develop\nLOG_PATH=_logs\n' > "${dir}/apply.env"
+printf 'PROJECT=demo\nPROJECT_MODE=SINGLE\nAPP_SCHEMA=app\nA=$(touch sourced)\n' > "${dir}/stage/build.env"
+echo "prompt init" > "${dir}/stage/db/app/init_app_1.0.0.sql"
+(cd "${dir}/stage" && tar -czf "${dir}/_depot/develop/init_1.0.0.tar.gz" .)
+rm -rf "${dir}/stage"
+# no database: a sqlplus, sql or curl that is reached fails
+stub_bin="$(new_dir)"
+for stub in sqlplus sql curl; do printf '#!/usr/bin/env bash\necho "stub %s reached"\nexit 1\n' "${stub}" > "${stub_bin}/${stub}"; chmod +x "${stub_bin}/${stub}"; done
+out="$(cd "${dir}" && env -i PATH="${stub_bin}:${PATH}" HOME="${HOME}" DBFLOW_JENKINS=1 bash .dbFlow/apply.sh --init --version 1.0.0 2>&1 </dev/null)"
+rc=$?
+assert_eq "apply.sh: an invalid build.env in the artifact stops the script" "1" "${rc}"
+assert_contains "apply.sh: an invalid build.env in the artifact: the error names file, line number and line" \
+  './build.env:4: A=$(touch sourced)' "${out}"
+assert_eq "apply.sh: an invalid build.env in the artifact is not sourced" "no" "$([[ -e ${dir}/sourced ]] && echo yes || echo no)"
+
 #########################################
 echo
 echo "${passes} passed, ${failures} failed"
