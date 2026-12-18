@@ -25,10 +25,10 @@ begin
   -- outside APEX (SQLcl, SQL*Plus) there is no instance URL
   l_instance_url := apex_mail.get_instance_url;
 
-  select workspace 
+  select workspace
     into l_workspace
-    from APEX_WORKSPACES 
-   where rownum = 1; 
+    from apex_workspaces
+   where rownum = 1;
 
   -- APEX user in SQL Workshop, schema user outside APEX (SQLcl, SQL*Plus).
   -- ORDS requires an email address: without an @ build one under the reserved TLD .invalid,
