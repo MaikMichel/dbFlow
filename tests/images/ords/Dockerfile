@@ -4,7 +4,7 @@
 # Build with tests/images/build.sh; every ARG comes from tests/versions.env.
 #
 # The DB is expected at db:1521/FREEPDB1: the harness's compose.yml (#70)
-# must name its DB service db.
+# names its DB service db.
 
 ARG ORDS_VERSION
 ARG DEBIAN_TAG
