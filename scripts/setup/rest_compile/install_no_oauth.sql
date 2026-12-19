@@ -1,6 +1,6 @@
 -- Auto-generated install script
 -- Source definition: install_no_oauth.def
--- Generated at: 2026-12-19 15:51:44 +0100
+-- Generated at: 2026-12-19 17:39:15 +0100
 
 set define off
 
@@ -149,8 +149,9 @@ create or replace package rest_compile is
     -- file-name, ...) because proxies like Akamai or nginx drop request
     -- headers whose names contain underscores.
     -- Level 4 (dbFlow 4.0.0, the minimum of dbFlow 4.0.0): the security fixes
-    -- of #51 (client token in both modes, impapp without target_workspace /
-    -- target_schema, value-only enable-warnings header).
+    -- of #51: the client token in both modes. Not yet implemented, comes
+    -- with #127: impapp without target_workspace / target_schema and the
+    -- value-only enable-warnings header.
     -- c_version is informational: the dbFlow release that last changed
     -- rest_compile. apply.sh compares it between the project's copy of the
     -- install script and the submodule's.

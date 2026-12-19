@@ -89,9 +89,9 @@ Clients (dbFlow's `apply.sh`, dbFlux) implement against this section.
 
 The client token (`REST_CLIENT_TOKEN`) is the secret the install script prints; it is mandatory in both modes. Environment variables override `apply.env`. How the token is created, kept and rotated: see [Client token](#client-token).
 
-**Header names.** The client token goes in `x-dbflow-token`. Parameters go in the hyphen form of their header (see [Request headers](#request-headers)). `enable-warnings` (`compileschema`) carries only a value such as `ENABLE:ALL`, never a whole `alter session` statement; the server builds the statement itself.
+**Header names.** The client token goes in `x-dbflow-token`. Parameters go in the hyphen form of their header (see [Request headers](#request-headers)). `enable-warnings` (`compileschema`) carries only a value such as `ENABLE:ALL`, never a whole `alter session` statement; the server builds the statement itself. **Not yet implemented, comes with [#127](https://github.com/MaikMichel/dbFlow/issues/127):** level 4 still accepts and runs the whole statement and does not validate the value yet.
 
-**Removed parameters.** `impapp` no longer takes `target_workspace` / `target-workspace` or `target_schema` / `target-schema`: an application is always imported into the module's own workspace and schema. Clients do not send them.
+**Removed parameters.** `impapp` no longer takes `target_workspace` / `target-workspace` or `target_schema` / `target-schema`: an application is always imported into the module's own workspace and schema. Clients do not send them. **Not yet implemented, comes with [#127](https://github.com/MaikMichel/dbFlow/issues/127):** level 4 still takes both parameters, and `apply.sh` still sends them.
 
 **Reading the answer of `GET compile`.**
 
@@ -131,10 +131,10 @@ Every request must send the client token in the `x-dbflow-token` header, with OA
 
 `test_endpoints.sh` runs a non-destructive smoke test suite against a live installation. It verifies the OAuth flow, the privilege protection, the header parameter bindings of every endpoint, the version/`api_level` contract, and the content-type discrimination of the export endpoints (ZIP on success, JSON on error). It is the recommended check after every run of the install script — initial install or upgrade.
 
-It requires `curl`, `jq`, and `unzip`, plus the three connection variables printed by `rest_compile_api_client.sql`:
+It requires `curl`, `jq`, and `unzip`, plus the connection variables the install script prints (see [Install output](#install-output-the-applyenv-lines)): `REST_SQL_URL`, `REST_USES_OAUTH`, in OAuth mode `REST_OAUTH_TOKEN_URL` and `REST_OAUTH_BASIC_B64`, and the client token `REST_CLIENT_TOKEN`, which the install script prints only on the first install (`rest_compile.install_client_token`, see [Client token](#client-token)):
 
 ```bash
-./test_endpoints.sh   # loads REST_SQL_URL, REST_OAUTH_TOKEN_URL, REST_OAUTH_BASIC_B64 from apply.env
+./test_endpoints.sh   # loads REST_SQL_URL, REST_CLIENT_TOKEN, REST_USES_OAUTH (and the OAuth variables) from apply.env
 ```
 
 The script looks for the nearest `apply.env` in the current folder and its parents and loads it itself. Variables already exported in the environment win over the same variable in `apply.env`; when `REST_SQL_URL` is exported, `apply.env` is not loaded at all.
