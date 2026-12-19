@@ -9,6 +9,9 @@
 #   the submodule
 # - setup.sh -g copies only the install script of the project's mode, and
 #   setup.sh --refresh-rest-setup rewrites the copy, also after a change of mode
+# - REST_USES_OAUTH follows one rule in every REST code path (lib.sh
+#   rest_uses_oauth, as the setup wizard): case ignored, only FALSE turns
+#   OAuth off
 # No database needed: apply.sh runs against a stub curl in a throwaway project.
 #
 #   bash tests/unit/rest_client_contract.test.sh
@@ -216,6 +219,29 @@ make_project "${project}" TRUE
 STUB_INFO_STATUS=403 STUB_INFO_BODY='<html>403 Forbidden</html>' run_apply "${project}"
 assert_ne "OAuth mode, HTTP 403 from GET compile: apply.sh exits non-zero" "0" "${rc}"
 assert_contains "OAuth mode, HTTP 403 from GET compile: a credentials hint names REST_OAUTH_BASIC_B64" "REST_OAUTH_BASIC_B64" "${out}"
+
+# REST_USES_OAUTH ignores case, like the setup wizard: only FALSE turns
+# OAuth off, anything else (or nothing) keeps it on, in every REST code path
+project="${WORK}/oauth_lowercase"
+make_project "${project}" true
+STUB_INFO_STATUS=401 STUB_INFO_BODY='{"success":false}' run_apply "${project}"
+assert_contains "REST_USES_OAUTH=true: apply.sh asks the OAuth token URL" "token" "$(cat "${WORK}/stub.log")"
+assert_contains "REST_USES_OAUTH=true: the credentials hint is the OAuth one" "REST_OAUTH_BASIC_B64" "${out}"
+
+project="${WORK}/no_oauth_lowercase"
+make_project "${project}" false
+STUB_INFO_STATUS=401 STUB_INFO_BODY='{"success":false}' run_apply "${project}"
+assert_not_contains "REST_USES_OAUTH=false: apply.sh does not ask the OAuth token URL" "token" "$(cat "${WORK}/stub.log")"
+assert_contains "REST_USES_OAUTH=false: the credentials hint names install_no_oauth.sql" "install_no_oauth.sql" "${out}"
+
+project="${WORK}/oauth_lowercase_copy"
+make_project "${project}" true
+mkdir -p "${project}/db/_setup/rest_compile"
+cp "${DBFLOW_DIR}/scripts/setup/rest_compile/install.sql" "${project}/db/_setup/rest_compile/"
+run_apply "${project}"
+assert_eq "REST_USES_OAUTH=true with an install.sql copy: the deployment runs (exit 0)" "0" "${rc}"
+assert_contains "REST_USES_OAUTH=true with an install.sql copy: the OAuth token is asked" "token" "$(cat "${WORK}/stub.log")"
+assert_not_contains "REST_USES_OAUTH=true with an install.sql copy: no other-mode warning" "--refresh-rest-setup" "${out}"
 
 #########################################
 # apply.sh: stale copy of the install script

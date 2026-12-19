@@ -580,7 +580,7 @@ function run_sql_file_rest() {
     fi
   done < <(compgen -A variable REST_HEADER_ | sort)
 
-  if [[ "${REST_USES_OAUTH}" == "TRUE" ]]; then
+  if rest_uses_oauth; then
     ensure_rest_access_token
     if [[ $? -ne 0 ]]; then
       rm -rf "${payload_dir}"
@@ -731,7 +731,7 @@ function run_app_import_rest() {
     fi
   done < <(compgen -A variable REST_HEADER_ | sort)
 
-  if [[ "${REST_USES_OAUTH}" == "TRUE" ]]; then
+  if rest_uses_oauth; then
     ensure_rest_access_token
     if [[ $? -ne 0 ]]; then
       return 1
@@ -1030,12 +1030,12 @@ function check_vars() {
     do_exit="YES"
   fi
 
-  if [[ "${CONN_MODE}" == "REST" ]] && [[ "${REST_USES_OAUTH:-TRUE}" == "TRUE" ]] && [[ -z ${REST_OAUTH_TOKEN_URL:-} ]]; then
+  if [[ "${CONN_MODE}" == "REST" ]] && rest_uses_oauth && [[ -z ${REST_OAUTH_TOKEN_URL:-} ]]; then
     echo_error "REST_OAUTH_TOKEN_URL not defined (required when REST_USES_OAUTH=TRUE)"
     do_exit="YES"
   fi
 
-  if [[ "${CONN_MODE}" == "REST" ]] && [[ "${REST_USES_OAUTH:-TRUE}" == "TRUE" ]] && [[ -z ${REST_OAUTH_BASIC_B64:-} ]]; then
+  if [[ "${CONN_MODE}" == "REST" ]] && rest_uses_oauth && [[ -z ${REST_OAUTH_BASIC_B64:-} ]]; then
     echo_error "REST_OAUTH_BASIC_B64 not defined (required when REST_USES_OAUTH=TRUE)"
     do_exit="YES"
   fi
@@ -1361,11 +1361,6 @@ function validate_dbflow_version() {
   fi
 }
 
-# Prints the c_version of a rest_compile install script (empty when none).
-function rest_compile_c_version_of() {
-  sed -n "s/^[[:space:]]*c_version[[:space:]]*constant[^']*'\([^']*\)'.*/\1/p" "$1" 2>/dev/null | head -n 1
-}
-
 # REST mode: warns when the install script copied to db/_setup/rest_compile/
 # has another c_version than the submodule's, or is the other mode's script,
 # and names the refresh command. Never rewrites the copy and never stops
@@ -1377,7 +1372,7 @@ function validate_rest_compile_copy() {
   script=$(rest_compile_install_script)
   copy_dir="db/_setup/rest_compile"
   copy_file="${copy_dir}/${script}"
-  if [[ "${script}" == "install.sql" ]]; then other_script="install_no_oauth.sql"; else other_script="install.sql"; fi
+  other_script=$(rest_compile_other_install_script)
 
   if [[ ! -f "${copy_file}" ]]; then
     if [[ -f "${copy_dir}/${other_script}" ]]; then

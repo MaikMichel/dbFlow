@@ -415,7 +415,7 @@ function copy_rest_compile_setup_files() {
   local script other_script
 
   script=$(rest_compile_install_script "${1:-}")
-  if [[ "${script}" == "install.sql" ]]; then other_script="install_no_oauth.sql"; else other_script="install.sql"; fi
+  other_script=$(rest_compile_other_install_script "${1:-}")
 
   mkdir -p "${target_dir}"
   cp "${source_dir}/${script}" "${target_dir}/${script}"
@@ -435,7 +435,7 @@ function refresh_rest_setup() {
   copy_rest_compile_setup_files "${REST_USES_OAUTH:-TRUE}"
   local script
   script=$(rest_compile_install_script)
-  echo_success "Refreshed ${targetpath}/rest_compile/ from the dbFlow submodule: ${script} (rest_compile $(sed -n "s/^[[:space:]]*c_version[[:space:]]*constant[^']*'\([^']*\)'.*/\1/p" "${targetpath}/rest_compile/${script}" | head -n 1)) and readme.md"
+  echo_success "Refreshed ${targetpath}/rest_compile/ from the dbFlow submodule: ${script} (rest_compile $(rest_compile_c_version_of "${targetpath}/rest_compile/${script}")) and readme.md"
   print_rest_manual_prepare_hint
 }
 
@@ -814,8 +814,7 @@ function wizard() {
     local local_rest_uses_oauth=${REST_USES_OAUTH:-"TRUE"}
     read -r -p "$(printf "Use OAuth for REST authentication? (TRUE/FALSE) [${BGRAY}${local_rest_uses_oauth}${NC}]: ")" wiz_rest_uses_oauth
     wiz_rest_uses_oauth=${wiz_rest_uses_oauth:-"${local_rest_uses_oauth}"}
-    wiz_rest_uses_oauth=$(echo "${wiz_rest_uses_oauth}" | tr '[:lower:]' '[:upper:]')
-    [[ "${wiz_rest_uses_oauth}" == "FALSE" ]] || wiz_rest_uses_oauth="TRUE"
+    if rest_uses_oauth "${wiz_rest_uses_oauth}"; then wiz_rest_uses_oauth="TRUE"; else wiz_rest_uses_oauth="FALSE"; fi
   fi
 
   local wiz_app_id_map_default
