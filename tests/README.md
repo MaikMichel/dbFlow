@@ -50,7 +50,7 @@ alone takes about 2.5 GB. The DB needs about a minute to become healthy.
 | File | Purpose |
 |---|---|
 | `compose.yml` | services `db`, `ords`, `runner` from the pinned image set; the nginx service (profile `cdn`) comes with #67 |
-| `cases/<case>.env` | one file per test case, plain `KEY=value` lines: `PROJECT`, `PROJECT_MODE`, `CONN_MODE`, `SQLCLI` (REST: `REST_AUTH`, for #71), `DB_APP_USER`, `WORKSPACE`, `APP_ID` (the id of the fixture's app, which the renderer writes into the export; `APP_ID_MAP` is not used), `SMOKE`, `RELEASE`. The schema folders follow from `PROJECT_MODE` (`lib/fixture.sh`) |
+| `cases/<case>.env` | one file per test case, plain `KEY=value` lines: `PROJECT`, `PROJECT_MODE`, `CONN_MODE`, `SQLCLI` (REST: `REST_AUTH`, for #71), `DB_APP_USER`, `WORKSPACE`, `APP_ID` (the id of the fixture's app, which the renderer writes into the export; unique on the DB and outside 3000-8999, which APEX reserves; `APP_ID_MAP` is not used), `SMOKE`, `RELEASE`. The schema folders follow from `PROJECT_MODE` (`lib/fixture.sh`) |
 | `run.sh` | starts the containers, runs the selected cases one after the other, prints a summary |
 | `lib/case.sh` | the steps of one case, run in the runner |
 | `lib/common.sh` | `case_value` and `log`, shared by `run.sh` and `lib/case.sh` |
@@ -65,9 +65,11 @@ Steps of every test case:
    SINGLE and MULTI get the workspace dbFlow names after the project, so
    their case files must expect it. The step checks `build.env`'s
    `WORKSPACE`, that `apply.env` has no `APP_ID_MAP` and that the install
-   created the workspace
+   created the workspace. It REST-enables the app schema, as a project with
+   REST modules does in `db/_setup`
 2. fixture v1: `build.sh --init` and `apply.sh --init` on the empty schemas, without schema clearing
-3. fixture v2: `build.sh --patch` and `apply.sh --patch`
+3. fixture v2: `build.sh --patch` and `apply.sh --patch`; the patch's apply log must show
+   `tables/t_item.sql` skipped, `tables_ddl/t_item.1.sql` before `t_item.2.sql`, and no `t_tag.1.sql`
 4. `apply.sh --init` without `CLEAR_SCHEMA_ON_INIT` on the filled schemas **must fail** with ORA-00955 (ADR 0004)
 5. `apply.sh --init` with `CLEAR_SCHEMA_ON_INIT=YES` must succeed
 6. only with `RELEASE=YES` (single-sqlnet-sqlplus): `release.sh --source develop --target master`

@@ -205,6 +205,28 @@ check_workspace_installed() {
   }
 }
 
+# The fixture has REST modules. A project with REST modules REST-enables its
+# app schema in db/_setup, which the generated project lacks: without that,
+# apply.sh's first step (REST modules unpublished) prints ORA-20012 "Schema
+# not REST enabled" on the v1 init.
+ords_enable_app_schema() {
+  echo "--- ORDS-enable ${CASE_APP}"
+  sql_as_system <<SQL
+whenever sqlerror exit failure
+begin
+  ords_admin.enable_schema(
+      p_enabled             => true,
+      p_schema              => upper('${CASE_APP}'),
+      p_url_mapping_type    => 'BASE_PATH',
+      p_url_mapping_pattern => lower('${CASE_APP}'),
+      p_auto_rest_auth      => false);
+  commit;
+end;
+/
+exit
+SQL
+}
+
 #########################################
 # steps
 
@@ -242,6 +264,7 @@ step_generate() {
   echo "--- setup.sh --install ${force[*]}"
   in_project bash .dbFlow/setup.sh --install "${force[@]}" || return 1
   check_workspace_installed || return 1
+  ords_enable_app_schema || return 1
 
   # the instance gets the environment, the depot stays in the project
   cp "${PROJECT_DIR}/build.env" "${PROJECT_DIR}/apply.env" "${INSTANCE_DIR}/" || return 1
@@ -261,12 +284,34 @@ step_init() {
   run_checks v1
 }
 
+# the patch's apply log shows the tables/tables_ddl toggle of fixture v2:
+# tables/t_item.sql skipped, tables_ddl/t_item.1.sql before t_item.2.sql, and
+# tables_ddl/t_tag.1.sql of the new table T_TAG left out
+check_patch_log() {
+  local log first second
+  log="$(ls -t "${INSTANCE_DIR}"/_log/success/2.0.0/*_dpl_patch_2.0.0.log 2> /dev/null | head -n 1)"
+  echo "--- the patch log ${log#"${WORK}/"}: t_item.sql skipped, t_item.1.sql before t_item.2.sql, no t_tag.1.sql"
+  [[ -f "${log}" ]] || { echo "no apply log of the patch in instance/_log/success/2.0.0"; return 1; }
+  grep -q '^\.\.\. skipped t_item\.sql' "${log}" || { echo "tables/t_item.sql was not skipped"; return 1; }
+  first="$(grep -n '^>>> .*/tables/tables_ddl/t_item\.1\.sql' "${log}" | head -n 1 | cut -d: -f1)"
+  second="$(grep -n '^>>> .*/tables/tables_ddl/t_item\.2\.sql' "${log}" | head -n 1 | cut -d: -f1)"
+  [[ -n "${first}" && -n "${second}" && ${first} -lt ${second} ]] || {
+    echo "tables_ddl/t_item.1.sql (line ${first:-none}) did not run before t_item.2.sql (line ${second:-none})"
+    return 1
+  }
+  if grep -q 't_tag\.1\.sql' "${log}"; then
+    echo "tables_ddl/t_tag.1.sql of the new table T_TAG was not left out"
+    return 1
+  fi
+}
+
 step_patch() {
   render_fixture v2 || return 1
   echo "--- build.sh --patch --version 2.0.0 --start v1"
   in_project bash .dbFlow/build.sh --patch --version 2.0.0 --start v1 || return 1
   echo "--- apply.sh --patch --version 2.0.0"
   in_instance bash .dbFlow/apply.sh --patch --version 2.0.0 || return 1
+  check_patch_log || return 1
   run_checks v2
 }
 
