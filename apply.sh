@@ -580,7 +580,7 @@ function run_sql_file_rest() {
     fi
   done < <(compgen -A variable REST_HEADER_ | sort)
 
-  if [[ "${REST_USES_OAUTH}" == "TRUE" ]]; then
+  if rest_uses_oauth; then
     ensure_rest_access_token
     if [[ $? -ne 0 ]]; then
       rm -rf "${payload_dir}"
@@ -731,7 +731,7 @@ function run_app_import_rest() {
     fi
   done < <(compgen -A variable REST_HEADER_ | sort)
 
-  if [[ "${REST_USES_OAUTH}" == "TRUE" ]]; then
+  if rest_uses_oauth; then
     ensure_rest_access_token
     if [[ $? -ne 0 ]]; then
       return 1
@@ -1030,12 +1030,12 @@ function check_vars() {
     do_exit="YES"
   fi
 
-  if [[ "${CONN_MODE}" == "REST" ]] && [[ "${REST_USES_OAUTH:-TRUE}" == "TRUE" ]] && [[ -z ${REST_OAUTH_TOKEN_URL:-} ]]; then
+  if [[ "${CONN_MODE}" == "REST" ]] && rest_uses_oauth && [[ -z ${REST_OAUTH_TOKEN_URL:-} ]]; then
     echo_error "REST_OAUTH_TOKEN_URL not defined (required when REST_USES_OAUTH=TRUE)"
     do_exit="YES"
   fi
 
-  if [[ "${CONN_MODE}" == "REST" ]] && [[ "${REST_USES_OAUTH:-TRUE}" == "TRUE" ]] && [[ -z ${REST_OAUTH_BASIC_B64:-} ]]; then
+  if [[ "${CONN_MODE}" == "REST" ]] && rest_uses_oauth && [[ -z ${REST_OAUTH_BASIC_B64:-} ]]; then
     echo_error "REST_OAUTH_BASIC_B64 not defined (required when REST_USES_OAUTH=TRUE)"
     do_exit="YES"
   fi
@@ -1358,6 +1358,36 @@ function validate_dbflow_version() {
         timelog "Running different dbFlow version in CI mode, so keep on running"
       fi
     fi
+  fi
+}
+
+# REST mode: warns when the install script copied to db/_setup/rest_compile/
+# has another c_version than the submodule's, or is the other mode's script,
+# and names the refresh command. Never rewrites the copy and never stops
+# (docs/adr/0005).
+function validate_rest_compile_copy() {
+  [[ "${CONN_MODE}" == "REST" ]] || return 0
+
+  local script copy_dir copy_file other_script copy_version submodule_version
+  script=$(rest_compile_install_script)
+  copy_dir="db/_setup/rest_compile"
+  copy_file="${copy_dir}/${script}"
+  other_script=$(rest_compile_other_install_script)
+
+  if [[ ! -f "${copy_file}" ]]; then
+    if [[ -f "${copy_dir}/${other_script}" ]]; then
+      timelog "${copy_dir} holds ${other_script}, but REST_USES_OAUTH=${REST_USES_OAUTH:-TRUE} needs ${script}" "${warning}"
+      timelog "Refresh the copy from the dbFlow submodule with: .dbFlow/setup.sh --refresh-rest-setup" "${warning}"
+    fi
+    return 0
+  fi
+
+  copy_version=$(rest_compile_c_version_of "${copy_file}")
+  submodule_version=$(rest_compile_c_version_of ".dbFlow/scripts/setup/rest_compile/${script}")
+  if [[ -n "${submodule_version}" ]] && [[ "${copy_version}" != "${submodule_version}" ]]; then
+    timelog "${copy_file} is rest_compile ${copy_version:-unknown}, the dbFlow submodule has ${submodule_version}" "${warning}"
+    timelog "Refresh the copy from the dbFlow submodule with: .dbFlow/setup.sh --refresh-rest-setup" "${warning}"
+    timelog "Then run it again in the target schema to upgrade rest_compile" "${warning}"
   fi
 }
 
@@ -2490,6 +2520,7 @@ print_info
 extract_patchfile
 validate_schema_install_files
 validate_dbflow_version
+validate_rest_compile_copy
 read_db_pass
 validate_connections
 if ! validate_apex_import_targets; then

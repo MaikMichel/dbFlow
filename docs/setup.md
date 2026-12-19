@@ -198,7 +198,7 @@ The `wiz_*` variables are the public interface for generating a project non-inte
 | `wiz_rest_oauth_token_url` | `REST_OAUTH_TOKEN_URL`, e.g. `https://host/ords/<alias>/oauth/token`, same `<alias>` as in `REST_SQL_URL` | **required** | REST |
 | `wiz_rest_oauth_basic_b64` | Base64 of `client_id:client_secret`, `REST_OAUTH_BASIC_B64` | **required** | REST |
 | `wiz_rest_uses_oauth` | `TRUE` or `FALSE`, `REST_USES_OAUTH` | `TRUE` | REST |
-| `wiz_rest_client_token` | Client token printed by `rest_compile_api_client.sql`, `REST_CLIENT_TOKEN`. A token from the environment is never written | the token from `apply.env`, else a comment line | REST |
+| `wiz_rest_client_token` | Client token, `REST_CLIENT_TOKEN`, printed once by the rest_compile install script (`install.sql` or `install_no_oauth.sql`) on the first install; `exec rest_compile.rotate_client_token` creates a new one (see "Client token" in `scripts/setup/rest_compile/readme.md`). A token from the environment is never written | the token from `apply.env`, else a comment line | REST |
 
 Example for a SINGLE project with SQLNET:
 
@@ -250,6 +250,25 @@ Running `--apply` (with or without `--wizard`) again in a project that already h
 Stored passwords (`DB_APP_PWD`, `DB_ADMIN_PWD`) are kept too, as their line in the file (still encoded; a value like `${CI_SECRET}` stays a reference), as long as their user (`DB_APP_USER`, `DB_ADMIN_USER`) stays the same; the case of the user name does not matter. A blank answer to the password question keeps the stored password (the question then says `leave blank to keep the stored password`), and so does a `wiz_db_app_pwd` / `wiz_db_admin_pwd` that is unset or empty. A new password replaces it. To remove a stored password, set `DB_APP_PWD=` in `apply.env` by hand. A password from the environment is never written to `apply.env`, also not here; give it as `wiz_db_app_pwd` to have it written. Switching to `REST` drops both passwords.
 
 Variables you added to `apply.env` yourself, for example the ones `VAR_LIST` hands to the hooks, are kept too. They are copied exactly as they are in the file (`NAME=value`, `export NAME=value`, one-line arrays, with their trailing comment), under `# Kept from the previous apply.env` at the end, even when the environment holds another value. Your own comment lines are not kept. An `apply.env` that holds anything but assignments and comments (see [Env files hold only assignments](#env-files-hold-only-assignments)) stops `setup.sh --apply` before it writes anything.
+
+### REST targets: the rest_compile install script
+
+With `CONN_MODE=REST` there is no `setup.sh --install`. The target needs the rest_compile package and its ORDS module instead, installed by hand (e.g. SQL Workshop > SQL Scripts > Upload), with the script of the project's mode:
+
+| `REST_USES_OAUTH` | Script |
+|-------------------|--------|
+| `TRUE` (default) | `db/_setup/rest_compile/install.sql` |
+| `FALSE` | `db/_setup/rest_compile/install_no_oauth.sql` |
+
+`setup.sh --generate` copies only that script, plus `readme.md`, from `.dbFlow/scripts/setup/rest_compile/` to `db/_setup/rest_compile/`, because the upload dialog does not show the hidden `.dbFlow/` folder. The readme describes the installation and the client contract.
+
+After updating the dbFlow submodule, or after changing `REST_USES_OAUTH`, refresh that copy:
+
+```bash
+$ .dbFlow/setup.sh --refresh-rest-setup
+```
+
+It rewrites `db/_setup/rest_compile/` from the submodule for the mode in `REST_USES_OAUTH` (from `apply.env`, or the environment, which wins) and removes the other mode's script. Commit the refreshed files and run the script again on each target to upgrade rest_compile. `apply.sh` warns, naming this command, when the copy is out of date (its `c_version` differs from the submodule's) or is the other mode's script; it never changes the copy itself. A target whose rest_compile reports an `api_level` below 4 stops every REST deployment, see [REST mode: API level check](deployment.md#rest-mode-api-level-check).
 
 ### Install Project
 
