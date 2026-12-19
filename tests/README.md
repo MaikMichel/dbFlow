@@ -20,6 +20,7 @@ bash tests/unit/keep_stored_passwords.test.sh
 bash tests/unit/harness_assert.test.sh
 bash tests/unit/harness_run.test.sh
 bash tests/unit/harness_fixture.test.sh
+bash tests/unit/harness_deploy_log.test.sh
 bash tests/unit/flex_schemas.test.sh
 bash tests/unit/app_id_map_default.test.sh
 ```
@@ -50,24 +51,30 @@ alone takes about 2.5 GB. The DB needs about a minute to become healthy.
 | File | Purpose |
 |---|---|
 | `compose.yml` | services `db`, `ords`, `runner` from the pinned image set; the nginx service (profile `cdn`) comes with #67 |
-| `cases/<case>.env` | one file per test case, plain `KEY=value` lines: `PROJECT`, `PROJECT_MODE`, `CONN_MODE`, `SQLCLI` (REST: `REST_AUTH`, for #71), `DB_APP_USER`, `SCHEMAS` (the fixture's data,logic,app schema folders, or one for all three), `WORKSPACE`, `APP_ID` (the target id of the fixture's app, written to `APP_ID_MAP`), `SMOKE`, `RELEASE` |
+| `cases/<case>.env` | one file per test case, plain `KEY=value` lines: `PROJECT`, `PROJECT_MODE`, `CONN_MODE`, `SQLCLI` (REST: `REST_AUTH`, for #71), `DB_APP_USER`, `WORKSPACE`, `APP_ID` (the id of the fixture's app, which the renderer writes into the export; unique on the DB and outside 3000-8999, which APEX reserves; `APP_ID_MAP` is not used), `SMOKE`, `RELEASE`. The schema folders follow from `PROJECT_MODE` (`lib/fixture.sh`) |
 | `run.sh` | starts the containers, runs the selected cases one after the other, prints a summary |
 | `lib/case.sh` | the steps of one case, run in the runner |
 | `lib/common.sh` | `case_value` and `log`, shared by `run.sh` and `lib/case.sh` |
 | `lib/assert.sh` | the pass rule |
-| `lib/fixture.sh`, `fixtures/v1`, `fixtures/v2` | a minimal stub fixture with its `checks.sql`; the real fixtures come with #65 |
+| `lib/fixture.sh` | the fixture renderer: maps the tokens of a fixture version to the case's mode layout and makes it the project's `db/`, `apex/`, `rest/` (the fixture convention is in its header) |
+| `lib/deploy_log.sh` | checks on an apply log: the file that raised an error, and the facts of a `patch_log.expect` |
+| `fixtures/v1`, `fixtures/v2` | the fixture versions (GLOSSARY.md: Fixture), each with its `checks.sql`; v2 also with the `patch_log.expect` of the patch v1 -> v2 |
 
 Steps of every test case:
 
 1. `setup.sh -g <project> -w` with `wiz_*` exported, then `setup.sh --install`
-   (FLEX first adds its `SCHEMAS` and, with `--add_workspace`, its `WORKSPACE`).
-   SINGLE and MULTI get the workspace and schema folders dbFlow names after
-   the project, so their case files must expect those. The step checks
-   `build.env`'s `WORKSPACE`, `apply.env`'s `APP_ID_MAP` and that the install
-   created the workspace
+   (FLEX first adds the schemas of its data and app parts and, with `--add_workspace`, its `WORKSPACE`).
+   SINGLE and MULTI get the workspace dbFlow names after the project, so
+   their case files must expect it. The step checks `build.env`'s
+   `WORKSPACE`, that `apply.env` has no `APP_ID_MAP` and that the install
+   created the workspace. It REST-enables the app schema, as a project with
+   REST modules does in `db/_setup`
 2. fixture v1: `build.sh --init` and `apply.sh --init` on the empty schemas, without schema clearing
-3. fixture v2: `build.sh --patch` and `apply.sh --patch`
-4. `apply.sh --init` without `CLEAR_SCHEMA_ON_INIT` on the filled schemas **must fail** with ORA-00955 (ADR 0004)
+3. fixture v2: `build.sh --patch` and `apply.sh --patch`; the patch's apply log must show
+   the facts of `fixtures/v2/patch_log.expect`: `tables/t_item.sql` skipped,
+   `tables_ddl/t_item.1.sql` before `t_item.2.sql`, and no `t_tag.1.sql` (`lib/deploy_log.sh`)
+4. `apply.sh --init` without `CLEAR_SCHEMA_ON_INIT` on the filled schemas **must fail** with ORA-00955,
+   raised by `tables/t_item.sql` (ADR 0004)
 5. `apply.sh --init` with `CLEAR_SCHEMA_ON_INIT=YES` must succeed
 6. only with `RELEASE=YES` (single-sqlnet-sqlplus): `release.sh --source develop --target master`
 
@@ -76,7 +83,10 @@ passes when it exits 0 (step 4: non-zero with ORA-00955), when neither its
 output nor a `*.log` written during the step matches
 `ORA-[0-9]|PLS-[0-9]|SP2-[0-9]` (no allowlist, not even for ORA-24344; step 4
 is checked only against what it expects), and when the fixture version's
-`checks.sql` passes after the deployment. After a failed step the later steps
+`checks.sql` passes after the deployment. `checks.sql` runs as the app schema,
+connected the way dbFlow connects (ADR 0007: SINGLE as `DB_APP_USER`, MULTI and
+FLEX with `DB_APP_USER` as proxy), so it needs no special privileges; it sees the
+data and logic parts through the fixture's grants to the app schema. After a failed step the later steps
 of the case do not run and are reported as `SKIP`. The REST cases are listed but
 skipped (`SKIP`) until the REST install and steps come with #71. A run whose
 selected cases were all skipped exits 77, not 0, so it does not pass in CI; a

@@ -7,16 +7,19 @@
 # Steps (decided on #45):
 #   1. generate a git project (setup.sh -g <project> -w, wiz_* exported; FLEX
 #      adds the case's schemas and, with --add_workspace, its workspace) and
-#      setup.sh --install; the project must use the case's workspace and
-#      APP_ID, and the install must create the workspace
+#      setup.sh --install; the project must use the case's workspace (and no
+#      APP_ID_MAP: the fixture has the case's APP_ID), and the install must
+#      create the workspace
 #   2. fixture v1: init build and apply.sh --init on the empty schemas, without
 #      schema clearing
 #   3. fixture v2: patch build and apply.sh --patch
 #   4. apply.sh --init without CLEAR_SCHEMA_ON_INIT on the filled schemas must
-#      fail with ORA-00955 (docs/adr/0004)
+#      fail with ORA-00955, raised by tables/t_item.sql (docs/adr/0004)
 #   5. apply.sh --init with CLEAR_SCHEMA_ON_INIT=YES must succeed
 #   6. (RELEASE=YES only) release.sh develop -> master
-# The fixture version's checks.sql runs after every deployment that must succeed.
+# The fixture version's checks.sql runs after every deployment that must
+# succeed, as the app schema (run_checks). The patch's apply log must show the
+# facts of the fixture's patch_log.expect (tests/lib/deploy_log.sh).
 # Pass rule: tests/lib/assert.sh.
 #
 # Layout of /work/<case>:
@@ -51,6 +54,8 @@ source "${TESTS_DIR}/lib/common.sh"
 source "${TESTS_DIR}/lib/assert.sh"
 # shellcheck source=fixture.sh
 source "${TESTS_DIR}/lib/fixture.sh"
+# shellcheck source=deploy_log.sh
+source "${TESTS_DIR}/lib/deploy_log.sh"
 
 # WORK holds this run's case once main has set it up, before that a stale one
 WORK_READY=NO
@@ -90,13 +95,12 @@ CASE_CONN="$(case_value "${CASE_FILE}" CONN_MODE)"
 CASE_REST_AUTH="$(case_value "${CASE_FILE}" REST_AUTH)"
 CASE_SQLCLI="$(case_value "${CASE_FILE}" SQLCLI)"
 CASE_APP_USER="$(case_value "${CASE_FILE}" DB_APP_USER)"
-CASE_SCHEMAS="$(case_value "${CASE_FILE}" SCHEMAS)"
 CASE_WORKSPACE="$(case_value "${CASE_FILE}" WORKSPACE)"
 CASE_APP_ID="$(case_value "${CASE_FILE}" APP_ID)"
 CASE_RELEASE="$(case_value "${CASE_FILE}" RELEASE)"
-CASE_SCHEMA_LIST="$(fixture_schemas "${CASE_SCHEMAS}")" || exit 1
+# the schemas of the fixture's data, logic and app parts (tests/lib/fixture.sh)
+CASE_SCHEMA_LIST="$(fixture_schemas "${CASE_FILE}")" || exit 1
 read -r CASE_DATA CASE_LOGIC CASE_APP <<< "${CASE_SCHEMA_LIST}"
-CASE_APP_ID_MAP="${FIXTURE_APP_ID}:${CASE_APP_ID}"
 
 # git in the generated project, without any user config
 export GIT_AUTHOR_NAME="dbFlow harness" GIT_AUTHOR_EMAIL="harness@dbflow.invalid"
@@ -129,10 +133,33 @@ exit
 SQL
 }
 
-# run_checks <version> : the fixture version's checks.sql
+# app_connect : the connect string of the app schema, the way dbFlow connects
+# (ADR 0007): DB_APP_USER itself when it is the app schema (SINGLE), else
+# DB_APP_USER as proxy for it (MULTI, FLEX)
+app_connect() {
+  local app_upper user_upper
+  app_upper="$(echo "${CASE_APP}" | tr '[:lower:]' '[:upper:]')"
+  user_upper="$(echo "${CASE_APP_USER}" | tr '[:lower:]' '[:upper:]')"
+  if [[ "${app_upper}" == "${user_upper}" ]]; then
+    echo "${CASE_APP_USER}/${APP_PWD}@${DB_TNS}"
+  else
+    echo "${CASE_APP_USER}[${CASE_APP}]/${APP_PWD}@${DB_TNS}"
+  fi
+}
+
+# run_checks <version> : the fixture version's checks.sql as the app schema,
+# which has no special privileges, with the data, logic and app schema, the
+# APP_ID and the workspace as its arguments
 run_checks() {
-  echo "--- checks.sql of fixture $1"
-  sql_as_system "$(fixture_checks "$1")" "${CASE_DATA}" "${CASE_LOGIC}" "${CASE_APP}"
+  echo "--- checks.sql of fixture $1, as ${CASE_APP}"
+  sqlplus -s -L "$(app_connect)" @"$(fixture_checks "$1")" \
+    "${CASE_DATA}" "${CASE_LOGIC}" "${CASE_APP}" "${CASE_APP_ID}" "${CASE_WORKSPACE}" < /dev/null
+}
+
+# render_fixture <version> : the fixture version as the project's snapshot, committed
+render_fixture() {
+  fixture_render "$1" "${CASE_FILE}" "${PROJECT_DIR}" || return 1
+  commit_all "fixture $1"
 }
 
 # commit_all <message>
@@ -156,13 +183,13 @@ already_installed() {
 }
 
 # FLEX: "you have to create the schemas by your own" (build.env). Each schema
-# of SCHEMAS gets a schema folder and a user script like MULTI's, proxied by
-# DB_APP_USER; the app schema gets the workspace with --add_workspace.
+# of the fixture's parts gets a user script like MULTI's, proxied by
+# DB_APP_USER (its schema folder comes with the fixture); the app schema gets
+# the workspace with --add_workspace.
 flex_add_schemas_and_workspace() {
   local schema n=1
   for schema in $(printf '%s\n' "${CASE_DATA}" "${CASE_LOGIC}" "${CASE_APP}" | awk '!seen[$0]++'); do
     echo "--- FLEX: schema ${schema}"
-    mkdir -p "${PROJECT_DIR}/db/${schema}" || return 1
     sed -e "s/\^schema_name/${schema}/g" -e "s/\^wiz_db_app_user/${CASE_APP_USER}/g" \
       /dbflow/scripts/setup/users/01_schema.sql > "${PROJECT_DIR}/db/_setup/users/0${n}_create_${schema}.sql" || return 1
     n=$((n + 1))
@@ -172,7 +199,8 @@ flex_add_schemas_and_workspace() {
   in_project bash .dbFlow/setup.sh --add_workspace "${CASE_WORKSPACE}"
 }
 
-# the generated project uses the case's workspace and APP_ID
+# the generated project uses the case's workspace, and no APP_ID_MAP: the
+# fixture's app has the case's APP_ID already
 check_generated() {
   local ws
   if [[ ${CASE_MODE} != "FLEX" ]]; then
@@ -182,8 +210,8 @@ check_generated() {
       return 1
     fi
   fi
-  if ! grep -qx "APP_ID_MAP=\"${CASE_APP_ID_MAP}\"" "${PROJECT_DIR}/apply.env"; then
-    echo "apply.env has no APP_ID_MAP=\"${CASE_APP_ID_MAP}\""
+  if grep -q '^APP_ID_MAP=' "${PROJECT_DIR}/apply.env"; then
+    echo "apply.env sets APP_ID_MAP, the case expects none: $(grep '^APP_ID_MAP=' "${PROJECT_DIR}/apply.env")"
     return 1
   fi
 }
@@ -195,6 +223,28 @@ check_workspace_installed() {
     echo "setup.sh --install did not create the workspace ${CASE_WORKSPACE}"
     return 1
   }
+}
+
+# The fixture has REST modules. A project with REST modules REST-enables its
+# app schema in db/_setup, which the generated project lacks: without that,
+# apply.sh's first step (REST modules unpublished) prints ORA-20012 "Schema
+# not REST enabled" on the v1 init.
+ords_enable_app_schema() {
+  echo "--- ORDS-enable ${CASE_APP}"
+  sql_as_system <<SQL
+whenever sqlerror exit failure
+begin
+  ords_admin.enable_schema(
+      p_enabled             => true,
+      p_schema              => upper('${CASE_APP}'),
+      p_url_mapping_type    => 'BASE_PATH',
+      p_url_mapping_pattern => lower('${CASE_APP}'),
+      p_auto_rest_auth      => false);
+  commit;
+end;
+/
+exit
+SQL
 }
 
 #########################################
@@ -214,7 +264,7 @@ step_generate() {
     export wiz_project_mode="${CASE_MODE}" wiz_conn_mode="${CASE_CONN}" \
            wiz_build_branch=build wiz_create_changelogs=N wiz_depot_path=_depot \
            wiz_stage=develop wiz_sqlcli="${CASE_SQLCLI}" wiz_logpath=_log \
-           wiz_clear_schema_on_init=NO wiz_app_id_map="${CASE_APP_ID_MAP}" \
+           wiz_clear_schema_on_init=NO \
            wiz_rest_workspace="${CASE_WORKSPACE}" \
            wiz_db_tns="${DB_TNS}" wiz_db_admin_user=sys wiz_db_admin_pwd="${DB_SYS_PWD}" \
            wiz_db_app_user="${CASE_APP_USER}" wiz_db_app_pwd="${APP_PWD}"
@@ -234,6 +284,7 @@ step_generate() {
   echo "--- setup.sh --install ${force[*]}"
   in_project bash .dbFlow/setup.sh --install "${force[@]}" || return 1
   check_workspace_installed || return 1
+  ords_enable_app_schema || return 1
 
   # the instance gets the environment, the depot stays in the project
   cp "${PROJECT_DIR}/build.env" "${PROJECT_DIR}/apply.env" "${INSTANCE_DIR}/" || return 1
@@ -244,8 +295,7 @@ step_generate() {
 }
 
 step_init() {
-  fixture_render v1 "${CASE_SCHEMAS}" "${PROJECT_DIR}" || return 1
-  commit_all "fixture v1" || return 1
+  render_fixture v1 || return 1
   git -C "${PROJECT_DIR}" tag v1 || return 1
   echo "--- build.sh --init --version 1.0.0"
   in_project bash .dbFlow/build.sh --init --version 1.0.0 || return 1
@@ -254,25 +304,42 @@ step_init() {
   run_checks v1
 }
 
+# check_patch_log <version> : the newest apply log of the patch to <version>
+# shows the facts of the fixture version's patch_log.expect, if it has one
+check_patch_log() {
+  local expect log
+  expect="$(fixture_patch_log_expect "$1")"
+  [[ -f "${expect}" ]] || return 0
+  log="$(ls -t "${INSTANCE_DIR}"/_log/success/2.0.0/*_dpl_patch_2.0.0.log 2> /dev/null | head -n 1)"
+  echo "--- the patch log ${log#"${WORK}/"} shows the facts of fixture $1's patch_log.expect"
+  deploy_log_check "${log}" "${expect}"
+}
+
 step_patch() {
-  fixture_render v2 "${CASE_SCHEMAS}" "${PROJECT_DIR}" || return 1
-  commit_all "fixture v2" || return 1
+  render_fixture v2 || return 1
   echo "--- build.sh --patch --version 2.0.0 --start v1"
   in_project bash .dbFlow/build.sh --patch --version 2.0.0 --start v1 || return 1
   echo "--- apply.sh --patch --version 2.0.0"
   in_instance bash .dbFlow/apply.sh --patch --version 2.0.0 || return 1
+  check_patch_log v2 || return 1
   run_checks v2
 }
 
-# must fail: the build must work, the apply must stop on ORA-00955
+# must fail: the build must work, the apply must stop on ORA-00955; prints
+# the file that raised it (main expects tables/t_item.sql)
 step_init_without_clearing() {
+  local log
   echo "--- build.sh --init --version 2.0.0"
   if ! in_project bash .dbFlow/build.sh --init --version 2.0.0; then
     echo "build.sh --init failed, so the apply was not tried"
     return 1
   fi
   echo "--- CLEAR_SCHEMA_ON_INIT=NO apply.sh --init --version 2.0.0"
-  CLEAR_SCHEMA_ON_INIT=NO in_instance bash .dbFlow/apply.sh --init --version 2.0.0
+  CLEAR_SCHEMA_ON_INIT=NO in_instance bash .dbFlow/apply.sh --init --version 2.0.0 && return 0
+  log="$(ls -t "${INSTANCE_DIR}"/_log/failure/2.0.0/*_dpl_init_2.0.0.log 2> /dev/null | head -n 1)"
+  echo "--- the file in ${log#"${WORK}/"} that raised the first ORA-00955"
+  echo "ORA-00955 raised by $(deploy_log_error_file "${log}" 'ORA-00955')"
+  return 1
 }
 
 step_init_with_clearing() {
@@ -312,7 +379,8 @@ main() {
   assert_next 1 "generate the project and setup.sh --install" ok "${STEPS_DIR}/1-generate.log" step_generate || rc=1
   assert_next 2 "fixture v1: init build and apply --init on empty schemas" ok "${STEPS_DIR}/2-v1-init.log" step_init || rc=1
   assert_next 3 "fixture v2: patch build and apply --patch" ok "${STEPS_DIR}/3-v2-patch.log" step_patch || rc=1
-  assert_next 4 "apply --init without CLEAR_SCHEMA_ON_INIT must fail with ORA-00955" "fail:ORA-00955" \
+  assert_next 4 "apply --init without CLEAR_SCHEMA_ON_INIT must fail with ORA-00955 from T_ITEM" \
+    "fail:^ORA-00955 raised by db/[^/]+/tables/t_item\.sql$" \
     "${STEPS_DIR}/4-init-without-clearing.log" step_init_without_clearing || rc=1
   assert_next 5 "apply --init with CLEAR_SCHEMA_ON_INIT=YES" ok "${STEPS_DIR}/5-init-with-clearing.log" step_init_with_clearing || rc=1
   if [[ ${CASE_RELEASE} == "YES" ]]; then
