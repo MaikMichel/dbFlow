@@ -80,6 +80,8 @@ the other mode are removed. In `tables_ddl` the file is named
 `tables` file is skipped in a patch. `tests/unit/gentest.test.sh` builds the
 fixture with it for SINGLE, MULTI and FLEX and checks that `build.sh` calls
 exactly the expected files.
+Steps 4 and 5 (`apply.sh --init` on the v2 snapshot) are not path-checked:
+v2 only holds the post hook of `--patch`.
 
 Steps of every test case:
 
