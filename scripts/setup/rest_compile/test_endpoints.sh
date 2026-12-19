@@ -5,12 +5,15 @@
 # the installation: OAuth flow, privilege protection, header parameter
 # bindings, content-type discrimination (ZIP on success, JSON on error) and
 # the version/api_level contract. Intended as a post-install / post-upgrade
-# check after running install.sql.
+# check after running install.sql or install_no_oauth.sql.
 #
-# Required environment (as printed by rest_compile_api_client.sql):
+# Required environment (the apply.env lines the install script prints, see
+# "Install output" and "Client token" in readme.md):
 #   REST_SQL_URL          .../<workspace>/dbflow/deploy
-#   REST_CLIENT_TOKEN     client token printed by the first install (or rotate_client_token)
-#   REST_USES_OAUTH       TRUE (default) or FALSE
+#   REST_CLIENT_TOKEN     client token, printed once by the install script on the
+#                         first install (rest_compile.install_client_token) or by
+#                         exec rest_compile.rotate_client_token
+#   REST_USES_OAUTH       TRUE (default) or FALSE, case ignored: only FALSE turns OAuth off
 #
 # OAuth mode (REST_USES_OAUTH=TRUE, default):
 #   REST_OAUTH_TOKEN_URL  .../<workspace>/oauth/token
@@ -87,7 +90,8 @@ command -v zip >/dev/null 2>&1 && HAS_ZIP=1
 # exprest positive test can always run unless a different module is requested
 TEST_MODULE_NAME="${TEST_MODULE_NAME:-com.dbflow.deploy}"
 
-REST_USES_OAUTH="${REST_USES_OAUTH:-TRUE}"
+# one rule with apply.sh (rest_uses_oauth in lib.sh): only FALSE, in any case, turns OAuth off
+if rest_uses_oauth; then REST_USES_OAUTH="TRUE"; else REST_USES_OAUTH="FALSE"; fi
 
 if [[ -z "${REST_SQL_URL:-}" ]]; then
   echo "FATAL: REST_SQL_URL is not set — place an apply.env in your project root" >&2

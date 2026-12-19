@@ -831,16 +831,39 @@ function rest_curl() {
 # scripts/setup/rest_compile/readme.md). It covers every REST call.
 REST_API_LEVEL_MIN=4
 
+# Succeeds when REST mode uses OAuth. The rule of the setup wizard, for every
+# REST code path: the value ignores case, only FALSE turns OAuth off, anything
+# else keeps it on, and unset or empty means TRUE (the default).
+# $1: the REST_USES_OAUTH value to use (default: REST_USES_OAUTH)
+function rest_uses_oauth() {
+  local uses_oauth="${1:-${REST_USES_OAUTH:-TRUE}}"
+  [[ "$(echo "${uses_oauth}" | tr '[:lower:]' '[:upper:]')" != "FALSE" ]]
+}
+
 # The rest_compile install script for the project's mode: install.sql with
-# OAuth (REST_USES_OAUTH=TRUE, the default), install_no_oauth.sql without.
+# OAuth (see rest_uses_oauth), install_no_oauth.sql without.
 # $1: the REST_USES_OAUTH value to use (default: REST_USES_OAUTH)
 function rest_compile_install_script() {
-  local uses_oauth="${1:-${REST_USES_OAUTH:-TRUE}}"
-  if [[ "$(echo "${uses_oauth}" | tr '[:lower:]' '[:upper:]')" != "FALSE" ]]; then
+  if rest_uses_oauth "${1:-}"; then
     echo "install.sql"
   else
     echo "install_no_oauth.sql"
   fi
+}
+
+# The install script of the other mode, the one a project must not hold.
+# $1: the REST_USES_OAUTH value to use (default: REST_USES_OAUTH)
+function rest_compile_other_install_script() {
+  if rest_uses_oauth "${1:-}"; then
+    echo "install_no_oauth.sql"
+  else
+    echo "install.sql"
+  fi
+}
+
+# Prints the c_version of a rest_compile install script (empty when none).
+function rest_compile_c_version_of() {
+  sed -n "s/^[[:space:]]*c_version[[:space:]]*constant[^']*'\([^']*\)'.*/\1/p" "$1" 2>/dev/null | head -n 1
 }
 
 # Prints the api_level of a GET compile answer, 0 when it has none (an
@@ -886,7 +909,7 @@ function check_rest_compile_info() {
 
   if [[ "${http_code}" == "401" ]] || [[ "${http_code}" == "403" ]]; then
     echo_fatal "REST server ${REST_SQL_URL} rejected the credentials (HTTP ${http_code})"
-    if [[ "${REST_USES_OAUTH:-TRUE}" == "TRUE" ]]; then
+    if rest_uses_oauth; then
       echo_error "Check REST_OAUTH_BASIC_B64 (the OAuth client), REST_OAUTH_TOKEN_URL and REST_CLIENT_TOKEN (x-dbflow-token) in apply.env or the environment"
     else
       echo_error "Check REST_CLIENT_TOKEN (x-dbflow-token) in apply.env or the environment, and REST_USES_OAUTH=FALSE matches the installation (install_no_oauth.sql)"
@@ -922,7 +945,7 @@ function check_connection() {
     [[ "${REST_COMPILE_INFO_CHECKED}" == "NO" ]] || return 0
     local -a rest_curl_args=( -sS -X GET )
 
-    if [[ "${REST_USES_OAUTH:-TRUE}" == "TRUE" ]]; then
+    if rest_uses_oauth; then
       if ! command -v jq >/dev/null 2>&1; then
         echo_fatal "REST OAuth requires jq to parse token response"
         exit 2
