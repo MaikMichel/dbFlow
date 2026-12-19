@@ -62,7 +62,7 @@ Clients should always send the hyphen form: reverse proxies and CDNs in front of
 
 `GET /dbflow/deploy/compile` returns the installed package version and an `api_level`. Clients such as dbFlux check this level before calling the newer endpoints and ask the user to upgrade when the installed package is too old. Installations created before version 1.1.0 return neither field, which clients treat as `api_level 0` (compile/impapp only). `api_level 3` (version 1.3.0) marks the availability of the hyphen header names described above.
 
-Upgrading is done by re-running `install.sql` in the target schema (all objects are created with `create or replace`, the ORDS module definition is re-applied). Note that re-running the install script drops and recreates the `rest_compile_logs` table, so previously logged payloads are lost.
+Upgrading is done by re-running `install.sql` in the target schema (all objects are created with `create or replace`, the ORDS module definition is re-applied). The client token and the OAuth client are kept. Note that re-running the install script drops and recreates the `rest_compile_logs` table, so previously logged payloads are lost.
 
 ## Install output: the `apply.env` lines
 
@@ -71,6 +71,23 @@ Both `install.sql` and `install_no_oauth.sql` end by printing the lines to put i
 - The ORDS alias is the schema's URL mapping pattern (`user_ords_schemas.pattern`), not the workspace name. The schema must be REST-enabled; otherwise the script ends with an error instead of printing URLs.
 - The instance URL comes from APEX (`apex_mail.get_instance_url`) when the script runs in SQL Workshop. Run from SQLcl or SQL*Plus there is no APEX instance, so the script prints the placeholder `https://<ords-host>/ords/` with a comment line: replace it with your ORDS base URL.
 - The OAuth client's support email is the APEX user when that is an email address. Run outside APEX, or when the APEX user is not an email address, the script builds `<user>@<workspace>.invalid` instead (lowercased, `_` in the workspace replaced by `-`), as ORDS requires an email address there.
+
+## Client token
+
+Every request must send the client token in the `x-dbflow-token` header, with OAuth (`install.sql`) and without (`install_no_oauth.sql`) alike. Requests without it or with a wrong one are answered with `401 Unauthorized` (docs/adr/0001).
+
+- The token is a random secret created on the first install. Only its SHA-256 hash is stored, as a constant in the generated package spec `rest_compile_config`. The plain token is printed once, as the `REST_CLIENT_TOKEN="..."` line of the install output: put it into `apply.env` right away, it cannot be read back from the database.
+- Re-running the installer keeps the token. Instead of the token it prints `# REST_CLIENT_TOKEN unchanged: ...`, and the value in your `apply.env` stays valid.
+- To get a new token (lost, leaked, or as a routine), run in the target schema from SQL (SQL Workshop, SQLcl, SQL*Plus), with server output on:
+
+  ```sql
+  exec rest_compile.rotate_client_token
+  ```
+
+  It prints the new `REST_CLIENT_TOKEN="..."` line, and the old token stops working at once. `rotate_client_token` is not available over REST: called through a REST request it raises ORA-20010.
+- After a rotation, the first request in a pooled ORDS session may fail with ORA-04068 (existing state of packages has been discarded). The client does not retry on its own: run the deployment or call again once.
+- When `rest_compile_config` is missing or invalid (dropped, or an installation stopped before the token was created), every request is rejected. Run `exec rest_compile.rotate_client_token` to create a new token.
+- Clients read the token from `REST_CLIENT_TOKEN`: dbFlow (`apply.sh`, `test_endpoints.sh`) from `apply.env` or the environment, where an environment variable wins. Keep `apply.env` private (`chmod 600 apply.env`), or provide the token as an environment variable in CI. Other clients, such as dbFlux, send the same token in the same header.
 
 ## Testing the installation
 

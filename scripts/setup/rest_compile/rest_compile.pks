@@ -88,11 +88,23 @@ create or replace package rest_compile is
                                 p_to_schema          in varchar2,
                                 p_application_id     in number);
 
-    -- Security token: SHA-256 hash of instance_url|schema|workspace, computed at
-    -- package initialisation. Every _rest endpoint validates the x-dbflow-token
-    -- request header against this value when it is not null.
-    g_client_token varchar2(64);
+    -- Client token (docs/adr/0001): a random secret, generated at install.
+    -- Only its SHA-256 hash is kept, as the constant c_client_token_hash of
+    -- the generated package spec rest_compile_config. Every _rest endpoint
+    -- compares the hash of the x-dbflow-token request header against it and
+    -- answers 401 when they differ, when the header is missing, and when
+    -- rest_compile_config is missing or invalid.
     function check_client_token return boolean;
+
+    -- Creates rest_compile_config with a new random client token and prints
+    -- the token once, as REST_CLIENT_TOKEN="..." (dbms_output). The old token
+    -- stops working. Call it from SQL only: over REST it raises an error.
+    procedure rotate_client_token;
+
+    -- Called by the installer: keeps an existing rest_compile_config and
+    -- prints a line that the token is unchanged, or else creates one and
+    -- prints the new token as REST_CLIENT_TOKEN="..." (dbms_output).
+    procedure install_client_token;
 
     -- Set the client token for the current request. Each ORDS handler binds the
     -- x-dbflow-token request header to a parameter and passes it here, because an
