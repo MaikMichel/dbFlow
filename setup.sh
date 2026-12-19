@@ -1099,10 +1099,10 @@ function write_apply() {
       echo "REST_USES_OAUTH=${wiz_rest_uses_oauth:-TRUE}"
       env_assignment REST_PROXY "${REST_PROXY:-}"
       if [[ -n ${client_token_line} ]]; then
-        echo "# value printed by rest_compile_api_client.sql"
+        echo "# client token printed once by the rest_compile install script, a new one: exec rest_compile.rotate_client_token"
         echo "${client_token_line}"
       else
-        echo "# REST_CLIENT_TOKEN=  # set to the value printed by rest_compile_api_client.sql"
+        echo "# REST_CLIENT_TOKEN=  # set to the value printed once by the rest_compile install script (exec rest_compile.rotate_client_token for a new one)"
       fi
       echo ""
     else

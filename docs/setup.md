@@ -198,7 +198,7 @@ The `wiz_*` variables are the public interface for generating a project non-inte
 | `wiz_rest_oauth_token_url` | `REST_OAUTH_TOKEN_URL`, e.g. `https://host/ords/<alias>/oauth/token`, same `<alias>` as in `REST_SQL_URL` | **required** | REST |
 | `wiz_rest_oauth_basic_b64` | Base64 of `client_id:client_secret`, `REST_OAUTH_BASIC_B64` | **required** | REST |
 | `wiz_rest_uses_oauth` | `TRUE` or `FALSE`, `REST_USES_OAUTH` | `TRUE` | REST |
-| `wiz_rest_client_token` | Client token printed by `rest_compile_api_client.sql`, `REST_CLIENT_TOKEN`. A token from the environment is never written | the token from `apply.env`, else a comment line | REST |
+| `wiz_rest_client_token` | Client token, `REST_CLIENT_TOKEN`, printed once by the rest_compile install script (`install.sql` or `install_no_oauth.sql`) on the first install; `exec rest_compile.rotate_client_token` creates a new one (see "Client token" in `scripts/setup/rest_compile/readme.md`). A token from the environment is never written | the token from `apply.env`, else a comment line | REST |
 
 Example for a SINGLE project with SQLNET:
 

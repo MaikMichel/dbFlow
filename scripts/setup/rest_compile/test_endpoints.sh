@@ -9,7 +9,7 @@
 #
 # Required environment (as printed by rest_compile_api_client.sql):
 #   REST_SQL_URL          .../<workspace>/dbflow/deploy
-#   REST_CLIENT_TOKEN     SHA-256 token printed by rest_compile_api_client.sql
+#   REST_CLIENT_TOKEN     client token printed by the first install (or rotate_client_token)
 #   REST_USES_OAUTH       TRUE (default) or FALSE
 #
 # OAuth mode (REST_USES_OAUTH=TRUE, default):
@@ -348,7 +348,7 @@ fi
 
 # --- client token protection ----------------------------------------------
 # In no-OAuth installations the x-dbflow-token check is the ONLY protection;
-# these tests fail loudly if g_client_token ever ends up NULL (open API).
+# these tests fail loudly if the token check is ever inactive (open API).
 
 if [[ -n "${REST_CLIENT_TOKEN:-}" ]]; then
   bearer_args=()
