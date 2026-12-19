@@ -8,11 +8,11 @@ wwv_flow_imp.component_begin (
 ,p_release=>'24.2.1'
 ,p_default_workspace_id=>1000000000000001
 ,p_default_application_id=>__APPID__
-,p_default_id_offset=>__APPID__000000000000
+,p_default_id_offset=>0
 ,p_default_owner=>'__APP__'
 );
 wwv_flow_imp_shared.create_authentication(
- p_id=>wwv_flow_imp.id(1100)
+ p_id=>wwv_flow_imp.id(__APPID__001100)
 ,p_name=>'No Authentication'
 ,p_scheme_type=>'NATIVE_DAD'
 ,p_use_secure_cookie_yn=>'N'

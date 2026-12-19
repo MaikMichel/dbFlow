@@ -8,7 +8,7 @@ wwv_flow_imp.component_begin (
 ,p_release=>'24.2.1'
 ,p_default_workspace_id=>1000000000000001
 ,p_default_application_id=>__APPID__
-,p_default_id_offset=>__APPID__000000000000
+,p_default_id_offset=>0
 ,p_default_owner=>'__APP__'
 );
 wwv_flow_imp_page.create_page(
@@ -22,7 +22,7 @@ wwv_flow_imp_page.create_page(
 ,p_page_component_map=>'11'
 );
 wwv_flow_imp_page.create_page_plug(
- p_id=>wwv_flow_imp.id(1200)
+ p_id=>wwv_flow_imp.id(__APPID__001200)
 ,p_plug_name=>'Items'
 ,p_region_template_options=>'#DEFAULT#'
 ,p_plug_display_sequence=>10
@@ -33,25 +33,25 @@ wwv_flow_imp_page.create_page_plug(
   'output_as', 'HTML')).to_clob
 );
 wwv_flow_imp_page.create_page_item(
- p_id=>wwv_flow_imp.id(1300)
+ p_id=>wwv_flow_imp.id(__APPID__001300)
 ,p_name=>'P1_ITEM_COUNT'
 ,p_item_sequence=>10
-,p_item_plug_id=>wwv_flow_imp.id(1200)
+,p_item_plug_id=>wwv_flow_imp.id(__APPID__001200)
 ,p_display_as=>'NATIVE_HIDDEN'
 ,p_attributes=>wwv_flow_t_plugin_attributes(wwv_flow_t_varchar2(
   'value_protected', 'Y')).to_clob
 );
 wwv_flow_imp_page.create_page_item(
- p_id=>wwv_flow_imp.id(1310)
+ p_id=>wwv_flow_imp.id(__APPID__001310)
 ,p_name=>'P1_NOTE_A'
 ,p_item_sequence=>20
-,p_item_plug_id=>wwv_flow_imp.id(1200)
+,p_item_plug_id=>wwv_flow_imp.id(__APPID__001200)
 ,p_display_as=>'NATIVE_HIDDEN'
 ,p_attributes=>wwv_flow_t_plugin_attributes(wwv_flow_t_varchar2(
   'value_protected', 'Y')).to_clob
 );
 wwv_flow_imp_page.create_page_process(
- p_id=>wwv_flow_imp.id(1400)
+ p_id=>wwv_flow_imp.id(__APPID__001400)
 ,p_process_sequence=>10
 ,p_process_point=>'BEFORE_HEADER'
 ,p_process_type=>'NATIVE_PLSQL'
@@ -60,7 +60,7 @@ wwv_flow_imp_page.create_page_process(
 ':P1_ITEM_COUNT := __LOGIC__.pkg_item.item_count;',
 ':P1_NOTE_A     := __LOGIC__.pkg_item.item_note(''A'');'))
 ,p_process_clob_language=>'PLSQL'
-,p_internal_uid=>1400
+,p_internal_uid=>__APPID__001400
 );
 wwv_flow_imp.component_end;
 end;

@@ -8,7 +8,7 @@ wwv_flow_imp.component_begin (
 ,p_release=>'24.2.1'
 ,p_default_workspace_id=>1000000000000001
 ,p_default_application_id=>__APPID__
-,p_default_id_offset=>__APPID__000000000000
+,p_default_id_offset=>0
 ,p_default_owner=>'__APP__'
 );
 wwv_imp_workspace.create_flow(
@@ -28,7 +28,7 @@ wwv_imp_workspace.create_flow(
 ,p_timestamp_tz_format=>'DS'
 ,p_direction_right_to_left=>'N'
 ,p_flow_image_prefix => nvl(wwv_flow_application_install.get_image_prefix,'')
-,p_authentication_id=>wwv_flow_imp.id(1100)
+,p_authentication_id=>wwv_flow_imp.id(__APPID__001100)
 ,p_application_tab_set=>1
 ,p_logo_type=>'T'
 ,p_logo_text=>'dbFlow Fixture Items'
