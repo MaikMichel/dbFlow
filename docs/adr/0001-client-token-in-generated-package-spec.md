@@ -13,3 +13,14 @@ Every REST mode request must present the client token, in OAuth mode and token-o
 
 - Rotating the token recreates `rest_compile_config`, which invalidates the state of `rest_compile` in pooled ORDS sessions. The first request per session after a rotation may fail with ORA-04068. The client does not retry automatically, and the docs tell the user to retry once.
 - The token is required in both modes, so `REST_CLIENT_TOKEN` is a mandatory secret on the client side (`apply.env` with mode 600, or an environment variable, which takes precedence), and dbFlux has to expose it.
+
+## Amendment: the hash is read dynamically, not referenced (#58)
+
+`rest_compile` does not reference `rest_compile_config` statically. It reads `c_client_token_hash` with dynamic PL/SQL (`execute immediate 'begin :h := rest_compile_config.c_client_token_hash; end;'`), so there is no compile-time dependency between the two. With a static reference, `rotate_client_token` recreates a spec that the running package depends on, and on Oracle 23ai Free 23.26.4 that ended the session with ORA-00600 [17285] instead of a usable error.
+
+This changes the third reason under **Config table instead of a package spec**: a missing or invalid `rest_compile_config` no longer makes `rest_compile` invalid. Requests are still denied: when the spec is missing, invalid, or its hash is not 64 hex characters, the token check fails and the request gets 401. A package spec is still preferred to a table for the other two reasons.
+
+Consequences:
+
+- The ORA-04068 after a rotation, described above, probably no longer happens, as `rest_compile` keeps no state that depends on the spec. The docs keep the retry-once note, because a client loses nothing by retrying.
+- A broken `rest_compile_config` shows up as 401 on every request, not as an invalid `rest_compile`. The readme's "Client token" section says how to recreate it (re-run the installer or `rotate_client_token`).

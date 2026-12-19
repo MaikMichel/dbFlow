@@ -23,6 +23,7 @@ bash tests/unit/harness_fixture.test.sh
 bash tests/unit/harness_deploy_log.test.sh
 bash tests/unit/flex_schemas.test.sh
 bash tests/unit/app_id_map_default.test.sh
+bash tests/unit/rest_client_contract.test.sh
 ```
 
 ## Docker test harness

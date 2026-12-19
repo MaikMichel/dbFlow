@@ -108,7 +108,7 @@ project="$(new_project REST)"
 env_file="${project}/apply.env"
 assert_line "new REST project: empty REST_PROXY" "${env_file}" "REST_PROXY="
 assert_line "new REST project: REST_CLIENT_TOKEN is a comment" "${env_file}" \
-  "# REST_CLIENT_TOKEN=  # set to the value printed by rest_compile_api_client.sql"
+  "# REST_CLIENT_TOKEN=  # set to the value printed once by the rest_compile install script (exec rest_compile.rotate_client_token for a new one)"
 
 project="$(mktemp -d "${WORK}/project.XXXXXX")"
 ln -s "${DBFLOW_DIR}" "${project}/.dbFlow"
@@ -206,7 +206,7 @@ project="$(new_project REST)"
 env_file="${project}/apply.env"
 run_setup "${project}" REST_CLIENT_TOKEN=env_token "${COMMON[@]}" "${REST[@]}" -- -a -w
 assert_line "client token from the environment is not written" "${env_file}" \
-  "# REST_CLIENT_TOKEN=  # set to the value printed by rest_compile_api_client.sql"
+  "# REST_CLIENT_TOKEN=  # set to the value printed once by the rest_compile install script (exec rest_compile.rotate_client_token for a new one)"
 assert_no_match "client token from the environment: no assignment" "${env_file}" "^REST_CLIENT_TOKEN="
 
 project="$(new_project REST)"

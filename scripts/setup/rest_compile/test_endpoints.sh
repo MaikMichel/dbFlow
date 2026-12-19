@@ -5,12 +5,15 @@
 # the installation: OAuth flow, privilege protection, header parameter
 # bindings, content-type discrimination (ZIP on success, JSON on error) and
 # the version/api_level contract. Intended as a post-install / post-upgrade
-# check after running install.sql.
+# check after running install.sql or install_no_oauth.sql.
 #
-# Required environment (as printed by rest_compile_api_client.sql):
+# Required environment (the apply.env lines the install script prints, see
+# "Install output" and "Client token" in readme.md):
 #   REST_SQL_URL          .../<workspace>/dbflow/deploy
-#   REST_CLIENT_TOKEN     SHA-256 token printed by rest_compile_api_client.sql
-#   REST_USES_OAUTH       TRUE (default) or FALSE
+#   REST_CLIENT_TOKEN     client token, printed once by the install script on the
+#                         first install (rest_compile.install_client_token) or by
+#                         exec rest_compile.rotate_client_token
+#   REST_USES_OAUTH       TRUE (default) or FALSE, case ignored: only FALSE turns OAuth off
 #
 # OAuth mode (REST_USES_OAUTH=TRUE, default):
 #   REST_OAUTH_TOKEN_URL  .../<workspace>/oauth/token
@@ -87,7 +90,8 @@ command -v zip >/dev/null 2>&1 && HAS_ZIP=1
 # exprest positive test can always run unless a different module is requested
 TEST_MODULE_NAME="${TEST_MODULE_NAME:-com.dbflow.deploy}"
 
-REST_USES_OAUTH="${REST_USES_OAUTH:-TRUE}"
+# one rule with apply.sh (rest_uses_oauth in lib.sh): only FALSE, in any case, turns OAuth off
+if rest_uses_oauth; then REST_USES_OAUTH="TRUE"; else REST_USES_OAUTH="FALSE"; fi
 
 if [[ -z "${REST_SQL_URL:-}" ]]; then
   echo "FATAL: REST_SQL_URL is not set — place an apply.env in your project root" >&2
@@ -325,26 +329,30 @@ info_version=$(jq -r '.version // empty' <<< "${info_response}" 2>/dev/null)
 info_api_level=$(jq -r '.api_level // 0' <<< "${info_response}" 2>/dev/null)
 info_error=$(jq -r '.error // empty' <<< "${info_response}" 2>/dev/null)
 
-if [[ "${info_success}" == "true" ]] && [[ "${info_version}" =~ ^1\. ]] && [[ "${info_api_level}" -ge 3 ]]; then
+# The minimum API level this suite (and dbFlow 4.0.0's apply.sh) needs; any
+# higher level is accepted (docs/adr/0005, "Client contract" in readme.md).
+MIN_API_LEVEL=4
+
+if [[ "${info_success}" == "true" ]] && [[ "${info_api_level}" =~ ^[0-9]+$ ]] && [[ "${info_api_level}" -ge ${MIN_API_LEVEL} ]]; then
   t_ok "GET compile reports version ${info_version}, api_level ${info_api_level}"
 elif [[ -n "${info_error}" ]]; then
-  t_fail "GET compile reports version and api_level >= 3" "${info_response}"
+  t_fail "GET compile reports version and api_level >= ${MIN_API_LEVEL}" "${info_response}"
   echo
   echo "FATAL: server rejected the request (${info_error})" >&2
   echo "       check REST_CLIENT_TOKEN and REST_USES_OAUTH / OAuth credentials" >&2
   exit 1
 else
-  t_fail "GET compile reports version and api_level >= 3" "${info_response}"
+  t_fail "GET compile reports version and api_level >= ${MIN_API_LEVEL}" "${info_response}"
   echo
-  echo "FATAL: server reports api_level ${info_api_level} — the installed rest_compile" >&2
-  echo "       package is older than 1.3.0 and does not accept hyphen request headers" >&2
-  echo "       (app-id, file-name, ...); re-run install.sql and try again" >&2
+  echo "FATAL: server reports api_level ${info_api_level}, this suite needs api_level ${MIN_API_LEVEL}" >&2
+  echo "       or higher; update the dbFlow submodule and re-run its install script" >&2
+  echo "       (install.sql or install_no_oauth.sql) and try again" >&2
   exit 1
 fi
 
 # --- client token protection ----------------------------------------------
 # In no-OAuth installations the x-dbflow-token check is the ONLY protection;
-# these tests fail loudly if g_client_token ever ends up NULL (open API).
+# these tests fail loudly if the token check is ever inactive (open API).
 
 if [[ -n "${REST_CLIENT_TOKEN:-}" ]]; then
   bearer_args=()

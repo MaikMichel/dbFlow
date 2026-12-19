@@ -88,26 +88,45 @@ create or replace package rest_compile is
                                 p_to_schema          in varchar2,
                                 p_application_id     in number);
 
-    -- Security token: SHA-256 hash of instance_url|schema|workspace, computed at
-    -- package initialisation. Every _rest endpoint validates the x-dbflow-token
-    -- request header against this value when it is not null.
-    g_client_token varchar2(64);
+    -- Client token (docs/adr/0001): a random secret, generated at install.
+    -- Only its SHA-256 hash is kept, as the constant c_client_token_hash of
+    -- the generated package spec rest_compile_config. Every _rest endpoint
+    -- compares the hash of the x-dbflow-token request header against it and
+    -- answers 401 when they differ, when the header is missing, and when
+    -- rest_compile_config is missing or invalid.
     function check_client_token return boolean;
+
+    -- Creates rest_compile_config with a new random client token and prints
+    -- the token once, as REST_CLIENT_TOKEN="..." (dbms_output). The old token
+    -- stops working. Call it from SQL only: over REST it raises an error.
+    procedure rotate_client_token;
+
+    -- Called by the installer: keeps an existing rest_compile_config and
+    -- prints a line that the token is unchanged, or else creates one and
+    -- prints the new token as REST_CLIENT_TOKEN="..." (dbms_output).
+    procedure install_client_token;
 
     -- Set the client token for the current request. Each ORDS handler binds the
     -- x-dbflow-token request header to a parameter and passes it here, because an
     -- undeclared custom header is not exposed via owa_util.get_cgi_env.
     procedure set_request_token(p_token in varchar2);
 
-    -- API versioning: api_level is increased whenever new endpoints are added
-    -- or the request contract changes. Clients (dbFlux/dbFlow) read it via
-    -- GET /compile and refuse to call endpoints the installed package does
-    -- not provide yet.
+    -- API level: the contract with clients, reported by GET /compile
+    -- (docs/adr/0005, "Client contract" in readme.md). It only ever goes up.
+    -- Each client (dbFlow's apply.sh, dbFlux) states the minimum it needs and
+    -- accepts any higher level; a breaking change raises that minimum.
     -- Level 3: header parameters are also accepted in hyphen form (app-id,
     -- file-name, ...) because proxies like Akamai or nginx drop request
     -- headers whose names contain underscores.
-    c_version   constant varchar2(20) := '1.3.1';
-    c_api_level constant pls_integer  := 3;
+    -- Level 4 (dbFlow 4.0.0, the minimum of dbFlow 4.0.0): the security fixes
+    -- of #51: the client token in both modes. Not yet implemented, comes
+    -- with #127: impapp without target_workspace / target_schema and the
+    -- value-only enable-warnings header.
+    -- c_version is informational: the dbFlow release that last changed
+    -- rest_compile. apply.sh compares it between the project's copy of the
+    -- install script and the submodule's.
+    c_version   constant varchar2(20) := '4.0.0';
+    c_api_level constant pls_integer  := 4;
 
     function get_version return varchar2;
     function get_api_level return number;
