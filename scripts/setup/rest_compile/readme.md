@@ -70,6 +70,7 @@ Both `install.sql` and `install_no_oauth.sql` end by printing the lines to put i
 
 - The ORDS alias is the schema's URL mapping pattern (`user_ords_schemas.pattern`), not the workspace name. The schema must be REST-enabled; otherwise the script ends with an error instead of printing URLs.
 - The instance URL comes from APEX (`apex_mail.get_instance_url`) when the script runs in SQL Workshop. Run from SQLcl or SQL*Plus there is no APEX instance, so the script prints the placeholder `https://<ords-host>/ords/` with a comment line: replace it with your ORDS base URL.
+- The OAuth client's support email is the APEX user when that is an email address. Run outside APEX, or when the APEX user is not an email address, the script builds `<user>@<workspace>.invalid` instead (lowercased, `_` in the workspace replaced by `-`), as ORDS requires an email address there.
 
 ## Testing the installation
 

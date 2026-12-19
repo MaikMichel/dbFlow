@@ -9,6 +9,7 @@ declare
   C_PLACEHOLDER   constant varchar2(100) := 'https://<ords-host>/ords/';
   l_instance_url  varchar2(4000);
   l_ords_alias    varchar2(200);
+  l_support_email varchar2(4000);
 begin
   -- ORDS serves the module and the token endpoint under the schema's URL mapping pattern (alias), not the workspace
   begin
@@ -24,6 +25,19 @@ begin
   -- outside APEX (SQLcl, SQL*Plus) there is no instance URL
   l_instance_url := apex_mail.get_instance_url;
 
+  select workspace
+    into l_workspace
+    from apex_workspaces
+   where rownum = 1;
+
+  -- APEX user in SQL Workshop, schema user outside APEX (SQLcl, SQL*Plus).
+  -- ORDS requires an email address: without an @ build one under the reserved TLD .invalid,
+  -- with - for _ in the domain, as ORDS rejects underscores there
+  l_support_email := coalesce(v('APP_USER'), user);
+  if instr(l_support_email, '@') = 0 then
+    l_support_email := lower(l_support_email) || '@' || replace(lower(l_workspace), '_', '-') || '.invalid';
+  end if;
+
   select count(*)
     into l_exists
     from user_ords_clients
@@ -34,7 +48,7 @@ begin
       p_name            => C_CLIENT_NAME,
       p_grant_type      => 'client_credentials',      
       p_description     => 'Internal API client to use with dbFlow',
-      p_support_email   => v('APP_USER'),        
+      p_support_email   => l_support_email,
       p_privilege_names => 'DBFLOW_REST_COMPILE_API_PRIV'
     );
 
@@ -50,11 +64,6 @@ begin
     into l_client_row
     from user_ords_clients 
    where name = C_CLIENT_NAME; 
-
-  select workspace 
-    into l_workspace
-    from APEX_WORKSPACES 
-   where rownum = 1; 
 
   l_basic_plain := l_client_row.client_id || ':' || l_client_row.client_secret;
   l_basic_b64 := utl_raw.cast_to_varchar2(
