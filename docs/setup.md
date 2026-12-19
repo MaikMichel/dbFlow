@@ -251,6 +251,25 @@ Stored passwords (`DB_APP_PWD`, `DB_ADMIN_PWD`) are kept too, as their line in t
 
 Variables you added to `apply.env` yourself, for example the ones `VAR_LIST` hands to the hooks, are kept too. They are copied exactly as they are in the file (`NAME=value`, `export NAME=value`, one-line arrays, with their trailing comment), under `# Kept from the previous apply.env` at the end, even when the environment holds another value. Your own comment lines are not kept. An `apply.env` that holds anything but assignments and comments (see [Env files hold only assignments](#env-files-hold-only-assignments)) stops `setup.sh --apply` before it writes anything.
 
+### REST targets: the rest_compile install script
+
+With `CONN_MODE=REST` there is no `setup.sh --install`. The target needs the rest_compile package and its ORDS module instead, installed by hand (e.g. SQL Workshop > SQL Scripts > Upload), with the script of the project's mode:
+
+| `REST_USES_OAUTH` | Script |
+|-------------------|--------|
+| `TRUE` (default) | `db/_setup/rest_compile/install.sql` |
+| `FALSE` | `db/_setup/rest_compile/install_no_oauth.sql` |
+
+`setup.sh --generate` copies only that script, plus `readme.md`, from `.dbFlow/scripts/setup/rest_compile/` to `db/_setup/rest_compile/`, because the upload dialog does not show the hidden `.dbFlow/` folder. The readme describes the installation and the client contract.
+
+After updating the dbFlow submodule, or after changing `REST_USES_OAUTH`, refresh that copy:
+
+```bash
+$ .dbFlow/setup.sh --refresh-rest-setup
+```
+
+It rewrites `db/_setup/rest_compile/` from the submodule for the mode in `REST_USES_OAUTH` (from `apply.env`, or the environment, which wins) and removes the other mode's script. Commit the refreshed files and run the script again on each target to upgrade rest_compile. `apply.sh` warns, naming this command, when the copy is out of date (its `c_version` differs from the submodule's) or is the other mode's script; it never changes the copy itself. A target whose rest_compile reports an `api_level` below 4 stops every REST deployment, see [REST mode: API level check](deployment.md#rest-mode-api-level-check).
+
 ### Install Project
 
 > When you fullfilled the steps in the previous section, you are ready to install the project with dependencies into your database

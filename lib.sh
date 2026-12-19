@@ -826,8 +826,99 @@ function rest_curl() {
   curl "${proxy_args[@]}" "${browser_args[@]}" "$@"
 }
 
+# The minimum API level of rest_compile this dbFlow needs; any higher level
+# is accepted (docs/adr/0005, "Client contract" in
+# scripts/setup/rest_compile/readme.md). It covers every REST call.
+REST_API_LEVEL_MIN=4
+
+# The rest_compile install script for the project's mode: install.sql with
+# OAuth (REST_USES_OAUTH=TRUE, the default), install_no_oauth.sql without.
+# $1: the REST_USES_OAUTH value to use (default: REST_USES_OAUTH)
+function rest_compile_install_script() {
+  local uses_oauth="${1:-${REST_USES_OAUTH:-TRUE}}"
+  if [[ "$(echo "${uses_oauth}" | tr '[:lower:]' '[:upper:]')" != "FALSE" ]]; then
+    echo "install.sql"
+  else
+    echo "install_no_oauth.sql"
+  fi
+}
+
+# Prints the api_level of a GET compile answer, 0 when it has none (an
+# installation older than 1.1.0) or is no JSON.
+function rest_api_level_of() {
+  local json_response="$1"
+  local level=""
+
+  if command -v jq >/dev/null 2>&1; then
+    level=$(jq -r '.api_level // 0' <<< "${json_response}" 2>/dev/null) || level=""
+  else
+    level=$(echo "${json_response}" | tr -d '\r\n' | sed -n 's/.*"api_level"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p')
+  fi
+
+  [[ "${level}" =~ ^[0-9]+$ ]] || level=0
+  echo "${level}"
+}
+
+# Asks GET compile (the health check) with the given curl arguments
+# (credentials) and stops the run (exit 2) when the server rejects the
+# credentials (HTTP 401/403), reports an API level below
+# REST_API_LEVEL_MIN, or answers anything else but success:true.
+function check_rest_compile_info() {
+  local rest_output http_code curl_rc
+  local install_script
+  install_script="db/_setup/rest_compile/$(rest_compile_install_script)"
+
+  rest_output=$(rest_curl "$@" --write-out '\n%{http_code}' "${REST_SQL_URL}/compile")
+  curl_rc=$?
+  http_code="${rest_output##*$'\n'}"
+  if [[ "${http_code}" =~ ^[0-9][0-9][0-9]$ ]]; then
+    rest_output="${rest_output%$'\n'*}"
+  else
+    http_code=""
+  fi
+
+  if [[ ${curl_rc} -ne 0 ]]; then
+    echo_fatal "Error with REST connection to ${REST_SQL_URL} (curl exit code ${curl_rc})"
+    echo_error "${rest_output}"
+    exit 2
+  fi
+
+  if [[ "${http_code}" == "401" ]] || [[ "${http_code}" == "403" ]]; then
+    echo_fatal "REST server ${REST_SQL_URL} rejected the credentials (HTTP ${http_code})"
+    if [[ "${REST_USES_OAUTH:-TRUE}" == "TRUE" ]]; then
+      echo_error "Check REST_OAUTH_BASIC_B64 (the OAuth client), REST_OAUTH_TOKEN_URL and REST_CLIENT_TOKEN (x-dbflow-token) in apply.env or the environment"
+    else
+      echo_error "Check REST_CLIENT_TOKEN (x-dbflow-token) in apply.env or the environment, and REST_USES_OAUTH=FALSE matches the installation (install_no_oauth.sql)"
+    fi
+    [[ -z "${rest_output}" ]] || echo_error "${rest_output}"
+    exit 2
+  fi
+
+  if ! echo "${rest_output}" | grep -q '"success"[[:space:]]*:[[:space:]]*true'; then
+    echo_fatal "Error with REST connection to ${REST_SQL_URL}${http_code:+ (HTTP ${http_code})}"
+    echo_error "${rest_output}"
+    exit 2
+  fi
+
+  local api_level
+  api_level=$(rest_api_level_of "${rest_output}")
+  if [[ ${api_level} -lt ${REST_API_LEVEL_MIN} ]]; then
+    echo_fatal "rest_compile on ${REST_SQL_URL} reports api_level ${api_level}, this dbFlow needs api_level ${REST_API_LEVEL_MIN} or higher"
+    echo_error "Upgrade rest_compile: run ${install_script} again in the target schema (SQL Workshop)."
+    echo_error "Refresh that copy from the dbFlow submodule first with: .dbFlow/setup.sh --refresh-rest-setup"
+    exit 2
+  fi
+
+  timelog "REST connection to ${REST_SQL_URL} is working (rest_compile api_level ${api_level})" ${success}
+  REST_COMPILE_INFO_CHECKED="YES"
+}
+
+# set once GET compile answered with a sufficient API level: asked only once per run
+REST_COMPILE_INFO_CHECKED="NO"
+
 function check_connection() {
   if [[ "${CONN_MODE}" == "REST" ]] && [[ -n "${REST_SQL_URL}" ]]; then
+    [[ "${REST_COMPILE_INFO_CHECKED}" == "NO" ]] || return 0
     local -a rest_curl_args=( -sS -X GET )
 
     if [[ "${REST_USES_OAUTH:-TRUE}" == "TRUE" ]]; then
@@ -867,15 +958,7 @@ function check_connection() {
       rest_curl_args+=( --header "x-dbflow-token: ${REST_CLIENT_TOKEN}" )
     fi
 
-    rest_output=$(rest_curl "${rest_curl_args[@]}" "${REST_SQL_URL}/compile")
-
-    if echo "${rest_output}" | grep -q '"success"\s*:\s*true'; then
-      timelog "REST connection to ${REST_SQL_URL} is working" ${success}
-    else
-      echo_fatal "Error with REST connection to ${REST_SQL_URL}"
-      echo_error "${rest_output}"
-      exit 2
-    fi
+    check_rest_compile_info "${rest_curl_args[@]}"
   else
     local CONN_STR="$(get_connect_string "${1}")"
 

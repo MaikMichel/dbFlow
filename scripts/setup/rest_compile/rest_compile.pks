@@ -99,15 +99,21 @@ create or replace package rest_compile is
     -- undeclared custom header is not exposed via owa_util.get_cgi_env.
     procedure set_request_token(p_token in varchar2);
 
-    -- API versioning: api_level is increased whenever new endpoints are added
-    -- or the request contract changes. Clients (dbFlux/dbFlow) read it via
-    -- GET /compile and refuse to call endpoints the installed package does
-    -- not provide yet.
+    -- API level: the contract with clients, reported by GET /compile
+    -- (docs/adr/0005, "Client contract" in readme.md). It only ever goes up.
+    -- Each client (dbFlow's apply.sh, dbFlux) states the minimum it needs and
+    -- accepts any higher level; a breaking change raises that minimum.
     -- Level 3: header parameters are also accepted in hyphen form (app-id,
     -- file-name, ...) because proxies like Akamai or nginx drop request
     -- headers whose names contain underscores.
-    c_version   constant varchar2(20) := '1.3.1';
-    c_api_level constant pls_integer  := 3;
+    -- Level 4 (dbFlow 4.0.0, the minimum of dbFlow 4.0.0): the security fixes
+    -- of #51 (client token in both modes, impapp without target_workspace /
+    -- target_schema, value-only enable-warnings header).
+    -- c_version is informational: the dbFlow release that last changed
+    -- rest_compile. apply.sh compares it between the project's copy of the
+    -- install script and the submodule's.
+    c_version   constant varchar2(20) := '4.0.0';
+    c_api_level constant pls_integer  := 4;
 
     function get_version return varchar2;
     function get_api_level return number;

@@ -82,7 +82,7 @@ STUB
 chmod +x "${STUB_BIN}/sqlplus"
 
 # Stub curl for the rest_compile endpoints. GET /compile (connection check)
-# answers success:true. A POST to /compile logs "POST <file_name>" and
+# answers success:true with api_level 4, the minimum of apply.sh (#59). A POST to /compile logs "POST <file_name>" and
 # answers STUB_REST_RESPONSE when file_name matches STUB_REST_MATCH, else
 # success:true. It also answers STUB_REST_RESPONSE when the SQL in the
 # uploaded ZIP contains STUB_REST_CONTENT_MATCH (whitespace squeezed on both
@@ -100,7 +100,7 @@ for a in "$@"; do
 done
 url="${*: -1}"
 if [[ "${method}" == GET ]]; then
-  echo '{"success":true}'
+  echo '{"success":true,"version":"4.0.0","api_level":4}'
   exit 0
 fi
 echo "POST ${url##*/} ${file_name}" >> "${STUB_LOG}"

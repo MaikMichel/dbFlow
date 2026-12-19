@@ -11,6 +11,7 @@ function usage() {
   printf "  ${0} --install [--force]\n"
   printf "  ${0} --copyto <target-path>\n"
   printf "  ${0} --agents\n"
+  printf "  ${0} --refresh-rest-setup\n"
   echo
   printf "${BWHITE}Options${NC}\n"
   printf "  -h | --help                    - Show this screen\n"
@@ -31,6 +32,9 @@ function usage() {
   printf "     └─[ -w | --wizard ]         - do NOT start with a wizard questionare, import from env\n"
   printf "\n"
   printf "  --agents                       - create or refresh the dbFlow managed block in AGENTS.md\n"
+  printf "\n"
+  printf "  --refresh-rest-setup           - rewrite db/_setup/rest_compile/ from .dbFlow for the mode in REST_USES_OAUTH\n"
+  printf "                                   (install.sql or install_no_oauth.sql, plus readme.md)\n"
   printf "\n"
   printf "${PURPLE}Flex-Mode helpers${NC}\n"
   printf "  -s | --add_schema <schema-name>    - add schema folder to apex, db, rest and _setup incl. install-file\n"  printf "\n"
@@ -201,7 +205,7 @@ function show_generate_summary() {
       printf "To execute the installation just run: ${CYAN}\`.dbFlow/setup.sh --install\`${NC}\n"
     else
       printf "This project is configured with ${BWHITE}CONN_MODE=REST${NC}. ${CYAN}\`.dbFlow/setup.sh --install\`${NC} is not available for REST targets.\n"
-      printf "You need to install rest_compile package and REST services. Just upload and run the file db/_setup/rest_compile/install.sql on your workspace\n"
+      printf "You need to install rest_compile package and REST services. Just upload and run the file db/_setup/rest_compile/$(rest_compile_install_script) on your workspace\n"
     fi
   else
   printf "This was an environment only generation. This is meant for environments you are\n"
@@ -399,17 +403,47 @@ function ensure_rest_single_mode() {
   fi
 }
 
+# copy_rest_compile_setup_files [<REST_USES_OAUTH>]
+# Copies the rest_compile install script of the project's mode (install.sql
+# with OAuth, install_no_oauth.sql without) and the readme from the submodule
+# to db/_setup/rest_compile/, and removes the other mode's script. Users
+# upload that copy by hand in SQL Workshop, where .dbFlow/ is hidden
+# (docs/adr/0005).
 function copy_rest_compile_setup_files() {
   local target_dir="${targetpath}/rest_compile"
+  local source_dir=".dbFlow/scripts/setup/rest_compile"
+  local script other_script
+
+  script=$(rest_compile_install_script "${1:-}")
+  if [[ "${script}" == "install.sql" ]]; then other_script="install_no_oauth.sql"; else other_script="install.sql"; fi
 
   mkdir -p "${target_dir}"
-  cp ".dbFlow/scripts/setup/rest_compile/install.sql" "${target_dir}/install.sql"
-  cp ".dbFlow/scripts/setup/rest_compile/readme.md" "${target_dir}/readme.md"
+  cp "${source_dir}/${script}" "${target_dir}/${script}"
+  cp "${source_dir}/readme.md" "${target_dir}/readme.md"
+  rm -f "${target_dir}/${other_script}"
+}
+
+# setup.sh --refresh-rest-setup: rewrites db/_setup/rest_compile/ from the
+# submodule for the mode in REST_USES_OAUTH (apply.env or the environment),
+# so it also picks up a later change of mode.
+function refresh_rest_setup() {
+  if [[ ! -f ./build.env ]]; then
+    echo_error "No dbFlow project here (build.env is missing). Run .dbFlow/setup.sh --refresh-rest-setup in the project root"
+    exit 1
+  fi
+
+  copy_rest_compile_setup_files "${REST_USES_OAUTH:-TRUE}"
+  local script
+  script=$(rest_compile_install_script)
+  echo_success "Refreshed ${targetpath}/rest_compile/ from the dbFlow submodule: ${script} (rest_compile $(sed -n "s/^[[:space:]]*c_version[[:space:]]*constant[^']*'\([^']*\)'.*/\1/p" "${targetpath}/rest_compile/${script}" | head -n 1)) and readme.md"
+  print_rest_manual_prepare_hint
 }
 
 function print_rest_manual_prepare_hint() {
+  local script
+  script=$(rest_compile_install_script "${1:-}")
   printf "${BORANGE}REST target preparation required:${NC}\n"
-  printf "  Manually install ${CYAN}db/_setup/rest_compile/install.sql${NC} in the target system.\n"
+  printf "  Manually install ${CYAN}db/_setup/rest_compile/${script}${NC} in the target system.\n"
   printf "  Additional information can be found in ${CYAN}db/_setup/rest_compile/readme.md${NC}.\n"
 }
 
@@ -1272,7 +1306,7 @@ function generate() {
   write_apply "${effective_conn_mode}"
 
   if [[ ${effective_conn_mode} == "REST" ]]; then
-    copy_rest_compile_setup_files
+    copy_rest_compile_setup_files "${wiz_rest_uses_oauth:-TRUE}"
   fi
 
   # write gitignore
@@ -1536,10 +1570,11 @@ function check_params_and_run_command() {
   wizard_option="NO"
   apply_option="NO"
   agents_option="NO"
+  refresh_rest_option="NO"
   add_workspace_option="NO"
   add_schema_option="NO"
 
-  while getopts_long 'hg:p:s:ic:efwa help generate: add_workspace: add_schema: install copyto: envonly force wizard apply agents' OPTKEY "${@}"; do
+  while getopts_long 'hg:p:s:ic:efwa help generate: add_workspace: add_schema: install copyto: envonly force wizard apply agents refresh-rest-setup' OPTKEY "${@}"; do
       case ${OPTKEY} in
           'h'|'help')
               help_option="YES"
@@ -1577,6 +1612,9 @@ function check_params_and_run_command() {
               ;;
           'agents')
               agents_option="YES"
+              ;;
+          'refresh-rest-setup')
+              refresh_rest_option="YES"
               ;;
           '?')
               echo_error "INVALID OPTION -- ${OPTARG}" >&2
@@ -1655,6 +1693,11 @@ function check_params_and_run_command() {
 
   if [[ ${agents_option} == "YES" ]]; then
     manage_agents_file
+    exit 0
+  fi
+
+  if [[ ${refresh_rest_option} == "YES" ]]; then
+    refresh_rest_setup
     exit 0
   fi
 
