@@ -17,7 +17,7 @@ ARG SQLCL_VERSION
 
 LABEL org.opencontainers.image.title="dbFlow test runner" \
       org.opencontainers.image.source="https://github.com/MaikMichel/dbFlow" \
-      org.opencontainers.image.description="bash, git, curl, jq, zip, Oracle Instant Client (sqlplus) and SQLcl for the dbFlow tests. Oracle components under the Oracle Free Use Terms, see /licenses/." \
+      org.opencontainers.image.description="bash, git, curl, jq, rsync, zip, Oracle Instant Client (sqlplus) and SQLcl for the dbFlow tests. Oracle components under the Oracle Free Use Terms, see /licenses/." \
       org.opencontainers.image.licenses="https://www.oracle.com/downloads/licenses/oracle-free-license.html"
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -25,7 +25,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # hadolint ignore=DL3008
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      bash ca-certificates curl git jq zip unzip libaio1t64 \
+      bash ca-certificates curl git jq rsync zip unzip libaio1t64 \
  && rm -rf /var/lib/apt/lists/* \
  && ln -s "$(find /usr/lib -name 'libaio.so.1t64' | head -n 1)" /usr/lib/libaio.so.1
 
