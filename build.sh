@@ -317,7 +317,7 @@ function setup_env() {
   fi
 
   # folders for REST
-  rest_array=( access/roles access/privileges access/mapping modules )
+  rest_array=( "${REST_PATHES[@]}" )
 
   # get branch name
   { #try
