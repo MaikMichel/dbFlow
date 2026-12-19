@@ -1,5 +1,17 @@
 #!/usr/bin/env bash
-# echo "Your script args ($#) are: $@"
+# gentest.sh: path coverage for dbFlow (maintainer tool, see tests/README.md).
+#
+# Writes a file into every folder dbFlow scans in the given mode (SCAN_PATHES
+# of define_folders, in each schema folder of db/), with --hooks also into
+# each folder's pre and post hook folders, and into every rest/ folder. Each
+# file inserts its own path into the table DBFLOW_TEST of its schema. A global
+# pre hook creates that table, a global post hook per mode compares the files
+# called with the expected ones and raises ORA-20002 with the first difference,
+# so a file called twice, missing or out of order fails the deployment.
+#
+# Run it in the project root, then commit and build. The files of the other
+# mode are removed, so --init and --patch can follow each other on a branch.
+# APEX applications are left alone. No utPLSQL needed.
 
 # get required functions and vars
 source ./.dbFlow/lib.sh
@@ -9,9 +21,8 @@ if [[ -e ./build.env ]]; then
   source_build_env ./build.env
 fi
 
-
 usage() {
-  echo -e "${BWHITE}${0}${NC} - generate files to be build and applied for testing dbFLow"
+  echo -e "${BWHITE}${0}${NC} - generate files to be build and applied for testing dbFlow"
   echo ""
   echo -e "${BWHITE}Usage:${NC}"
   echo -e "  $0 --init"
@@ -19,7 +30,6 @@ usage() {
   echo ""
   echo -e "${BWHITE}Options:${NC}"
   echo -e "  -h | --help             - Show this screen"
-  echo -e "  -d | --debug            - Show additionaly output messages"
   echo -e "  -i | --init             - Flag to build all files relevant for an initial deployment "
   echo -e "  -p | --patch            - Flag to build only files relevant for an patch deployment "
   echo -e "                            This will apply on top of the initial created files"
@@ -31,17 +41,16 @@ usage() {
   echo -e "  $0 --patch"
   echo -e "  $0 --patch --hooks"
 
-
   exit 1
 }
 
 function check_params() {
-  debug="n" help="n" init="n" patch="n" hooks="n"
+  local h="" i="" p=""
+  hooks="n"
 
   while getopts_long 'dhipk debug help init patch hooks' OPTKEY "${@}"; do
       case ${OPTKEY} in
           'd'|'debug')
-              d=y
               ;;
           'h'|'help')
               h=y
@@ -71,216 +80,192 @@ function check_params() {
   done
 
   # help first
-  if [[ -n $h ]] && [[ $h == "y" ]]; then
+  if [[ ${h} == "y" ]]; then
     usage
   fi
 
-  # Rule 1: init or patch
-  if [[ -z $i ]] && [[ -z $p ]]; then
+  # init or patch, not both
+  if [[ -z ${i} ]] && [[ -z ${p} ]]; then
     echo_error "Missing build mode, init or patch using flags -i or -p"
     usage
   fi
 
-  if [[ $i == "y" ]] && [[ $p == "y" ]]; then
+  if [[ ${i} == "y" ]] && [[ ${p} == "y" ]]; then
     echo_error "Build mode can only be init or patch, not both"
     usage
   fi
 
-  # now check dependent params
-  if [[ $i == "y" ]]; then
+  if [[ ${i} == "y" ]]; then
     mode="init"
-  elif [[ $p == "y" ]]; then
+    unmode="patch"
+  else
     mode="patch"
+    unmode="init"
   fi
-
 }
 
+# test_file_base <path> : the base name of the generated file in a scan path.
+# In tables_ddl it must not match the one in tables: build.sh skips a table
+# file that has a tables_ddl file of the same name in a patch, and drops the
+# tables_ddl files of a new table file.
+function test_file_base() {
+  if [[ $1 == "tables/tables_ddl" || $1 == "tables/tables_ddl/"* ]]; then
+    echo "dbflow_test_ddl"
+  else
+    echo "dbflow_test"
+  fi
+}
 
+# write_test_file <dir> <base> <mainfolder> <schema> : writes <dir>/<mode>_<base>.sql,
+# which inserts its own path, removes the file of the other mode, and adds the
+# path to EXPECTED
+function write_test_file() {
+  local dir=$1 base=$2 mainfolder=$3 schema=$4
+  local file="${dir}/${mode}_${base}.sql"
 
-# MAINFOLDERS=( apex db reports rest .hooks )
-# SCHEMAS=()
+  mkdir -p "${dir}"
+  rm -f "${dir}/${unmode}_${base}.sql"
 
-# if [[ ${PROJECT_MODE} == "FLEX" ]]; then
-#   SCHEMAS=(${DBFOLDERS[@]})
-# else
-#   ALL_SCHEMAS=( ${DATA_SCHEMA} ${LOGIC_SCHEMA} ${APP_SCHEMA} )
-#   SCHEMAS=($(printf "%s\n" "${ALL_SCHEMAS[@]}" | sort -u))
+  # the commit is the last statement: dbFlow runs each REST file with a / after
+  # it, which runs the statement in the buffer again
+  {
+    echo "insert into dbflow_test (dft_mode, dft_mainfolder, dft_schema, dft_file) values ('${mode}', '${mainfolder}', '${schema}', '${file}');"
+    echo "commit;"
+  } > "${file}"
 
-#   # if length is equal than ALL_SCHEMAS, otherwise distinct
-#   if [[ ${#SCHEMAS[@]} == ${#ALL_SCHEMAS[@]} ]]; then
-#     SCHEMAS=(${ALL_SCHEMAS[@]})
-#   fi
-# fi
+  EXPECTED+=( "${file}" )
+}
 
-# folders for REST
-# rest_array=( access/roles access/privileges access/mapping modules )
+# write_pre_hook <schema> : the global pre hook that creates DBFLOW_TEST in
+# <schema>; it runs in both modes. Removes the files of older gentest versions.
+function write_pre_hook() {
+  local schema=$1
+  mkdir -p ".hooks/pre"
+  rm -f ".hooks/pre/init/test_${schema}.sql" ".hooks/pre/patch/test_${schema}.sql" ".hooks/post/utest_${schema}.sql"
+  cat ".dbFlow/scripts/test/tbl_dbflow_test.sql" > ".hooks/pre/dbflow_test_${schema}.sql"
+}
 
+# write_post_hook <schema> : the global post hook of this mode that compares
+# the files called in <schema> with EXPECTED and raises ORA-20002 with the first
+# difference
+function write_post_hook() {
+  local schema=$1
+  local file=".hooks/post/${mode}/dbflow_test_${schema}.sql"
+  local i
 
+  mkdir -p ".hooks/post/${mode}"
+  rm -f ".hooks/post/${unmode}/dbflow_test_${schema}.sql"
 
+  {
+    echo "-- generated by .dbFlow/gentest.sh --${mode}: the files dbFlow must call in ${schema}, in this order"
+    echo "declare"
+    echo "  type t_files is table of varchar2(2000);"
+    echo "  l_expected t_files := t_files("
+    for (( i = 0; i < ${#EXPECTED[@]}; i++ )); do
+      if [[ ${i} -eq 0 ]]; then
+        echo "      '${EXPECTED[${i}]}'"
+      else
+        echo "    , '${EXPECTED[${i}]}'"
+      fi
+    done
+    echo "  );"
+    cat <<'EOF'
+  l_called   t_files;
+begin
+  select dft_file
+    bulk collect into l_called
+    from dbflow_test
+   order by dft_id;
 
-# # all folders (init and patch)
+  for i in 1 .. greatest(l_expected.count, l_called.count) loop
+    if i > l_called.count then
+      raise_application_error(-20002, 'gentest: call ' || i || ' should be ' || l_expected(i) || ', but only ' || l_called.count || ' of ' || l_expected.count || ' files were called');
+    elsif i > l_expected.count then
+      raise_application_error(-20002, 'gentest: call ' || i || ' is ' || l_called(i) || ', but only ' || l_expected.count || ' files are expected');
+    elsif l_called(i) != l_expected(i) then
+      raise_application_error(-20002, 'gentest: call ' || i || ' should be ' || l_expected(i) || ', but is ' || l_called(i));
+    end if;
+  end loop;
 
-# all_folders=( .hooks/pre sequences tables indexes/primaries indexes/uniques indexes/defaults constraints/primaries constraints/foreigns constraints/checks constraints/uniques contexts policies sources/types sources/packages sources/functions sources/procedures views mviews sources/triggers jobs tests/packages dml/base .hooks/post )
-# init_folders=( ${all_folders[@]} )
-# init_folders+=( ddl/init dml/init )
+  dbms_output.put_line('gentest: all ' || l_expected.count || ' files called once, in order');
+end;
+/
+EOF
+  } > "${file}"
+}
 
-# patch_folders=( ${all_folders[@]} )
-# patch_folders+=( ddl/patch/pre dml/patch/pre ddl/patch/post dml/patch/post )
+# rest_folders <schema> : the rest/ folders whose REST files dbFlow installs in
+# <schema>: rest itself outside FLEX (in APP_SCHEMA), rest/<schema> in FLEX
+function rest_folders() {
+  local schema=$1
+  if [[ ${PROJECT_MODE} == "FLEX" ]]; then
+    [[ ! -d "rest/${schema}" ]] || echo "rest/${schema}"
+  elif [[ -d rest ]] && [[ ${schema} == "${APP_SCHEMA}" ]]; then
+    echo "rest"
+  fi
+}
 
-
-# was ist zu tun
-#
-# - in jedes bekannte Verzeichnis eine Datei erzeugen, die einen Eintrag in einer
-#   Testtabelle anlegt.
-# - Testtabelle im PreHook anlegen,vorher löschen, wenn vorhanden
-# - im PostHook einen Test ausführne, der die Anzahl und Reihenfolge der Einträgen
-#   überprüft
-# - aufteilen des Tests in init und patch
-# - "install" apex und rest
-
-
-
+# check_rest_schemas : in FLEX, every rest/<schema> needs a schema folder in
+# db/, whose global pre hook creates DBFLOW_TEST in that schema
+function check_rest_schemas() {
+  local d s found
+  [[ ${PROJECT_MODE} == "FLEX" && -d rest ]] || return 0
+  for d in $(find rest -maxdepth 1 -mindepth 1 -type d | sort -f); do
+    found="n"
+    for s in "${DBSCHEMAS[@]}"; do
+      [[ $(basename "${d}") != "${s}" ]] || found="y"
+    done
+    if [[ ${found} == "n" ]]; then
+      echo_error "${d}: there is no schema folder db/[<nn>_]$(basename "${d}"), so gentest.sh cannot check its REST files"
+      exit 1
+    fi
+  done
+}
 
 function gen_scripts() {
-  local unmode="init"
-  if [[ ${mode} == "init" ]]; then
-    unmode="patch"
-  fi
+  local folder schema path restdir restpath dir
 
+  check_rest_schemas
 
-  # loop through schemas and all possible folder and write inserts
-  # to the new table
-  for schema in "${DBSCHEMAS[@]}"
+  # one schema per folder of db/; FLEX folders may have a number prefix
+  for folder in "${DBFOLDERS[@]}"
   do
-    echo "processing Schema: ${schema}"
-    CNT_IDX_INIT=0
-    DBUNION=()
+    schema=$(get_schema_from_folder_name "${folder}")
+    echo "processing folder: db/${folder} (schema ${schema})"
+    EXPECTED=()
 
-    # remove unmode file if exists to keep consistent
-    [[ ! -f ".hooks/pre/${unmode}/test_${schema}.sql" ]] || rm ".hooks/pre/${unmode}/test_${schema}.sql"
+    write_pre_hook "${schema}"
 
-    # one hook file per schema
-    [[ -d ".hooks/pre/${mode}" ]] || mkdir -p ".hooks/pre/${mode}"
-    cat ".dbFlow/scripts/test/tbl_dbflow_test.sql" > ".hooks/pre/${mode}/test_${schema}.sql"
-
-    # check every path in given order
+    # every path in the order dbFlow scans it
     for path in "${SCAN_PATHES[@]}"
     do
-      echo "processing Folder: ${path}"
-
-      # when hook option is enabled, do the same inside hooks
+      # pre folder hooks (something like db/<folder>/.hooks/pre/tables)
       if [[ ${hooks} == "y" ]] && [[ ${path} != ".hooks/"* ]]; then
-        # pre folder-hooks (something like db/schema/.hooks/pre/tables)
-        targetfolder="db/${schema}/.hooks/pre/${path}"
-        # create targetfolder if not exists
-        [[ -d ${targetfolder} ]] || mkdir -p "${targetfolder}"
-
-        # remove init file if exists to keep consistent
-        [[ ! -f "${targetfolder}/${unmode}_dbflow_test.sql" ]] || rm "${targetfolder}/${unmode}_dbflow_test.sql"
-
-        echo "insert into dbflow_test(dft_mainfolder, dft_mode, dft_schema, dft_file) values ('db', '${mode}', '${schema}', '${targetfolder}/${mode}_dbflow_test.sql');" > "${targetfolder}/${mode}_dbflow_test.sql"
-
-        ((CNT_IDX_INIT=CNT_IDX_INIT+1))
-
-        # if [[ ${path} == "tables" ]] && [[ ${mode} == "patch" ]]; then
-        #   echo "skipping tables"
-        # else
-          DBUNION+=( "${targetfolder}/${mode}_dbflow_test.sql" )
-        # fi
+        write_test_file "db/${folder}/.hooks/pre/${path}" "$(test_file_base "${path}")" db "${schema}"
       fi
 
-      targetfolder="db/${schema}/${path}"
+      write_test_file "db/${folder}/${path}" "$(test_file_base "${path}")" db "${schema}"
 
-      # create targetfolder if not exists
-      [[ -d ${targetfolder} ]] || mkdir -p "${targetfolder}"
-
-      # remove init file if exists to keep consistent
-      [[ ! -f "${targetfolder}/${unmode}_dbflow_test.sql" ]] || rm "${targetfolder}/${unmode}_dbflow_test.sql"
-
-      echo "insert into dbflow_test(dft_mainfolder, dft_mode, dft_schema, dft_file) values ('db', '${mode}', '${schema}', '${targetfolder}/${mode}_dbflow_test.sql');" > "${targetfolder}/${mode}_dbflow_test.sql"
-
-      ((CNT_IDX_INIT=CNT_IDX_INIT+1))
-
-      if [[ ${path} == "tables" ]] && [[ ${mode} == "patch" ]]; then
-        echo "skipping tables"
-      else
-        DBUNION+=( "${targetfolder}/${mode}_dbflow_test.sql" )
-      fi
-
-
-      # when hook option is enabled, do the same inside hooks
+      # post folder hooks (something like db/<folder>/.hooks/post/tables)
       if [[ ${hooks} == "y" ]] && [[ ${path} != ".hooks/"* ]]; then
-        # post folder-hooks (something like db/schema/.hooks/post/tables)
-        targetfolder="db/${schema}/.hooks/post/${path}"
-        # create targetfolder if not exists
-        [[ -d ${targetfolder} ]] || mkdir -p "${targetfolder}"
-
-        # remove init file if exists to keep consistent
-        [[ ! -f "${targetfolder}/${unmode}_dbflow_test.sql" ]] || rm "${targetfolder}/${unmode}_dbflow_test.sql"
-
-        echo "insert into dbflow_test(dft_mainfolder, dft_mode, dft_schema, dft_file) values ('db', '${mode}', '${schema}', '${targetfolder}/${mode}_dbflow_test.sql');" > "${targetfolder}/${mode}_dbflow_test.sql"
-
-        ((CNT_IDX_INIT=CNT_IDX_INIT+1))
-
-        # if [[ ${path} == "tables" ]] && [[ ${mode} == "patch" ]]; then
-        #   echo "skipping tables"
-        # else
-          DBUNION+=( "${targetfolder}/${mode}_dbflow_test.sql" )
-        # fi
+        write_test_file "db/${folder}/.hooks/post/${path}" "$(test_file_base "${path}")" db "${schema}"
       fi
-
-
     done
 
-    # loop through applications
-    if [[ -d "apex" ]]; then
-
-
-      depth=1
-      this_app_schema=""
-      if [[ ${PROJECT_MODE} == "FLEX" ]]; then
-        depth=2
-        this_app_schema=${schema}
-      fi
-
-      # only when MULTI and APP_SCHEMA, FLEX or SINGLE
-      if [[ ${PROJECT_MODE} != "MULTI" ]] || [[ ${schema} == ${APP_SCHEMA} ]]; then
-        items=()
-        IFS=$'\n' read -r -d '' -a items < <( find "apex/${this_app_schema}" -maxdepth "${depth}" -mindepth "${depth}" -type d && printf '\0' )
-
-        for dirname in "${items[@]}"
-        do
-          echo "processing APEX App: ${dirname}"
-          echo "insert into dbflow_test(dft_mainfolder, dft_mode, dft_schema, dft_file) values ('apex', '${mode}', '???', '${dirname}/install.sql');" > "${dirname}/install.sql"
-          DBUNION+=( "${dirname}/install.sql" )
-        done
-      fi
-
-      echo
-    fi
-
-
-    # gen test package
-    last_elem=${DBUNION[${#DBUNION[@]}-1]}
-
-    # copy first to target file
-    cat ".dbFlow/scripts/test/pck_test_dbflow_01.sql" > ".hooks/post/utest_${schema}.sql"
-
-    # now build the cursor
-    for file in "${DBUNION[@]}"
+    # REST is installed after all schema folders, in the order of rest_array
+    # in build.sh; a module is a folder in modules/
+    for restdir in $(rest_folders "${schema}")
     do
-      if [[ ${last_elem} == "${file}" ]]; then
-        echo "      select '${file}' dft_file from dual; " >> ".hooks/post/utest_${schema}.sql"
-      else
-        echo "      select '${file}' dft_file from dual union all " >> ".hooks/post/utest_${schema}.sql"
-      fi
+      echo "processing REST folder: ${restdir}"
+      for restpath in access/roles access/privileges access/mapping modules
+      do
+        dir="${restdir}/${restpath}"
+        [[ ${restpath} != "modules" ]] || dir="${dir}/dbflow_test"
+        write_test_file "${dir}" dbflow_test rest "${schema}"
+      done
     done
 
-    # copy second to target file
-    cat ".dbFlow/scripts/test/pck_test_dbflow_02.sql" >> ".hooks/post/utest_${schema}.sql"
-
-    echo "exec ut.run('test_dbflow.check_scripts_${mode}', a_color_console => true);" >> ".hooks/post/utest_${schema}.sql"
-    echo " -- drop package test_dbflow;" >> ".hooks/post/utest_${schema}.sql"
+    write_post_hook "${schema}"
   done
 }
 
@@ -288,20 +273,14 @@ function gen_scripts() {
 # validate params
 check_params "$@"
 
-# get branch name
-{ #try
-  branch=$(git branch --show-current)
-} || { # catch
-  branch="develop"
-}
+# the schema folders below db/
+define_folders_and_schemas
+
+# the branch, as build.sh gets it: it scans the folders of this branch
+branch=$(git branch --show-current)
 
 # set all folder names which has to be parsed for files to deploy in array SCAN_PATHES
 define_folders "${mode}" "${branch}"
 
-echo "mode: $mode"
-if [[ ${mode} == "init" || ${mode} == "patch" ]]; then
-  gen_scripts
-else
-  echo_error "unknown mode"
-fi
-
+echo "mode: ${mode}"
+gen_scripts

@@ -23,6 +23,7 @@ bash tests/unit/harness_fixture.test.sh
 bash tests/unit/harness_deploy_log.test.sh
 bash tests/unit/flex_schemas.test.sh
 bash tests/unit/app_id_map_default.test.sh
+bash tests/unit/gentest.test.sh
 ```
 
 ## Docker test harness
@@ -56,9 +57,29 @@ alone takes about 2.5 GB. The DB needs about a minute to become healthy.
 | `lib/case.sh` | the steps of one case, run in the runner |
 | `lib/common.sh` | `case_value` and `log`, shared by `run.sh` and `lib/case.sh` |
 | `lib/assert.sh` | the pass rule |
-| `lib/fixture.sh` | the fixture renderer: maps the tokens of a fixture version to the case's mode layout and makes it the project's `db/`, `apex/`, `rest/` (the fixture convention is in its header) |
+| `lib/fixture.sh` | the fixture renderer: maps the tokens of a fixture version to the case's mode layout and makes it the project's `db/`, `apex/`, `rest/` (the fixture convention is in its header); `fixture_gentest` adds the path coverage of `gentest.sh` (below) |
 | `lib/deploy_log.sh` | checks on an apply log: the file that raised an error, and the facts of a `patch_log.expect` |
 | `fixtures/v1`, `fixtures/v2` | the fixture versions (GLOSSARY.md: Fixture), each with its `checks.sql`; v2 also with the `patch_log.expect` of the patch v1 -> v2 |
+
+**Path coverage (`gentest.sh`)**: before each fixture snapshot is committed,
+the harness runs `.dbFlow/gentest.sh --init --hooks` into v1 and
+`--patch --hooks` into v2 (`fixture_gentest`). `gentest.sh` (at the repo
+root, also usable by hand in any project) writes a file into every folder
+`define_folders` scans in that mode, in each schema folder of `db/` (FLEX
+folders with their number prefix), into each folder's pre and post hook
+folders, and into `rest/` (`access/roles`, `access/privileges`,
+`access/mapping`, `modules`). Each file inserts its own path into the table
+`DBFLOW_TEST` of its schema, which the global pre hook
+`.hooks/pre/dbflow_test_<schema>.sql` creates. The global post hook
+`.hooks/post/<mode>/dbflow_test_<schema>.sql` compares the files called with
+the expected ones in order and raises ORA-20002 with the first difference, so a
+folder that is not scanned, a file called twice or out of order fails the
+deployment. It needs no utPLSQL and leaves the APEX apps alone; the files of
+the other mode are removed. In `tables_ddl` the file is named
+`<mode>_dbflow_test_ddl.sql`, so that it does not decide whether the
+`tables` file is skipped in a patch. `tests/unit/gentest.test.sh` builds the
+fixture with it for SINGLE, MULTI and FLEX and checks that `build.sh` calls
+exactly the expected files.
 
 Steps of every test case:
 

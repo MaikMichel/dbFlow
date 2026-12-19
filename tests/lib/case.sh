@@ -17,6 +17,10 @@
 #      fail with ORA-00955, raised by tables/t_item.sql (docs/adr/0004)
 #   5. apply.sh --init with CLEAR_SCHEMA_ON_INIT=YES must succeed
 #   6. (RELEASE=YES only) release.sh develop -> master
+# Before it is committed, each fixture snapshot gets gentest.sh's path coverage
+# (--init --hooks for v1, --patch --hooks for v2, tests/lib/fixture.sh), whose
+# global post hook fails a deployment that does not call every generated file
+# once, in order.
 # The fixture version's checks.sql runs after every deployment that must
 # succeed, as the app schema (run_checks). The patch's apply log must show the
 # facts of the fixture's patch_log.expect (tests/lib/deploy_log.sh).
@@ -156,9 +160,14 @@ run_checks() {
     "${CASE_DATA}" "${CASE_LOGIC}" "${CASE_APP}" "${CASE_APP_ID}" "${CASE_WORKSPACE}" < /dev/null
 }
 
-# render_fixture <version> : the fixture version as the project's snapshot, committed
+# render_fixture <version> : the fixture version as the project's snapshot,
+# with gentest.sh's path coverage (v1: --init --hooks, later: --patch --hooks),
+# committed; the coverage's post hook fails the deployment with ORA-20002 when
+# a scanned folder or hook is not called once, in order
 render_fixture() {
   fixture_render "$1" "${CASE_FILE}" "${PROJECT_DIR}" || return 1
+  echo "--- gentest.sh into fixture $1"
+  fixture_gentest "$1" "${CASE_FILE}" "${PROJECT_DIR}" || return 1
   commit_all "fixture $1"
 }
 
