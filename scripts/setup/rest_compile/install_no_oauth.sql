@@ -1,6 +1,6 @@
 -- Auto-generated install script
 -- Source definition: install_no_oauth.def
--- Generated at: 2026-12-18 18:12:33 +0100
+-- Generated at: 2026-12-19 15:46:55 +0100
 
 set define off
 
@@ -118,11 +118,23 @@ create or replace package rest_compile is
                                 p_to_schema          in varchar2,
                                 p_application_id     in number);
 
-    -- Security token: SHA-256 hash of instance_url|schema|workspace, computed at
-    -- package initialisation. Every _rest endpoint validates the x-dbflow-token
-    -- request header against this value when it is not null.
-    g_client_token varchar2(64);
+    -- Client token (docs/adr/0001): a random secret, generated at install.
+    -- Only its SHA-256 hash is kept, as the constant c_client_token_hash of
+    -- the generated package spec rest_compile_config. Every _rest endpoint
+    -- compares the hash of the x-dbflow-token request header against it and
+    -- answers 401 when they differ, when the header is missing, and when
+    -- rest_compile_config is missing or invalid.
     function check_client_token return boolean;
+
+    -- Creates rest_compile_config with a new random client token and prints
+    -- the token once, as REST_CLIENT_TOKEN="..." (dbms_output). The old token
+    -- stops working. Call it from SQL only: over REST it raises an error.
+    procedure rotate_client_token;
+
+    -- Called by the installer: keeps an existing rest_compile_config and
+    -- prints a line that the token is unchanged, or else creates one and
+    -- prints the new token as REST_CLIENT_TOKEN="..." (dbms_output).
+    procedure install_client_token;
 
     -- Set the client token for the current request. Each ORDS handler binds the
     -- x-dbflow-token request header to a parameter and passes it here, because an
@@ -190,6 +202,9 @@ create or replace package body rest_compile is
     -- client security token of the current request, set by each ORDS handler
     -- from the bound x-dbflow-token header (see set_request_token)
     g_request_token varchar2(64);
+    -- true once an ORDS handler has called set_request_token in this session:
+    -- rotate_client_token and install_client_token refuse to run then
+    g_rest_request  boolean := false;
 
     -- state for the schema DDL export helpers (see export_schema_rest)
     c_exp_crlf          constant varchar2(10) := chr(13)||chr(10);
@@ -222,24 +237,103 @@ create or replace package body rest_compile is
 
     procedure set_request_token(p_token in varchar2) is
     begin
+        g_rest_request  := true;
         g_request_token := lower(trim(p_token));
     end set_request_token;
 
-    function check_client_token return boolean is
-        l_token varchar2(64);
+    function sha256_hex(p_text in varchar2) return varchar2 is
+        l_hash varchar2(64);
     begin
-        if g_client_token is not null then
-            l_token := g_request_token;
-            if l_token is null or l_token <> g_client_token then
-                owa_util.status_line(401, 'Unauthorized', false);
-                owa_util.mime_header('application/json', false);
-                owa_util.http_header_close;
-                sys.htp.p('{"success":false,"error":"Unauthorized","message":"Invalid or missing x-dbflow-token header"}');
-                return false;
-            end if;
+        select lower(rawtohex(standard_hash(p_text, 'SHA256')))
+          into l_hash
+          from dual;
+        return l_hash;
+    end sha256_hex;
+
+    /*
+    * Hash of the client token, from the generated spec rest_compile_config;
+    * null when it is missing or invalid.
+    *
+    * Read dynamically: a static reference would make rest_compile depend on
+    * rest_compile_config, and recreating a spec that the running package
+    * depends on (rotate_client_token) ends the session with ORA-00600.
+    */
+    function client_token_hash return varchar2 is
+        l_hash varchar2(64);
+    begin
+        execute immediate 'begin :h := rest_compile_config.c_client_token_hash; end;'
+            using out l_hash;
+        if regexp_like(l_hash, '^[0-9a-f]{64}$') then
+            return l_hash;
+        end if;
+        return null;
+    exception
+        when others then
+            return null;
+    end client_token_hash;
+
+    function check_client_token return boolean is
+        l_hash varchar2(64) := client_token_hash;
+    begin
+        if l_hash is null or g_request_token is null or sha256_hex(g_request_token) <> l_hash then
+            owa_util.status_line(401, 'Unauthorized', false);
+            owa_util.mime_header('application/json', false);
+            owa_util.http_header_close;
+            sys.htp.p('{"success":false,"error":"Unauthorized","message":"Invalid or missing x-dbflow-token header"}');
+            return false;
         end if;
         return true;
     end check_client_token;
+
+    /*
+    * Generate a random client token, (re)create rest_compile_config with its
+    * hash and return the plain token. DBMS_CRYPTO is not granted to workspace
+    * schemas on hosted APEX, so the token is a hash over several sys_guid()
+    * values, dbms_random and the fractional systimestamp (docs/adr/0001).
+    */
+    function create_client_token return varchar2 is
+        l_token varchar2(64);
+    begin
+        select lower(rawtohex(standard_hash(
+                   sys_guid() || sys_guid() || dbms_random.string('X', 32) ||
+                   to_char(systimestamp, 'FF9') || sys_guid() || dbms_random.value,
+                   'SHA256')))
+          into l_token
+          from dual;
+
+        execute immediate
+               'create or replace package rest_compile_config is' || chr(10)
+            || '    -- Generated by rest_compile (install / rotate_client_token), do not edit.' || chr(10)
+            || '    -- SHA-256 hash of the client token, see docs/adr/0001.' || chr(10)
+            || '    c_client_token_hash constant varchar2(64) := ''' || sha256_hex(l_token) || ''';' || chr(10)
+            || 'end rest_compile_config;';
+
+        return l_token;
+    end create_client_token;
+
+    procedure rotate_client_token is
+        l_token varchar2(64);
+    begin
+        if g_rest_request then
+            raise_application_error(-20010, 'rotate_client_token can only be called from SQL, not over REST');
+        end if;
+        l_token := create_client_token;
+        dbms_output.put_line('# new client token: put it into apply.env, the old token no longer works');
+        dbms_output.put_line('REST_CLIENT_TOKEN="' || l_token || '"');
+    end rotate_client_token;
+
+    procedure install_client_token is
+    begin
+        if g_rest_request then
+            raise_application_error(-20010, 'install_client_token can only be called from SQL, not over REST');
+        end if;
+        if client_token_hash is not null then
+            dbms_output.put_line('# REST_CLIENT_TOKEN unchanged: keep the value from your apply.env'
+                || ' (for a new one run: exec rest_compile.rotate_client_token)');
+        else
+            dbms_output.put_line('REST_CLIENT_TOKEN="' || create_client_token || '"');
+        end if;
+    end install_client_token;
 
     /*
     * Append one line to the in-memory log buffer.
@@ -3085,25 +3179,6 @@ create or replace package body rest_compile is
             emit_json_error_response;
     end export_rest_module_rest;
 
-begin
-    -- Compute the security token once at package load time.
-    -- The same formula is used in rest_compile_api_client.sql to generate the
-    -- REST_CLIENT_TOKEN value that callers must send in the x-dbflow-token header.
-    begin
-        select lower(rawtohex(
-                   standard_hash(
-                       sys_context('USERENV', 'CURRENT_USER') ||
-                       '|' ||
-                       (select workspace from apex_workspaces where rownum = 1),
-                       'SHA256'
-                   )
-               ))
-          into g_client_token
-          from dual;
-    exception
-        when others then
-            g_client_token := null;
-    end;
 end;
 /
 
@@ -4036,13 +4111,12 @@ prompt >> Executing rest_compile_api_token_only.sql
 -- rest_compile_api_token_only.sql
 -- Run this instead of rest_compile_api_client.sql when you do NOT want OAuth.
 -- No role, no privilege, no OAuth client is created.
--- Copy the printed REST_CLIENT_TOKEN value into apply.env and set REST_USES_OAUTH=FALSE.
+-- Copy the printed lines into apply.env. REST_CLIENT_TOKEN is printed only on the
+-- first install; a re-run keeps the token (rest_compile.rotate_client_token makes a new one).
 -- To remove an existing ORDS privilege that would otherwise block requests, run
 -- disable_oauth_protection.sql beforehand.
 declare
   C_PLACEHOLDER  constant varchar2(100) := 'https://<ords-host>/ords/';
-  l_workspace    varchar2(200);
-  l_client_token varchar2(64);
   l_instance_url varchar2(4000);
   l_ords_alias   varchar2(200);
 begin
@@ -4060,29 +4134,14 @@ begin
   -- outside APEX (SQLcl, SQL*Plus) there is no instance URL
   l_instance_url := apex_mail.get_instance_url;
 
-  select workspace
-    into l_workspace
-    from apex_workspaces
-   where rownum = 1;
-
-  select lower(rawtohex(
-             standard_hash(
-                 sys_context('USERENV', 'CURRENT_USER') ||
-                 '|' ||
-                 l_workspace,
-                 'SHA256'
-             )
-         ))
-    into l_client_token
-    from dual;
-
   dbms_output.put_line('# put the following lines into apply.env and modify URL if needed');
   if l_instance_url is null then
     l_instance_url := C_PLACEHOLDER;
     dbms_output.put_line('# instance URL could not be found outside APEX: replace '||C_PLACEHOLDER||' with your ORDS base URL');
   end if;
   dbms_output.put_line('REST_SQL_URL="'||l_instance_url||l_ords_alias||'/dbflow/deploy"');
-  dbms_output.put_line('REST_CLIENT_TOKEN="'||l_client_token||'"');
+  -- the token only on a first install, else a line that it is unchanged (docs/adr/0001)
+  rest_compile.install_client_token;
   dbms_output.put_line('REST_USES_OAUTH=FALSE');
 end;
 /
