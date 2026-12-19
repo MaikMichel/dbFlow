@@ -64,6 +64,10 @@ assert_eq "FLEX: the schemas are the folders without their prefix" "p_flex_data 
 sed 's/^PROJECT_MODE=.*/PROJECT_MODE=OTHER/' "${SINGLE_CASE}" > "${WORK}/other.env"
 fixture_folders "${WORK}/other.env" > /dev/null 2>&1
 assert_eq "an unknown PROJECT_MODE is an error" "1" "$?"
+fixture_schemas "${WORK}/other.env" > /dev/null 2>&1
+assert_eq "an unknown PROJECT_MODE is an error for the schemas too" "1" "$?"
+out="$(fixture_render v1 "${WORK}/other.env" "${WORK}" 2>&1)"
+assert_eq "rendering for an unknown PROJECT_MODE is an error" "1" "$?"
 
 #########################################
 # fixture_render <version> <case-file> <project-dir>
@@ -117,6 +121,8 @@ render_all_modes() {
     "apex/f7100/application/pages/page_00001.sql db/p_single/dml/base/grants.sql db/p_single/tables/t_s.sql db/p_single/tables/t_s2.sql db/p_single/views/v_s.sql rest/modules/items/items.module.sql " \
     "$(content "${dir}")"
   untouched "${label} SINGLE v2" "${dir}"
+  assert_eq "${label} SINGLE v2: checks.sql and patch_log.expect stay out of the project" \
+    "" "$(find "${dir}" -name checks.sql -o -name patch_log.expect)"
   SINGLE_DIR=${dir}
 
   dir="$(project MULTI "${label}")"
@@ -225,6 +231,8 @@ assert_eq "FLEX: the same file in data and logic is an error" "1" "$?"
 assert_eq "a failed render leaves the project alone" "" "$(content "${dir}")"
 
 assert_eq "fixture_checks names the version's checks.sql" "${FIXTURES_DIR}/v2/checks.sql" "$(fixture_checks v2)"
+assert_eq "fixture_patch_log_expect names the version's patch_log.expect" \
+  "${FIXTURES_DIR}/v2/patch_log.expect" "$(fixture_patch_log_expect v2)"
 
 #########################################
 echo

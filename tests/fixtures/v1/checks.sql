@@ -5,12 +5,13 @@
 -- Every failed check raises ORA-20001 with what failed; whenever sqlerror
 -- makes that a non-zero exit.
 --
--- Needs no special privileges: only user_*/all_* views filtered by owner,
--- apex_* views and the ORDS user_ords_* views, so it also runs as the
--- restricted SINGLE schema itself (a hosted run). The ORDS user_ views only
--- show the current user's modules: run as another user (the harness user over
--- SQLNET), the REST check reads ords_metadata.ords_module_services instead,
--- filtered by owner like an all_ view.
+-- Runs as the app schema, which has no special privileges (tests/lib/case.sh:
+-- connected the way dbFlow connects, ADR 0007), also as the restricted SINGLE
+-- schema of a hosted run. It reads only user_*/all_* views filtered by owner,
+-- apex_* views and the ORDS user_ords_* views (which show the app schema's
+-- own modules). all_* views show the data and logic parts only as far as they
+-- are granted to the app schema, so the fixture grants every object checked
+-- here to __APP__; the INVALID count covers those objects.
 whenever sqlerror exit failure
 whenever oserror exit failure
 set serveroutput on feedback off verify off heading off
@@ -64,24 +65,18 @@ declare
   -- handlers of the app schema's REST module p_module with pattern p_pattern and method p_method
   function rest_handler_count(p_module in varchar2, p_pattern in varchar2, p_method in varchar2) return number is
   begin
-    if sys_context('userenv', 'current_user') = c_app then
-      return query_count(
-        'select count(*)
-           from user_ords_modules m
-           join user_ords_templates t on t.module_id = m.id
-           join user_ords_handlers h on h.template_id = t.id
-          where m.name = '''||p_module||''' and t.uri_template = '''||p_pattern||''' and h.method = '''||p_method||'''');
-    end if;
     return query_count(
       'select count(*)
-         from ords_metadata.ords_module_services
-        where owner = '''||c_app||''' and name = '''||p_module||''' and pattern = '''||p_pattern||''' and method = '''||p_method||'''');
+         from user_ords_modules m
+         join user_ords_templates t on t.module_id = m.id
+         join user_ords_handlers h on h.template_id = t.id
+        where m.name = '''||p_module||''' and t.uri_template = '''||p_pattern||''' and h.method = '''||p_method||'''');
   end rest_handler_count;
 
-  function q(p_owner in varchar2, p_name in varchar2) return varchar2 is
+  function qualified_name(p_owner in varchar2, p_name in varchar2) return varchar2 is
   begin
     return dbms_assert.enquote_name(p_owner, false)||'.'||p_name;
-  end q;
+  end qualified_name;
 begin
   -- data
   expect_valid(c_data, 'ITEM_SEQ',        'SEQUENCE');
@@ -101,9 +96,9 @@ begin
                     and status != ''VALID'''), 0);
 
   -- seed rows (dml/init), read through the logic
-  expect_count('rows in '||c_data||'.T_ITEM', query_count('select count(*) from '||q(c_data, 't_item')), 3);
-  expect_count(c_logic||'.PKG_ITEM.ITEM_COUNT', query_count('select '||q(c_logic, 'pkg_item')||'.item_count from dual'), 3);
-  expect_count('rows in '||c_logic||'.V_ITEM', query_count('select count(*) from '||q(c_logic, 'v_item')), 3);
+  expect_count('rows in '||c_data||'.T_ITEM', query_count('select count(*) from '||qualified_name(c_data, 't_item')), 3);
+  expect_count(c_logic||'.PKG_ITEM.ITEM_COUNT', query_count('select '||qualified_name(c_logic, 'pkg_item')||'.item_count from dual'), 3);
+  expect_count('rows in '||c_logic||'.V_ITEM', query_count('select count(*) from '||qualified_name(c_logic, 'v_item')), 3);
 
   -- APEX app, its page and the page process calling PKG_ITEM
   expect_count('APEX app '||c_app_id||' in workspace '||c_ws||' parsed by '||c_app,

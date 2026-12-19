@@ -14,10 +14,12 @@
 #      schema clearing
 #   3. fixture v2: patch build and apply.sh --patch
 #   4. apply.sh --init without CLEAR_SCHEMA_ON_INIT on the filled schemas must
-#      fail with ORA-00955 (docs/adr/0004)
+#      fail with ORA-00955, raised by tables/t_item.sql (docs/adr/0004)
 #   5. apply.sh --init with CLEAR_SCHEMA_ON_INIT=YES must succeed
 #   6. (RELEASE=YES only) release.sh develop -> master
-# The fixture version's checks.sql runs after every deployment that must succeed.
+# The fixture version's checks.sql runs after every deployment that must
+# succeed, as the app schema (run_checks). The patch's apply log must show the
+# facts of the fixture's patch_log.expect (tests/lib/deploy_log.sh).
 # Pass rule: tests/lib/assert.sh.
 #
 # Layout of /work/<case>:
@@ -52,6 +54,8 @@ source "${TESTS_DIR}/lib/common.sh"
 source "${TESTS_DIR}/lib/assert.sh"
 # shellcheck source=fixture.sh
 source "${TESTS_DIR}/lib/fixture.sh"
+# shellcheck source=deploy_log.sh
+source "${TESTS_DIR}/lib/deploy_log.sh"
 
 # WORK holds this run's case once main has set it up, before that a stale one
 WORK_READY=NO
@@ -129,11 +133,27 @@ exit
 SQL
 }
 
-# run_checks <version> : the fixture version's checks.sql, with the data,
-# logic and app schema, the APP_ID and the workspace as its arguments
+# app_connect : the connect string of the app schema, the way dbFlow connects
+# (ADR 0007): DB_APP_USER itself when it is the app schema (SINGLE), else
+# DB_APP_USER as proxy for it (MULTI, FLEX)
+app_connect() {
+  local app_upper user_upper
+  app_upper="$(echo "${CASE_APP}" | tr '[:lower:]' '[:upper:]')"
+  user_upper="$(echo "${CASE_APP_USER}" | tr '[:lower:]' '[:upper:]')"
+  if [[ "${app_upper}" == "${user_upper}" ]]; then
+    echo "${CASE_APP_USER}/${APP_PWD}@${DB_TNS}"
+  else
+    echo "${CASE_APP_USER}[${CASE_APP}]/${APP_PWD}@${DB_TNS}"
+  fi
+}
+
+# run_checks <version> : the fixture version's checks.sql as the app schema,
+# which has no special privileges, with the data, logic and app schema, the
+# APP_ID and the workspace as its arguments
 run_checks() {
-  echo "--- checks.sql of fixture $1"
-  sql_as_system "$(fixture_checks "$1")" "${CASE_DATA}" "${CASE_LOGIC}" "${CASE_APP}" "${CASE_APP_ID}" "${CASE_WORKSPACE}"
+  echo "--- checks.sql of fixture $1, as ${CASE_APP}"
+  sqlplus -s -L "$(app_connect)" @"$(fixture_checks "$1")" \
+    "${CASE_DATA}" "${CASE_LOGIC}" "${CASE_APP}" "${CASE_APP_ID}" "${CASE_WORKSPACE}" < /dev/null
 }
 
 # render_fixture <version> : the fixture version as the project's snapshot, committed
@@ -284,25 +304,15 @@ step_init() {
   run_checks v1
 }
 
-# the patch's apply log shows the tables/tables_ddl toggle of fixture v2:
-# tables/t_item.sql skipped, tables_ddl/t_item.1.sql before t_item.2.sql, and
-# tables_ddl/t_tag.1.sql of the new table T_TAG left out
+# check_patch_log <version> : the newest apply log of the patch to <version>
+# shows the facts of the fixture version's patch_log.expect, if it has one
 check_patch_log() {
-  local log first second
+  local expect log
+  expect="$(fixture_patch_log_expect "$1")"
+  [[ -f "${expect}" ]] || return 0
   log="$(ls -t "${INSTANCE_DIR}"/_log/success/2.0.0/*_dpl_patch_2.0.0.log 2> /dev/null | head -n 1)"
-  echo "--- the patch log ${log#"${WORK}/"}: t_item.sql skipped, t_item.1.sql before t_item.2.sql, no t_tag.1.sql"
-  [[ -f "${log}" ]] || { echo "no apply log of the patch in instance/_log/success/2.0.0"; return 1; }
-  grep -q '^\.\.\. skipped t_item\.sql' "${log}" || { echo "tables/t_item.sql was not skipped"; return 1; }
-  first="$(grep -n '^>>> .*/tables/tables_ddl/t_item\.1\.sql' "${log}" | head -n 1 | cut -d: -f1)"
-  second="$(grep -n '^>>> .*/tables/tables_ddl/t_item\.2\.sql' "${log}" | head -n 1 | cut -d: -f1)"
-  [[ -n "${first}" && -n "${second}" && ${first} -lt ${second} ]] || {
-    echo "tables_ddl/t_item.1.sql (line ${first:-none}) did not run before t_item.2.sql (line ${second:-none})"
-    return 1
-  }
-  if grep -q 't_tag\.1\.sql' "${log}"; then
-    echo "tables_ddl/t_tag.1.sql of the new table T_TAG was not left out"
-    return 1
-  fi
+  echo "--- the patch log ${log#"${WORK}/"} shows the facts of fixture $1's patch_log.expect"
+  deploy_log_check "${log}" "${expect}"
 }
 
 step_patch() {
@@ -311,19 +321,25 @@ step_patch() {
   in_project bash .dbFlow/build.sh --patch --version 2.0.0 --start v1 || return 1
   echo "--- apply.sh --patch --version 2.0.0"
   in_instance bash .dbFlow/apply.sh --patch --version 2.0.0 || return 1
-  check_patch_log || return 1
+  check_patch_log v2 || return 1
   run_checks v2
 }
 
-# must fail: the build must work, the apply must stop on ORA-00955
+# must fail: the build must work, the apply must stop on ORA-00955; prints
+# the file that raised it (main expects tables/t_item.sql)
 step_init_without_clearing() {
+  local log
   echo "--- build.sh --init --version 2.0.0"
   if ! in_project bash .dbFlow/build.sh --init --version 2.0.0; then
     echo "build.sh --init failed, so the apply was not tried"
     return 1
   fi
   echo "--- CLEAR_SCHEMA_ON_INIT=NO apply.sh --init --version 2.0.0"
-  CLEAR_SCHEMA_ON_INIT=NO in_instance bash .dbFlow/apply.sh --init --version 2.0.0
+  CLEAR_SCHEMA_ON_INIT=NO in_instance bash .dbFlow/apply.sh --init --version 2.0.0 && return 0
+  log="$(ls -t "${INSTANCE_DIR}"/_log/failure/2.0.0/*_dpl_init_2.0.0.log 2> /dev/null | head -n 1)"
+  echo "--- the file in ${log#"${WORK}/"} that raised the first ORA-00955"
+  echo "ORA-00955 raised by $(deploy_log_error_file "${log}" 'ORA-00955')"
+  return 1
 }
 
 step_init_with_clearing() {
@@ -363,7 +379,8 @@ main() {
   assert_next 1 "generate the project and setup.sh --install" ok "${STEPS_DIR}/1-generate.log" step_generate || rc=1
   assert_next 2 "fixture v1: init build and apply --init on empty schemas" ok "${STEPS_DIR}/2-v1-init.log" step_init || rc=1
   assert_next 3 "fixture v2: patch build and apply --patch" ok "${STEPS_DIR}/3-v2-patch.log" step_patch || rc=1
-  assert_next 4 "apply --init without CLEAR_SCHEMA_ON_INIT must fail with ORA-00955" "fail:ORA-00955" \
+  assert_next 4 "apply --init without CLEAR_SCHEMA_ON_INIT must fail with ORA-00955 from T_ITEM" \
+    "fail:^ORA-00955 raised by db/[^/]+/tables/t_item\.sql$" \
     "${STEPS_DIR}/4-init-without-clearing.log" step_init_without_clearing || rc=1
   assert_next 5 "apply --init with CLEAR_SCHEMA_ON_INIT=YES" ok "${STEPS_DIR}/5-init-with-clearing.log" step_init_with_clearing || rc=1
   if [[ ${CASE_RELEASE} == "YES" ]]; then

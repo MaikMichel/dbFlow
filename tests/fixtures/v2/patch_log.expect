@@ -1,0 +1,10 @@
+# What the apply log of the patch v1 -> v2 must show (tests/lib/case.sh,
+# check_patch_log; the facts are explained in tests/lib/deploy_log.sh). Paths
+# are relative to the schema folder.
+
+# tables/t_item.sql changed, but T_ITEM exists: tables_ddl/ holds its changes
+skipped tables/t_item.sql
+# t_item.2.sql comments on the column t_item.1.sql adds
+before  tables/tables_ddl/t_item.1.sql tables/tables_ddl/t_item.2.sql
+# T_TAG is new: tables/t_tag.sql creates it, its tables_ddl file is left out
+absent  tables/tables_ddl/t_tag.1.sql
