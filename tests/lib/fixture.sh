@@ -233,6 +233,21 @@ fixture_render() {
   return "${rc}"
 }
 
+# fixture_gentest <version> <case-file> <project-dir> : the path coverage of
+# gentest.sh (#66) in the project's rendered snapshot, before it is
+# committed: --init --hooks for v1, --patch --hooks for the later versions.
+# Each schema folder of the case gets created first: a FLEX app part without
+# db/ files still needs its folder, which holds the coverage of its REST files.
+fixture_gentest() {
+  local version=$1 case_file=$2 dir=$3 folders folder gentest_mode=patch
+  folders="$(fixture_folders "${case_file}")" || return 1
+  for folder in ${folders}; do
+    mkdir -p "${dir}/db/${folder}" || return 1
+  done
+  [[ ${version} != "v1" ]] || gentest_mode=init
+  (cd "${dir}" && bash .dbFlow/gentest.sh "--${gentest_mode}" --hooks < /dev/null)
+}
+
 # fixture_checks <version> : path of the version's checks.sql
 fixture_checks() {
   echo "${FIXTURES_DIR}/$1/checks.sql"

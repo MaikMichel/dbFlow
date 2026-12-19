@@ -513,6 +513,10 @@ DBA_OPTION=" as sysdba"
 # array to hold all pathes to files which have to deployed based on mode and branch
 SCAN_PATHES=()
 
+# the folders of rest/ (rest/<schema> in FLEX) whose files build.sh installs,
+# in this order; in modules each module is a folder of its own
+REST_PATHES=( access/roles access/privileges access/mapping modules )
+
 function define_folders() {
   local l_mode="${1}";
   local undef_branch="_undefined_branch";
