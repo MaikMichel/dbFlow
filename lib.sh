@@ -868,8 +868,9 @@ function check_rest_compile_info() {
   local install_script
   install_script="db/_setup/rest_compile/$(rest_compile_install_script)"
 
-  rest_output=$(rest_curl "$@" --write-out '\n%{http_code}' "${REST_SQL_URL}/compile")
-  curl_rc=$?
+  # "|| curl_rc=$?": a failing curl must reach the message below, not errexit
+  curl_rc=0
+  rest_output=$(rest_curl "$@" --write-out '\n%{http_code}' "${REST_SQL_URL}/compile" 2>&1) || curl_rc=$?
   http_code="${rest_output##*$'\n'}"
   if [[ "${http_code}" =~ ^[0-9][0-9][0-9]$ ]]; then
     rest_output="${rest_output%$'\n'*}"

@@ -104,6 +104,10 @@ for a in "$@"; do
 done
 url="${*: -1}"
 echo "${method} ${url##*/}" >> "${STUB_LOG}"
+if [[ -n "${STUB_CURL_RC:-}" ]]; then
+  echo "curl: (${STUB_CURL_RC}) Could not resolve host: stub" >&2
+  exit "${STUB_CURL_RC}"
+fi
 if [[ "${url}" == */oauth/token ]]; then
   printf '%s' '{"access_token":"tok","token_type":"bearer","expires_in":3600}'
   status=200
@@ -199,6 +203,13 @@ for status in 401 403; do
   assert_contains "HTTP ${status} from GET compile: a credentials hint names REST_CLIENT_TOKEN" "REST_CLIENT_TOKEN" "${out}"
   assert_not_contains "HTTP ${status} from GET compile: no upgrade hint" "api_level 4" "${out}"
 done
+
+project="${WORK}/unreachable"
+make_project "${project}"
+STUB_CURL_RC=6 run_apply "${project}"
+assert_eq "an unreachable server: apply.sh exits 2" "2" "${rc}"
+assert_contains "an unreachable server: names the curl exit code" "curl exit code 6" "${out}"
+assert_not_contains "an unreachable server: nothing is deployed" "POST" "$(cat "${WORK}/stub.log")"
 
 project="${WORK}/oauth_403"
 make_project "${project}" TRUE
