@@ -1,0 +1,2 @@
+# the sample patch log facts (tests/lib/deploy_log.sh)
+skipped tables/t_s.sql

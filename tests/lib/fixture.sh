@@ -13,6 +13,8 @@
 #
 #   tests/fixtures/<v>/
 #     checks.sql              never copied into the project
+#     patch_log.expect        never copied: what the apply log of the patch to
+#                             this version must show (tests/lib/deploy_log.sh)
 #     db/__DATA__/...         data part: a dbFlow schema folder tree
 #     db/__LOGIC__/...        logic part
 #     db/__APP__/...          app part (database objects of the app schema)
@@ -22,8 +24,9 @@
 #
 #   apex/ and rest/ are written in the SINGLE/MULTI layout above; in FLEX the
 #   renderer moves them to apex/<app schema>/<ws>/f<APP_ID>/ and
-#   rest/<app schema>/. Only db/, apex/, rest/ and checks.sql may be at the
-#   top of a version, anything else fails the render; db/_setup may not be
+#   rest/<app schema>/. Only db/, apex/, rest/, checks.sql and
+#   patch_log.expect may be at the top of a version, anything else fails the
+#   render; db/_setup may not be
 #   used (it belongs to the generated project).
 #
 # Tokens, in paths and in file content:
@@ -59,9 +62,13 @@
 # hold the same file (db/__DATA__/views/x.sql and db/__LOGIC__/views/x.sql):
 # the render fails. Content is rendered line by line, so text files only.
 #
-# checks.sql is not rendered; case.sh runs it with the arguments
+# checks.sql is not rendered; case.sh runs it as the app schema, connected
+# like dbFlow connects (ADR 0007: SINGLE as DB_APP_USER, MULTI and FLEX through
+# DB_APP_USER as proxy), with the arguments
 #   &1 data schema, &2 logic schema, &3 app schema, &4 APP_ID, &5 workspace
 # (names as in the case file, lowercase; fixture_schemas gives the schemas).
+# So it sees the data and logic parts through all_* views only as far as they
+# are granted to the app part: grant every object it checks to __APP__.
 #
 # Rendering is a full snapshot of db/, apex/ and rest/: rsync --delete (or,
 # without rsync, delete and copy) into the generated project, so a file
@@ -77,43 +84,48 @@ FIXTURES_DIR=${FIXTURES_DIR:-"$(cd "$(dirname "${BASH_SOURCE[0]}")/../fixtures" 
 # the top folders of a fixture version that go into the project
 FIXTURE_CONTENT_DIRS=(db apex rest)
 
-# fixture_folders <case-file> : prints the schema folders of the data, logic
-# and app parts
-fixture_folders() {
-  local project mode
+# fixture_layout <case-file> : prints the folders, then the schemas of the
+# data, logic and app parts (six words)
+fixture_layout() {
+  local project mode user
   project="$(case_value "$1" PROJECT)"
   mode="$(case_value "$1" PROJECT_MODE)"
   case "${mode}" in
-    SINGLE) echo "${project} ${project} ${project}" ;;
-    MULTI)  echo "${project}_data ${project}_logic ${project}_app" ;;
-    FLEX)   echo "01_${project}_data 01_${project}_data 02_${project}_app" ;;
+    SINGLE) user="$(case_value "$1" DB_APP_USER)"
+            echo "${project} ${project} ${project} ${user} ${user} ${user}" ;;
+    MULTI)  echo "${project}_data ${project}_logic ${project}_app ${project}_data ${project}_logic ${project}_app" ;;
+    FLEX)   echo "01_${project}_data 01_${project}_data 02_${project}_app ${project}_data ${project}_data ${project}_app" ;;
     *) echo "fixture: unknown PROJECT_MODE '${mode}' in $1" >&2; return 1 ;;
   esac
+}
+
+# fixture_folders <case-file> : prints the schema folders of the data, logic
+# and app parts
+fixture_folders() {
+  local layout
+  layout="$(fixture_layout "$1")" || return 1
+  echo "${layout}" | cut -d' ' -f1-3
 }
 
 # fixture_schemas <case-file> : prints the schemas of the data, logic and app
 # parts
 fixture_schemas() {
-  local project mode user
-  project="$(case_value "$1" PROJECT)"
-  mode="$(case_value "$1" PROJECT_MODE)"
-  case "${mode}" in
-    SINGLE) user="$(case_value "$1" DB_APP_USER)"; echo "${user} ${user} ${user}" ;;
-    MULTI)  echo "${project}_data ${project}_logic ${project}_app" ;;
-    FLEX)   echo "${project}_data ${project}_data ${project}_app" ;;
-    *) echo "fixture: unknown PROJECT_MODE '${mode}' in $1" >&2; return 1 ;;
-  esac
+  local layout
+  layout="$(fixture_layout "$1")" || return 1
+  echo "${layout}" | cut -d' ' -f4-6
 }
 
-# fixture_render_content <data> <logic> <app> <ws> <app-id> : stdin to stdout,
-# with the grants between parts that share a schema left out and the content
-# tokens replaced; the first four arguments are the names in content
-fixture_render_content() {
+# fixture_replace_tokens <data> <logic> <app> <ws> <app-id> : stdin to stdout,
+# each token replaced by its value (the token table: __DATA__ __LOGIC__
+# __APP__ __WS__ __APPID__, in the order of the arguments), and a grant
+# between two parts with the same value left out. Renders file content (the
+# schemas, in uppercase) as well as paths (the folders).
+fixture_replace_tokens() {
   LC_ALL=C awk -v d="$1" -v l="$2" -v a="$3" -v ws="$4" -v id="$5" '
     function part(token) {
       return tolower(substr(token, 3, length(token) - 4))
     }
-    function schema(token) {
+    function value(token) {
       return token == "__DATA__" ? d : token == "__LOGIC__" ? l : a
     }
     {
@@ -124,8 +136,8 @@ fixture_render_content() {
         owner = substr(up, RSTART, RLENGTH); sub(/^[[:space:]]ON[[:space:]]+/, "", owner); sub(/\.$/, "", owner)
         match(up, /[[:space:]]TO[[:space:]]+__(DATA|LOGIC|APP)__/)
         grantee = substr(up, RSTART, RLENGTH); sub(/^[[:space:]]TO[[:space:]]+/, "", grantee)
-        if (schema(owner) == schema(grantee)) {
-          line = "-- fixture: grant left out, " part(owner) " and " part(grantee) " share the schema " schema(owner) ": " line
+        if (value(owner) == value(grantee)) {
+          line = "-- fixture: grant left out, " part(owner) " and " part(grantee) " share the schema " value(owner) ": " line
         }
       }
       gsub(/__DATA__/, d, line)
@@ -137,77 +149,97 @@ fixture_render_content() {
     }'
 }
 
-# fixture_render <version> <case-file> <project-dir> : replaces db/, apex/
-# and rest/ of the project with the fixture version rendered for the case
-fixture_render() {
-  local version=$1 case_file=$2 dir=$3
-  local src="${FIXTURES_DIR}/${version}"
-  local mode ws app_id list entry rel target stage d up_ws app_schema
-  local -a folders schemas
+# fixture_check_version <version> : fails unless the version holds only what
+# the convention allows at its top
+fixture_check_version() {
+  local src="${FIXTURES_DIR}/$1" entry
+  [[ -d "${src}" ]] || { echo "fixture_render: no fixture $1 in ${FIXTURES_DIR}" >&2; return 1; }
+  for entry in "${src}"/* "${src}"/.[!.]*; do
+    [[ -e "${entry}" ]] || continue
+    case "$(basename "${entry}")" in
+      db|apex|rest|checks.sql|patch_log.expect) ;;
+      *) echo "fixture_render: $1/$(basename "${entry}") is not db/, apex/, rest/, checks.sql or patch_log.expect" >&2; return 1 ;;
+    esac
+  done
+  [[ ! -e "${src}/db/_setup" ]] || { echo "fixture_render: $1/db/_setup belongs to the generated project" >&2; return 1; }
+}
 
-  [[ -d "${src}" ]] || { echo "fixture_render: no fixture ${version} in ${FIXTURES_DIR}" >&2; return 1; }
-  [[ -d "${dir}" ]] || { echo "fixture_render: no project folder ${dir}" >&2; return 1; }
-  list="$(fixture_folders "${case_file}")" || return 1
-  read -r -a folders <<< "${list}"
-  list="$(fixture_schemas "${case_file}")" || return 1
-  app_schema=${list##* }
-  read -r -a schemas <<< "$(echo "${list}" | tr '[:lower:]' '[:upper:]')"
+# fixture_stage <version> <case-file> <stage> : writes the version, rendered
+# for the case, into the empty folder <stage>
+fixture_stage() {
+  local version=$1 case_file=$2 stage=$3
+  local src="${FIXTURES_DIR}/$1" mode ws up_ws app_id relocate rel target content_dir
+  local -a layout schemas
+
+  read -r -a layout <<< "$(fixture_layout "${case_file}")"
+  [[ ${#layout[@]} -eq 6 ]] || return 1
+  read -r -a schemas <<< "$(echo "${layout[3]} ${layout[4]} ${layout[5]}" | tr '[:lower:]' '[:upper:]')"
   mode="$(case_value "${case_file}" PROJECT_MODE)"
   ws="$(case_value "${case_file}" WORKSPACE)"
   app_id="$(case_value "${case_file}" APP_ID)"
   up_ws="$(echo "${ws}" | tr '[:lower:]' '[:upper:]')"
   [[ -n "${ws}" && "${app_id}" =~ ^[0-9]+$ ]] || { echo "fixture_render: ${case_file} needs WORKSPACE and a numeric APP_ID" >&2; return 1; }
 
-  for entry in "${src}"/* "${src}"/.[!.]*; do
-    [[ -e "${entry}" ]] || continue
-    case "$(basename "${entry}")" in
-      db|apex|rest|checks.sql) ;;
-      *) echo "fixture_render: ${version}/$(basename "${entry}") is not db/, apex/, rest/ or checks.sql" >&2; return 1 ;;
-    esac
-  done
-  [[ ! -e "${src}/db/_setup" ]] || { echo "fixture_render: ${version}/db/_setup belongs to the generated project" >&2; return 1; }
+  for content_dir in "${FIXTURE_CONTENT_DIRS[@]}"; do mkdir -p "${stage}/${content_dir}" || return 1; done
 
-  stage="$(mktemp -d "${TMPDIR:-/tmp}/fixture_render.XXXXXX")" || return 1
-  for d in "${FIXTURE_CONTENT_DIRS[@]}"; do mkdir -p "${stage}/${d}"; done
+  # the fixture's files (.files) and, line by line, their paths in the project
+  # (.targets): FLEX moves apex/ and rest/ below the app schema, then the
+  # tokens are replaced by the folders
+  relocate=""
+  if [[ ${mode} == "FLEX" ]]; then
+    relocate="s|^apex/|apex/${layout[5]}/${ws}/|;s|^rest/|rest/${layout[5]}/|"
+  fi
+  (cd "${src}" && find "${FIXTURE_CONTENT_DIRS[@]}" -type f 2> /dev/null) | LC_ALL=C sort > "${stage}.files"
+  sed -e "${relocate}" "${stage}.files" |
+    fixture_replace_tokens "${layout[0]}" "${layout[1]}" "${layout[2]}" "${ws}" "${app_id}" > "${stage}.targets" || return 1
 
-  while IFS= read -r entry; do
-    rel=${entry#"${src}/"}
-    target=${rel}
-    if [[ ${mode} == "FLEX" ]]; then
-      case "${rel}" in
-        apex/*) target="apex/${app_schema}/${ws}/${rel#apex/}" ;;
-        rest/*) target="rest/${app_schema}/${rel#rest/}" ;;
-      esac
-    fi
-    target=${target//__DATA__/${folders[0]}}
-    target=${target//__LOGIC__/${folders[1]}}
-    target=${target//__APPID__/${app_id}}
-    target=${target//__APP__/${folders[2]}}
-    target=${target//__WS__/${ws}}
+  while IFS=$'\t' read -r rel target; do
     if [[ -e "${stage}/${target}" ]]; then
       echo "fixture_render: two files of ${version} render to ${target}" >&2
-      rm -rf "${stage}"
       return 1
     fi
     mkdir -p "$(dirname "${stage}/${target}")" &&
-      fixture_render_content "${schemas[0]}" "${schemas[1]}" "${schemas[2]}" "${up_ws}" "${app_id}" \
-        < "${entry}" > "${stage}/${target}" || { rm -rf "${stage}"; return 1; }
-  done < <(cd "${src}" && find db apex rest -type f 2> /dev/null | LC_ALL=C sort | sed "s|^|${src}/|")
+      fixture_replace_tokens "${schemas[0]}" "${schemas[1]}" "${schemas[2]}" "${up_ws}" "${app_id}" \
+        < "${src}/${rel}" > "${stage}/${target}" || return 1
+  done < <(paste "${stage}.files" "${stage}.targets")
+}
 
-  # the snapshot: what the version lacks is deleted, db/_setup is kept
-  for d in "${FIXTURE_CONTENT_DIRS[@]}"; do
-    mkdir -p "${dir}/${d}" || { rm -rf "${stage}"; return 1; }
+# fixture_sync <stage> <project-dir> : makes db/, apex/ and rest/ of the
+# project a copy of the stage's; what the stage lacks is deleted, db/_setup
+# is kept
+fixture_sync() {
+  local stage=$1 dir=$2 content_dir
+  for content_dir in "${FIXTURE_CONTENT_DIRS[@]}"; do
+    mkdir -p "${dir}/${content_dir}" || return 1
     if [[ ${FIXTURE_NO_RSYNC:-NO} != "YES" ]] && command -v rsync > /dev/null 2>&1; then
-      rsync -a --delete --exclude=/_setup "${stage}/${d}/" "${dir}/${d}/" || { rm -rf "${stage}"; return 1; }
+      rsync -a --delete --exclude=/_setup "${stage}/${content_dir}/" "${dir}/${content_dir}/" || return 1
     else
-      find "${dir}/${d}" -mindepth 1 -maxdepth 1 ! -path "${dir}/db/_setup" -exec rm -rf {} + &&
-        cp -R "${stage}/${d}/." "${dir}/${d}/" || { rm -rf "${stage}"; return 1; }
+      find "${dir}/${content_dir}" -mindepth 1 -maxdepth 1 ! -path "${dir}/db/_setup" -exec rm -rf {} + &&
+        cp -R "${stage}/${content_dir}/." "${dir}/${content_dir}/" || return 1
     fi
   done
-  rm -rf "${stage}"
+}
+
+# fixture_render <version> <case-file> <project-dir> : replaces db/, apex/
+# and rest/ of the project with the fixture version rendered for the case
+fixture_render() {
+  local version=$1 case_file=$2 dir=$3 stage rc
+  fixture_check_version "${version}" || return 1
+  [[ -d "${dir}" ]] || { echo "fixture_render: no project folder ${dir}" >&2; return 1; }
+  stage="$(mktemp -d "${TMPDIR:-/tmp}/fixture_render.XXXXXX")" || return 1
+  fixture_stage "${version}" "${case_file}" "${stage}" && fixture_sync "${stage}" "${dir}"
+  rc=$?
+  rm -rf "${stage}" "${stage}.files" "${stage}.targets"
+  return "${rc}"
 }
 
 # fixture_checks <version> : path of the version's checks.sql
 fixture_checks() {
   echo "${FIXTURES_DIR}/$1/checks.sql"
+}
+
+# fixture_patch_log_expect <version> : path of the version's patch_log.expect,
+# the facts the apply log of the patch to it must show (tests/lib/deploy_log.sh)
+fixture_patch_log_expect() {
+  echo "${FIXTURES_DIR}/$1/patch_log.expect"
 }
