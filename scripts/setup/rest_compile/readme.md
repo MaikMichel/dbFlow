@@ -60,9 +60,47 @@ Clients should always send the hyphen form: reverse proxies and CDNs in front of
 
 ## Versioning and upgrades
 
-`GET /dbflow/deploy/compile` returns the installed package version and an `api_level`. Clients such as dbFlux check this level before calling the newer endpoints and ask the user to upgrade when the installed package is too old. Installations created before version 1.1.0 return neither field, which clients treat as `api_level 0` (compile/impapp only). `api_level 3` (version 1.3.0) marks the availability of the hyphen header names described above.
+`GET /dbflow/deploy/compile` returns the installed package `version` and an `api_level`. The `api_level` is the contract with clients, see [Client contract](#client-contract). The `version` (`c_version` in `rest_compile.pks`) is only informational: it names the dbFlow release that last changed rest_compile (4.0.0 for `api_level` 4).
 
-Upgrading is done by re-running `install.sql` in the target schema (all objects are created with `create or replace`, the ORDS module definition is re-applied). The client token and the OAuth client are kept. Note that re-running the install script drops and recreates the `rest_compile_logs` table, so previously logged payloads are lost.
+Upgrading means updating the dbFlow submodule first and then re-running the install script of your mode (`install.sql` or `install_no_oauth.sql`) in the target schema (all objects are created with `create or replace`, the ORDS module definition is re-applied). The client token and the OAuth client are kept. Note that re-running the install script drops and recreates the `rest_compile_logs` table, so previously logged payloads are lost.
+
+In a dbFlow project the script to upload lives in `db/_setup/rest_compile/`, a copy that `setup.sh` takes from `.dbFlow/scripts/setup/rest_compile/` (the SQL Workshop upload dialog does not show the hidden `.dbFlow/` folder). `setup.sh --generate` copies only the script of the project's mode, plus this readme. After a submodule update, or after changing `REST_USES_OAUTH`, refresh the copy with:
+
+```bash
+.dbFlow/setup.sh --refresh-rest-setup
+```
+
+It rewrites `db/_setup/rest_compile/` from the submodule for the mode in `REST_USES_OAUTH` (from `apply.env`, or the environment, which wins) and removes the other mode's script. In REST mode `apply.sh` warns, naming this command, when the copy's `c_version` differs from the submodule's or the copy is the other mode's script. It never rewrites the copy itself, so commit the refreshed files yourself.
+
+## Client contract
+
+Clients (dbFlow's `apply.sh`, dbFlux) implement against this section.
+
+**API level.** `GET compile` reports one `api_level`. It only ever goes up. A client states the minimum level it needs and accepts any higher level; there is no maximum and no exact match. A breaking change raises the clients' minimum. An installation that reports no `api_level` (older than 1.1.0) counts as level 0.
+
+**Current minimum: 4.** dbFlow 4.0.0 and the dbFlux versions built for it need `api_level` 4 or higher for every REST call, plain file compile included; there is no backward compatibility with level 3. A client checks the level once, with `GET compile`, before its first other request. `apply.sh` stops a REST deployment before it changes anything, with a non-zero exit and an upgrade hint, in CI mode too.
+
+**Credentials.** `GET compile` needs the same credentials as every other endpoint:
+
+| Mode | `REST_USES_OAUTH` | Install script | Every request sends |
+|------|-------------------|----------------|---------------------|
+| OAuth | `TRUE` (default) | `install.sql` | `Authorization: Bearer <access token>` (client credentials flow against `REST_OAUTH_TOKEN_URL` with `REST_OAUTH_BASIC_B64`) and `x-dbflow-token: <client token>` |
+| Token only | `FALSE` | `install_no_oauth.sql` | `x-dbflow-token: <client token>` |
+
+The client token (`REST_CLIENT_TOKEN`) is the secret the install script prints; it is mandatory in both modes. Environment variables override `apply.env`. How the token is created, kept and rotated: see [Client token](#client-token).
+
+**Header names.** The client token goes in `x-dbflow-token`. Parameters go in the hyphen form of their header (see [Request headers](#request-headers)). `enable-warnings` (`compileschema`) carries only a value such as `ENABLE:ALL`, never a whole `alter session` statement; the server builds the statement itself.
+
+**Removed parameters.** `impapp` no longer takes `target_workspace` / `target-workspace` or `target_schema` / `target-schema`: an application is always imported into the module's own workspace and schema. Clients do not send them.
+
+**Reading the answer of `GET compile`.**
+
+| Answer | Meaning | Client action |
+|--------|---------|---------------|
+| HTTP 401 or 403 (a JSON `"error":"Unauthorized"`, an ORDS or proxy page) | the credentials are wrong or missing | stop, ask to check the client token (and in OAuth mode the OAuth client) |
+| HTTP 200, `success:true`, `api_level` below the client's minimum | the installation is too old | stop, ask to update the dbFlow submodule and re-run the install script (an upgrade) |
+| HTTP 200, `success:true`, `api_level` at or above the minimum | ready | go on |
+| anything else | the endpoint is not reachable or not rest_compile | stop and show the answer |
 
 ## Install output: the `apply.env` lines
 
@@ -91,7 +129,7 @@ Every request must send the client token in the `x-dbflow-token` header, with OA
 
 ## Testing the installation
 
-`test_endpoints.sh` runs a non-destructive smoke test suite against a live installation. It verifies the OAuth flow, the privilege protection, the header parameter bindings of every endpoint, the version/`api_level` contract, and the content-type discrimination of the export endpoints (ZIP on success, JSON on error). It is the recommended check after every `install.sql` run — initial install or upgrade.
+`test_endpoints.sh` runs a non-destructive smoke test suite against a live installation. It verifies the OAuth flow, the privilege protection, the header parameter bindings of every endpoint, the version/`api_level` contract, and the content-type discrimination of the export endpoints (ZIP on success, JSON on error). It is the recommended check after every run of the install script — initial install or upgrade.
 
 It requires `curl`, `jq`, and `unzip`, plus the three connection variables printed by `rest_compile_api_client.sql`:
 
@@ -108,7 +146,7 @@ TEST_APP_ID=123 TEST_PLUGIN_NAME=DE.MYCOMPANY.REGION \
 TEST_MODULE_NAME=api TEST_TABLE_NAME=EMPLOYEES ./test_endpoints.sh
 ```
 
-Nothing is imported, removed, or changed in the target schema; the only executed payload is a `begin null; end;` block sent to `POST compile`. The script exits with the number of failed tests (`0` = all green). Against an installation older than 1.3.0 it stops at the version check with a hint to re-run `install.sql`, because the test suite sends the hyphen header names introduced with `api_level 3`.
+Nothing is imported, removed, or changed in the target schema; the only executed payload is a `begin null; end;` block sent to `POST compile`. The script exits with the number of failed tests (`0` = all green). Against an installation below `api_level` 4 it stops at the version check with a hint to re-run the install script, as dbFlow's `apply.sh` does.
 
 ## Scope and intended use
 

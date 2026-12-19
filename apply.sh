@@ -1361,6 +1361,41 @@ function validate_dbflow_version() {
   fi
 }
 
+# Prints the c_version of a rest_compile install script (empty when none).
+function rest_compile_c_version_of() {
+  sed -n "s/^[[:space:]]*c_version[[:space:]]*constant[^']*'\([^']*\)'.*/\1/p" "$1" 2>/dev/null | head -n 1
+}
+
+# REST mode: warns when the install script copied to db/_setup/rest_compile/
+# has another c_version than the submodule's, or is the other mode's script,
+# and names the refresh command. Never rewrites the copy and never stops
+# (docs/adr/0005).
+function validate_rest_compile_copy() {
+  [[ "${CONN_MODE}" == "REST" ]] || return 0
+
+  local script copy_dir copy_file other_script copy_version submodule_version
+  script=$(rest_compile_install_script)
+  copy_dir="db/_setup/rest_compile"
+  copy_file="${copy_dir}/${script}"
+  if [[ "${script}" == "install.sql" ]]; then other_script="install_no_oauth.sql"; else other_script="install.sql"; fi
+
+  if [[ ! -f "${copy_file}" ]]; then
+    if [[ -f "${copy_dir}/${other_script}" ]]; then
+      timelog "${copy_dir} holds ${other_script}, but REST_USES_OAUTH=${REST_USES_OAUTH:-TRUE} needs ${script}" "${warning}"
+      timelog "Refresh the copy from the dbFlow submodule with: .dbFlow/setup.sh --refresh-rest-setup" "${warning}"
+    fi
+    return 0
+  fi
+
+  copy_version=$(rest_compile_c_version_of "${copy_file}")
+  submodule_version=$(rest_compile_c_version_of ".dbFlow/scripts/setup/rest_compile/${script}")
+  if [[ -n "${submodule_version}" ]] && [[ "${copy_version}" != "${submodule_version}" ]]; then
+    timelog "${copy_file} is rest_compile ${copy_version:-unknown}, the dbFlow submodule has ${submodule_version}" "${warning}"
+    timelog "Refresh the copy from the dbFlow submodule with: .dbFlow/setup.sh --refresh-rest-setup" "${warning}"
+    timelog "Then run it again in the target schema to upgrade rest_compile" "${warning}"
+  fi
+}
+
 function validate_init_mode() {
   # init mode installs a full artifact; schema clearing is guarded separately.
   if [[ "${mode}" == "init" ]]; then
@@ -2490,6 +2525,7 @@ print_info
 extract_patchfile
 validate_schema_install_files
 validate_dbflow_version
+validate_rest_compile_copy
 read_db_pass
 validate_connections
 if ! validate_apex_import_targets; then
