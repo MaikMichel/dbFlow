@@ -118,7 +118,7 @@ for file in "${CASES_DIR}"/*.env; do
   name="$(basename "${file}" .env)"
   bad="$(grep -Ev -e '^#' -e '^$' -e '^[A-Z_]+=[^ "'"'"']*$' "${file}" 2>&1)"
   assert_eq "${name}: plain KEY=value lines only" "" "${bad}"
-  for key in PROJECT PROJECT_MODE CONN_MODE SQLCLI DB_APP_USER SCHEMAS WORKSPACE APP_ID SMOKE; do
+  for key in PROJECT PROJECT_MODE CONN_MODE SQLCLI DB_APP_USER WORKSPACE APP_ID SMOKE; do
     [[ -n "$(value "${name}" "${key}")" ]] || fail "${name}: sets ${key}"
   done
   project="$(value "${name}" PROJECT)"
@@ -128,14 +128,10 @@ for file in "${CASES_DIR}"/*.env; do
   mode="$(value "${name}" PROJECT_MODE)"
   conn="$(value "${name}" CONN_MODE)"
   cli="$(value "${name}" SQLCLI)"
-  schemas="$(value "${name}" SCHEMAS)"
-  # SINGLE and MULTI: dbFlow names the schema folders and the workspace after
-  # the project, so the case must expect those; FLEX: the harness creates them
-  case "${mode}" in
-    SINGLE) assert_eq "${name}: SINGLE has the one schema folder <PROJECT>" "${project}" "${schemas}" ;;
-    MULTI)  assert_eq "${name}: MULTI has the schema folders <PROJECT>_data,_logic,_app" \
-              "${project}_data,${project}_logic,${project}_app" "${schemas}" ;;
-  esac
+  # the schema folders follow from the project mode (tests/lib/fixture.sh)
+  assert_eq "${name}: no SCHEMAS, the fixture renderer derives them" "" "$(value "${name}" SCHEMAS)"
+  # SINGLE and MULTI: dbFlow names the workspace after the project, so the
+  # case must expect it; FLEX: the harness creates it
   if [[ ${mode} != "FLEX" ]]; then
     assert_eq "${name}: ${mode} has the workspace <PROJECT>" "${project}" "$(value "${name}" WORKSPACE)"
   fi

@@ -160,6 +160,8 @@ alter table employees add (
 | - - employees.1.sql   | alter table add (..);  |
 | - employees.sql       | create table (..);     |
 
+When a table needs more than one change script, number them: `employees.1.sql`, `employees.2.sql`, and so on. They run in the order their names sort, and names sort as text (byte order, `LC_COLLATE=C`, see ADR 0003), not as numbers: `employees.10.sql` runs **before** `employees.2.sql`. So pad the numbers with zeros once a table gets more than nine scripts: `employees.01.sql` … `employees.10.sql`. Pad from the start when you expect that many, because renaming a script that is already released makes it a changed file in the next patch, which runs it again.
+
 
 !!! Important
 
