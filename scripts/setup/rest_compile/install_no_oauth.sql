@@ -1,6 +1,6 @@
 -- Auto-generated install script
 -- Source definition: install_no_oauth.def
--- Generated at: 2026-12-20 13:09:29 +0100
+-- Generated at: 2026-12-20 13:16:18 +0100
 
 set define off
 
@@ -767,7 +767,7 @@ create or replace package body rest_compile is
         end shr;
 
         -- one 64-byte block, given as 128 hex characters
-        procedure compress(p_block_hex in varchar2) is
+        procedure sha256_compress_block(p_block_hex in varchar2) is
             w  t_words;
             a  number := l_h(0);
             b  number := l_h(1);
@@ -814,7 +814,7 @@ create or replace package body rest_compile is
             l_h(5) := mod(l_h(5) + f, c_mod);
             l_h(6) := mod(l_h(6) + g, c_mod);
             l_h(7) := mod(l_h(7) + hh, c_mod);
-        end compress;
+        end sha256_compress_block;
     begin
         for i in 0 .. 32 loop
             l_pow(i) := power(2, i);
@@ -832,7 +832,7 @@ create or replace package body rest_compile is
             dbms_lob.read(p_payload, l_amount, l_offset, l_chunk);
             l_hex := rawtohex(l_chunk);
             for j in 0 .. l_amount / 64 - 1 loop
-                compress(substr(l_hex, j * 128 + 1, 128));
+                sha256_compress_block(substr(l_hex, j * 128 + 1, 128));
             end loop;
             l_offset := l_offset + l_amount;
         end loop;
@@ -848,7 +848,7 @@ create or replace package body rest_compile is
         end loop;
         l_hex := l_hex || lpad(to_char(l_len * 8, 'FMXXXXXXXXXXXXXXXX'), 16, '0');
         for j in 0 .. length(l_hex) / 128 - 1 loop
-            compress(substr(l_hex, j * 128 + 1, 128));
+            sha256_compress_block(substr(l_hex, j * 128 + 1, 128));
         end loop;
 
         for i in 0 .. 7 loop
