@@ -109,7 +109,10 @@ create or replace package rest_compile is
     -- Set the client token for the current request. Each ORDS handler binds the
     -- x-dbflow-token request header to a parameter and passes it here, because an
     -- undeclared custom header is not exposed via owa_util.get_cgi_env.
-    procedure set_request_token(p_token in varchar2);
+    -- p_client: the ORDS :current_user (the OAuth client; null in token-only
+    -- mode), written to rest_compile_logs by the mutating endpoints (#132).
+    procedure set_request_token(p_token  in varchar2,
+                                p_client in varchar2 default null);
 
     -- API level: the contract with clients, reported by GET /compile
     -- (docs/adr/0005, "Client contract" in readme.md). It only ever goes up.
