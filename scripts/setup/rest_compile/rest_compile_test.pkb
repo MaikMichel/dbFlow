@@ -3021,6 +3021,47 @@ end;
     ut.expect(l_row.rcl_time).to_be_not_null;
   end;
 
+  procedure empty_compile_logs_zero_size is
+    l_after_id number := last_log_id;
+    l_row      rest_compile_logs%rowtype;
+  begin
+    rest_compile.set_request_token(c_test_token, c_test_client);
+    rest_compile.run_payload_rest(p_request_name => 'log_empty_test.sql',
+                                  p_payload      => null,
+                                  p_content_type => 'text/plain');
+
+    l_row := logged_row(l_after_id);
+    ut.expect(l_row.rcl_endpoint).to_equal('compile');
+    ut.expect(l_row.rcl_payload_size).to_equal(0);
+    -- shasum -a 256 of zero bytes
+    ut.expect(l_row.rcl_payload_sha256).to_equal('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+    ut.expect(l_row.rcl_result).to_equal('SUCCESS');
+  end;
+
+  procedure oauth_client_logged_by_name is
+    l_after_id  number := last_log_id;
+    l_row       rest_compile_logs%rowtype;
+    l_client_id user_ords_clients.client_id%type;
+  begin
+    begin
+      select client_id
+        into l_client_id
+        from user_ords_clients
+       where name = 'DBFLOW_REST_COMPILE_API_CLIENT';
+    exception
+      when no_data_found then
+        return; -- token-only install: no OAuth client to look up
+    end;
+
+    rest_compile.set_request_token(c_test_token, l_client_id);
+    rest_compile.run_payload_rest(p_request_name => 'log_client_test.sql',
+                                  p_payload      => clob_to_blob_utf8(to_clob('begin null; end;' || chr(10) || '/' || chr(10))),
+                                  p_content_type => 'text/plain');
+
+    l_row := logged_row(l_after_id);
+    ut.expect(l_row.rcl_client).to_equal('DBFLOW_REST_COMPILE_API_CLIENT');
+  end;
+
   procedure failing_compile_logs_error_row is
     l_after_id number := last_log_id;
     l_row      rest_compile_logs%rowtype;

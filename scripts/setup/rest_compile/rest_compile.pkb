@@ -673,6 +673,20 @@ create or replace package body rest_compile is
         l_size   := dbms_lob.getlength(p_payload);
         l_sha256 := payload_sha256(p_payload);
 
+        -- with OAuth, ORDS gives the client_id as :current_user: log the
+        -- client's name, or the value as it came when no client has that id
+        if l_client is not null then
+            begin
+                select name
+                  into l_client
+                  from user_ords_clients
+                 where client_id = g_request_client;
+            exception
+                when others then
+                    l_client := g_request_client;
+            end;
+        end if;
+
         begin
             l_remote_ip := substr(owa_util.get_cgi_env('REMOTE_ADDR'), 1, 255);
         exception
@@ -1866,9 +1880,11 @@ create or replace package body rest_compile is
                                p_payload      in blob,
                                p_content_type in varchar2) is
         l_response json_object_t;
+        -- an empty request body comes as null: log it as 0 bytes
+        l_logged   blob := case when p_payload is null then empty_blob() else p_payload end;
     begin
         if not check_client_token then
-            log_request('compile', p_request_name, p_payload, false);
+            log_request('compile', p_request_name, l_logged, false);
             return;
         end if;
         owa_util.mime_header('application/json', false);
@@ -1879,7 +1895,7 @@ create or replace package body rest_compile is
                                   p_payload      => p_payload,
                                   p_content_type => p_content_type);
         emit_json_response(l_response);
-        log_request('compile', p_request_name, p_payload, nvl(l_response.get_boolean('success'), false));
+        log_request('compile', p_request_name, l_logged, nvl(l_response.get_boolean('success'), false));
     end run_payload_rest;
 
     procedure run_content_rest(p_fname          in varchar2,

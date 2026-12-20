@@ -1,6 +1,6 @@
 -- Auto-generated install script
 -- Source definition: install.def
--- Generated at: 2026-12-20 13:42:07 +0100
+-- Generated at: 2026-12-20 14:12:33 +0100
 
 set define off
 
@@ -161,8 +161,9 @@ create or replace package rest_compile is
     -- Set the client token for the current request. Each ORDS handler binds the
     -- x-dbflow-token request header to a parameter and passes it here, because an
     -- undeclared custom header is not exposed via owa_util.get_cgi_env.
-    -- p_client: the ORDS :current_user (the OAuth client; null in token-only
-    -- mode), written to rest_compile_logs by the mutating endpoints (#132).
+    -- p_client: the ORDS :current_user (the OAuth client_id; null in
+    -- token-only mode). The mutating endpoints log the client's name in
+    -- rest_compile_logs (#132).
     procedure set_request_token(p_token  in varchar2,
                                 p_client in varchar2 default null);
 
@@ -903,6 +904,20 @@ create or replace package body rest_compile is
         -- handler below; and not in SQL: a private function can't be called there
         l_size   := dbms_lob.getlength(p_payload);
         l_sha256 := payload_sha256(p_payload);
+
+        -- with OAuth, ORDS gives the client_id as :current_user: log the
+        -- client's name, or the value as it came when no client has that id
+        if l_client is not null then
+            begin
+                select name
+                  into l_client
+                  from user_ords_clients
+                 where client_id = g_request_client;
+            exception
+                when others then
+                    l_client := g_request_client;
+            end;
+        end if;
 
         begin
             l_remote_ip := substr(owa_util.get_cgi_env('REMOTE_ADDR'), 1, 255);
@@ -2097,9 +2112,11 @@ create or replace package body rest_compile is
                                p_payload      in blob,
                                p_content_type in varchar2) is
         l_response json_object_t;
+        -- an empty request body comes as null: log it as 0 bytes
+        l_logged   blob := case when p_payload is null then empty_blob() else p_payload end;
     begin
         if not check_client_token then
-            log_request('compile', p_request_name, p_payload, false);
+            log_request('compile', p_request_name, l_logged, false);
             return;
         end if;
         owa_util.mime_header('application/json', false);
@@ -2110,7 +2127,7 @@ create or replace package body rest_compile is
                                   p_payload      => p_payload,
                                   p_content_type => p_content_type);
         emit_json_response(l_response);
-        log_request('compile', p_request_name, p_payload, nvl(l_response.get_boolean('success'), false));
+        log_request('compile', p_request_name, l_logged, nvl(l_response.get_boolean('success'), false));
     end run_payload_rest;
 
     procedure run_content_rest(p_fname          in varchar2,

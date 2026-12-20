@@ -69,11 +69,11 @@ Every call of an endpoint that changes the database (`compile`, `compileschema`,
 | `rcl_time` | time of the request (`timestamp with time zone`) |
 | `rcl_endpoint` | the endpoint, e.g. `compile` |
 | `rcl_file_name` | the `file-name` header (`compile`) or the file to remove (`rmstaticfile`) |
-| `rcl_payload_size` | size of the request body in bytes, null without one |
-| `rcl_payload_sha256` | SHA-256 of the request body (hex), null without one |
+| `rcl_payload_size` | size of the request body in bytes (0 for an empty `compile` body), null for endpoints without a body |
+| `rcl_payload_sha256` | SHA-256 of the request body (hex), null for endpoints without a body |
 | `rcl_result` | `SUCCESS` or `ERROR` (the `success` flag of the JSON response) |
 | `rcl_http_status` | HTTP status of the response; errors in the JSON response are sent with 200 |
-| `rcl_client` | the OAuth client (ORDS `:current_user`), null in token-only mode |
+| `rcl_client` | the name of the OAuth client (ORDS gives its `client_id` as `:current_user`, which is looked up in `user_ords_clients`), null in token-only mode |
 | `rcl_remote_ip` | the remote address as ORDS sees it (`REMOTE_ADDR`) |
 
 The script content and the payload are never stored: to check which file was deployed, compare its SHA-256 (`shasum -a 256 <file>` for a plain payload). The read-only endpoints (`GET compile` and the exports) are not logged. Old rows are not cleaned up automatically.

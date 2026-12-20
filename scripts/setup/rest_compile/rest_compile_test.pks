@@ -222,6 +222,16 @@ create or replace package rest_compile_test is
   --%aftertest(restore_client_token)
   procedure compile_logs_success_row;
 
+  --%test(a compile with an empty body logs payload size 0 and the SHA-256 of the empty payload)
+  --%beforetest(install_test_token)
+  --%aftertest(restore_client_token)
+  procedure empty_compile_logs_zero_size;
+
+  --%test(with OAuth, the client_id ORDS gives as :current_user is logged as the client's name; token-only installs pass)
+  --%beforetest(install_test_token)
+  --%aftertest(restore_client_token)
+  procedure oauth_client_logged_by_name;
+
   --%test(a failing compile writes one log row with result ERROR and the HTTP status of the response)
   --%beforetest(install_test_token)
   --%aftertest(restore_client_token)

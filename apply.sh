@@ -2111,7 +2111,7 @@ EOF
             exit 3
           fi
         else
-          timelog "Installing $line using REST API Num: ${target_app_id} Workspace: ${REST_WORKSPACE} Schema: ${REST_APP_SCHEMA} Original Num: ${original_app_id}"
+          timelog "Installing $line using REST API Num: ${target_app_id} Original Num: ${original_app_id}"
           if ! run_app_import_rest "${REST_APP_SCHEMA}" "${target_app_id}" "${original_app_id}"; then
             timelog "ERROR when executing ${line}" "${failure}"
             exit 3
