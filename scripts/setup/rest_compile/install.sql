@@ -1,6 +1,6 @@
 -- Auto-generated install script
 -- Source definition: install.def
--- Generated at: 2026-12-19 17:39:15 +0100
+-- Generated at: 2026-12-20 11:50:51 +0100
 
 set define off
 
@@ -418,6 +418,23 @@ create or replace package body rest_compile is
         return l_array;
     end to_json_array_t;
 
+    -- statement_preview without credentials (#133): replaces with ***, case
+    -- ignored, the word after IDENTIFIED BY and the value after password,
+    -- pwd, secret or token followed by = or =>, quoted or not. Matches
+    -- inside longer names too (p_password =>, client_secret =): too much
+    -- hidden is fine, too little is not.
+    function redact_credentials(p_text in clob) return clob is
+        l_text clob;
+    begin
+        l_text := regexp_replace(p_text,
+                                 '(identified[[:space:]]+by[[:space:]]+)("[^"]*"|''[^'']*''|[^[:space:];]+)',
+                                 '\1***', 1, 0, 'i');
+        l_text := regexp_replace(l_text,
+                                 '((password|pwd|secret|token)[[:space:]]*=>?[[:space:]]*)("[^"]*"|''[^'']*''|[^[:space:],;)]+)',
+                                 '\1***', 1, 0, 'i');
+        return l_text;
+    end redact_credentials;
+
     function get_user_errors(p_file_name in varchar2) return json_array_t is
         l_finding json_object_t := json_object_t(); 
         l_return  json_array_t  := json_array_t;
@@ -471,7 +488,7 @@ create or replace package body rest_compile is
         end if;
 
         if p_stmt is not null then
-            l_entry.put('statement_preview', to_json_array_t(p_stmt));
+            l_entry.put('statement_preview', to_json_array_t(redact_credentials(p_stmt)));
         end if;
         if p_user_errors is not null then
             l_entry.put('user_errors', p_user_errors);
@@ -4135,15 +4152,20 @@ prompt >> Executing rest_compile_api_priv.sql
 declare
     l_roles_arr    owa.vc_arr;
     l_patterns_arr owa.vc_arr;
+    l_modules_arr  owa.vc_arr;
 begin
     l_roles_arr(1)    := 'DBFLOW_REST_COMPILE_API_ROLE';
     l_patterns_arr(1) := '/dbflow/deploy/*';
+    -- bound to the module as well, so every handler of the module stays
+    -- protected even if a pattern of it does not match (#133)
+    l_modules_arr(1)  := 'com.dbflow.deploy';
 
     --  Define privilige and assign it to the role
     ords.define_privilege(
       p_privilege_name => 'DBFLOW_REST_COMPILE_API_PRIV',
       p_roles          => l_roles_arr,
       p_patterns       => l_patterns_arr,
+      p_modules        => l_modules_arr,
       p_label          => 'dbFlow REST compile',
       p_description    => 'Allow using dbFlow REST compile endpoint'
     );

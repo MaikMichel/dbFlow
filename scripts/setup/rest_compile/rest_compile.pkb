@@ -225,6 +225,23 @@ create or replace package body rest_compile is
         return l_array;
     end to_json_array_t;
 
+    -- statement_preview without credentials (#133): replaces with ***, case
+    -- ignored, the word after IDENTIFIED BY and the value after password,
+    -- pwd, secret or token followed by = or =>, quoted or not. Matches
+    -- inside longer names too (p_password =>, client_secret =): too much
+    -- hidden is fine, too little is not.
+    function redact_credentials(p_text in clob) return clob is
+        l_text clob;
+    begin
+        l_text := regexp_replace(p_text,
+                                 '(identified[[:space:]]+by[[:space:]]+)("[^"]*"|''[^'']*''|[^[:space:];]+)',
+                                 '\1***', 1, 0, 'i');
+        l_text := regexp_replace(l_text,
+                                 '((password|pwd|secret|token)[[:space:]]*=>?[[:space:]]*)("[^"]*"|''[^'']*''|[^[:space:],;)]+)',
+                                 '\1***', 1, 0, 'i');
+        return l_text;
+    end redact_credentials;
+
     function get_user_errors(p_file_name in varchar2) return json_array_t is
         l_finding json_object_t := json_object_t(); 
         l_return  json_array_t  := json_array_t;
@@ -278,7 +295,7 @@ create or replace package body rest_compile is
         end if;
 
         if p_stmt is not null then
-            l_entry.put('statement_preview', to_json_array_t(p_stmt));
+            l_entry.put('statement_preview', to_json_array_t(redact_credentials(p_stmt)));
         end if;
         if p_user_errors is not null then
             l_entry.put('user_errors', p_user_errors);
