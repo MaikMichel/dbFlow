@@ -29,6 +29,15 @@ create or replace package body rest_compile is
     g_exp_objects_found boolean := false;
     g_exp_files         t_array;
 
+    -- enable-warnings carries a dbms_warning setting string, e.g.
+    -- ENABLE:ALL,DISABLE:(5050,6009): entries of
+    -- (ENABLE|DISABLE|ERROR):(ALL|SEVERE|PERFORMANCE|INFORMATIONAL|<number>|(<number>,...)),
+    -- comma separated, case ignored (#130)
+    c_warning_entry constant varchar2(200) :=
+        '(ENABLE|DISABLE|ERROR):(ALL|SEVERE|PERFORMANCE|INFORMATIONAL|[0-9]+|\([0-9]+(,[0-9]+)*\))';
+    c_warning_format constant varchar2(200) :=
+        'a dbms_warning setting without quotes, e.g. ENABLE:ALL,DISABLE:(5050,6009)';
+
     /*
     * ANSI color codes for optional debug output.
     *
@@ -73,6 +82,45 @@ create or replace package body rest_compile is
         owa_util.status_line(p_status, p_reason, false);
     end set_http_status;
 
+    -- defined below
+    procedure emit_json_header;
+    procedure emit_json_response(p_response in json_object_t);
+
+    function reason_phrase(p_status in pls_integer) return varchar2 is
+    begin
+        return case p_status
+                   when 400 then 'Bad Request'
+                   when 401 then 'Unauthorized'
+                   else 'Error'
+               end;
+    end reason_phrase;
+
+    /*
+    * The one shape of a rejected request (400, 401): nothing was run.
+    * {success:false, error:<reason phrase>, status:<HTTP status>, message}
+    * Errors while running a script or a compile are not rejections: they are
+    * answered with HTTP 200 and build_error_response (docs/adr/0004).
+    */
+    function rejection(p_status  in pls_integer,
+                       p_message in varchar2) return json_object_t is
+        l_response json_object_t := json_object_t();
+    begin
+        l_response.put('success', false);
+        l_response.put('error', reason_phrase(p_status));
+        l_response.put('status', p_status);
+        l_response.put('message', p_message);
+        return l_response;
+    end rejection;
+
+    -- answer a rejection with its HTTP status (reason phrase to match)
+    procedure emit_rejection(p_response in json_object_t) is
+        l_status pls_integer := p_response.get_number('status');
+    begin
+        set_http_status(l_status, reason_phrase(l_status));
+        emit_json_header;
+        emit_json_response(p_response);
+    end emit_rejection;
+
     function sha256_hex(p_text in varchar2) return varchar2 is
         l_hash varchar2(64);
     begin
@@ -108,10 +156,7 @@ create or replace package body rest_compile is
         l_hash varchar2(64) := client_token_hash;
     begin
         if l_hash is null or g_request_token is null or sha256_hex(g_request_token) <> l_hash then
-            set_http_status(401, 'Unauthorized');
-            owa_util.mime_header('application/json', false);
-            owa_util.http_header_close;
-            sys.htp.p('{"success":false,"error":"Unauthorized","message":"Invalid or missing x-dbflow-token header"}');
+            emit_rejection(rejection(401, 'Invalid or missing x-dbflow-token header'));
             return false;
         end if;
         return true;
@@ -616,13 +661,17 @@ create or replace package body rest_compile is
                           p_success   in boolean) is
         pragma autonomous_transaction;
         l_remote_ip varchar2(255 char);
-        -- computed here: a private function can't be called in SQL
-        l_size      number       := dbms_lob.getlength(p_payload);
-        l_sha256    varchar2(64) := payload_sha256(p_payload);
+        l_size      number;
+        l_sha256    varchar2(64);
         l_result    varchar2(10) := case when p_success then 'SUCCESS' else 'ERROR' end;
         l_status    pls_integer  := g_http_status;
         l_client    varchar2(255 char) := g_request_client;
     begin
+        -- computed here, not in the declarations, so their errors reach the
+        -- handler below; and not in SQL: a private function can't be called there
+        l_size   := dbms_lob.getlength(p_payload);
+        l_sha256 := payload_sha256(p_payload);
+
         begin
             l_remote_ip := substr(owa_util.get_cgi_env('REMOTE_ADDR'), 1, 255);
         exception
@@ -1867,13 +1916,8 @@ create or replace package body rest_compile is
         l_target     json_object_t := json_object_t();
 
         function rejected(p_message in varchar2) return json_object_t is
-            l_response json_object_t := json_object_t();
         begin
-            l_response.put('success', false);
-            l_response.put('error', true);
-            l_response.put('status', 400);
-            l_response.put('message', p_message);
-            return l_response;
+            return rejection(400, p_message);
         end rejected;
     begin
         if p_to_schema is not null and upper(p_to_schema) != l_schema then
@@ -1962,23 +2006,17 @@ create or replace package body rest_compile is
                                  p_application_id   => p_application_id);
 
         if l_response.has('status') then
-            set_http_status(l_response.get_number('status'), 'Bad Request');
+            emit_rejection(l_response);
+        else
+            emit_json_header;
+            append_runtime_logs(l_response);
+            emit_json_response(l_response);
         end if;
-        owa_util.mime_header('application/json', false);
-        sys.htp.p('Cache-Control: no-cache');
-        owa_util.http_header_close;
-
-        append_runtime_logs(l_response);
-        emit_json_response(l_response);
         log_request('impapp', null, clob_to_blob(p_app_file_content),
                     nvl(l_response.get_boolean('success'), false));
     exception
         when others then
-            l_response := build_error_response;
-            owa_util.mime_header('application/json', false);
-            sys.htp.p('Cache-Control: no-cache');
-            owa_util.http_header_close;
-            emit_json_response(l_response);
+            emit_json_error_response;
             log_request('impapp', null, clob_to_blob(p_app_file_content), false);
     end import_app_rest;
 
@@ -2131,15 +2169,6 @@ create or replace package body rest_compile is
         return l_return;
     end get_schema_errors;
 
-    -- enable-warnings carries a dbms_warning setting string, e.g.
-    -- ENABLE:ALL,DISABLE:(5050,6009): entries of
-    -- (ENABLE|DISABLE|ERROR):(ALL|SEVERE|PERFORMANCE|INFORMATIONAL|<number>|(<number>,...)),
-    -- comma separated, case ignored (#127)
-    c_warning_entry constant varchar2(200) :=
-        '(ENABLE|DISABLE|ERROR):(ALL|SEVERE|PERFORMANCE|INFORMATIONAL|[0-9]+|\([0-9]+(,[0-9]+)*\))';
-    c_warning_format constant varchar2(200) :=
-        'a dbms_warning setting without quotes, e.g. ENABLE:ALL,DISABLE:(5050,6009)';
-
     function is_valid_warning_setting(p_value in varchar2) return boolean is
     begin
         -- no whitespace or control characters at all, so that $ cannot
@@ -2152,57 +2181,69 @@ create or replace package body rest_compile is
                             p_db_folder        in varchar2,
                             p_enable_warnings  in varchar2,
                             p_warning_string   in varchar2,
-                            p_warning_excludes in varchar2,
-                            p_status           out pls_integer) return json_object_t is
+                            p_warning_excludes in varchar2) return json_object_t is
         l_response    json_object_t := json_object_t();
         l_info        json_object_t := json_object_t();
         l_errors      json_array_t;
+        l_failure     json_object_t;
         l_compile_all boolean := upper(nvl(p_compile_all, 'FALSE')) = 'TRUE';
         l_start       number  := dbms_utility.get_time;
         l_warnings    varchar2(32767) := trim(p_enable_warnings);
         l_saved       varchar2(32767);
     begin
         reset_logs;
-        p_status := 200;
 
         if l_warnings is not null and not is_valid_warning_setting(l_warnings) then
-            p_status := 400;
-            l_response.put('success', false);
-            l_response.put('error', 'Bad Request');
-            l_response.put('message', 'enable-warnings must be ' || c_warning_format
+            return rejection(400, 'enable-warnings must be ' || c_warning_format
                 || '; nothing was compiled');
-            return l_response;
         end if;
 
         -- the setting applies to this compile only: the pooled ORDS session
-        -- gets its own setting back afterwards, on errors too
+        -- gets its own setting back afterwards (one restore below, whatever
+        -- happened in between)
         if l_warnings is not null then
             l_saved := dbms_warning.get_warning_setting_string;
-            dbms_warning.set_warning_setting_string(l_warnings, 'SESSION');
         end if;
 
         begin
-            -- Never call dbms_session.reset_package here: its deferred reset fires
-            -- when the ORDS handler call ends and wipes ALL package state of the
-            -- pooled session — including the htp/OWA page buffer holding the JSON
-            -- response — before ORDS fetches it (client sees HTTP 555). Stale state
-            -- of recompiled packages is handled by Oracle itself: the next call
-            -- raises ORA-04068 once and reinitializes automatically.
-            dbms_utility.compile_schema(schema => user, compile_all => l_compile_all);
+            if l_warnings is not null then
+                begin
+                    dbms_warning.set_warning_setting_string(l_warnings, 'SESSION');
+                exception
+                    when others then
+                        -- the value has the right form, but dbms_warning
+                        -- refuses it (e.g. an unknown warning number)
+                        l_failure := rejection(400, 'enable-warnings ' || l_warnings
+                            || ' is refused by dbms_warning (' || sqlerrm
+                            || '); it must be ' || c_warning_format
+                            || '; nothing was compiled');
+                end;
+            end if;
 
-            l_errors := get_schema_errors(p_db_folder        => p_db_folder,
-                                          p_warning_string   => p_warning_string,
-                                          p_warning_excludes => p_warning_excludes);
+            if l_failure is null then
+                -- Never call dbms_session.reset_package here: its deferred reset fires
+                -- when the ORDS handler call ends and wipes ALL package state of the
+                -- pooled session — including the htp/OWA page buffer holding the JSON
+                -- response — before ORDS fetches it (client sees HTTP 555). Stale state
+                -- of recompiled packages is handled by Oracle itself: the next call
+                -- raises ORA-04068 once and reinitializes automatically.
+                dbms_utility.compile_schema(schema => user, compile_all => l_compile_all);
+
+                l_errors := get_schema_errors(p_db_folder        => p_db_folder,
+                                              p_warning_string   => p_warning_string,
+                                              p_warning_excludes => p_warning_excludes);
+            end if;
         exception
             when others then
-                if l_warnings is not null then
-                    dbms_warning.set_warning_setting_string(l_saved, 'SESSION');
-                end if;
-                raise;
+                l_failure := build_error_response;
         end;
 
         if l_warnings is not null then
             dbms_warning.set_warning_setting_string(l_saved, 'SESSION');
+        end if;
+
+        if l_failure is not null then
+            return l_failure;
         end if;
 
         l_info.put('compile_all', l_compile_all);
@@ -2225,7 +2266,6 @@ create or replace package body rest_compile is
                                   p_enable_warnings  in varchar2,
                                   p_warning_string   in varchar2,
                                   p_warning_excludes in varchar2) is
-        l_status   pls_integer;
         l_response json_object_t;
     begin
         if not check_client_token then
@@ -2237,14 +2277,14 @@ create or replace package body rest_compile is
                                      p_db_folder        => p_db_folder,
                                      p_enable_warnings  => p_enable_warnings,
                                      p_warning_string   => p_warning_string,
-                                     p_warning_excludes => p_warning_excludes,
-                                     p_status           => l_status);
+                                     p_warning_excludes => p_warning_excludes);
 
-        if l_status != 200 then
-            set_http_status(l_status, 'Bad Request');
+        if l_response.has('status') then
+            emit_rejection(l_response);
+        else
+            emit_json_header;
+            emit_json_response(l_response);
         end if;
-        emit_json_header;
-        emit_json_response(l_response);
         log_request('compileschema', null, null,
                     nvl(l_response.get_boolean('success'), false));
     exception

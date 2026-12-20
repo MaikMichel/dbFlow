@@ -242,6 +242,21 @@ create or replace package rest_compile_test is
   --%aftertest(restore_client_token)
   procedure compile_schema_invalid_warnings_logs_400_row;
 
+  --%test(an impapp request with a wrong client token writes one log row with endpoint impapp, result ERROR and status 401)
+  --%beforetest(install_test_token)
+  --%aftertest(restore_client_token)
+  procedure impapp_wrong_token_logs_401_row;
+
+  --%test(an rmstaticfile request with a wrong client token writes one log row with endpoint rmstaticfile, the file name, result ERROR and status 401)
+  --%beforetest(install_test_token)
+  --%aftertest(restore_client_token)
+  procedure rmstaticfile_wrong_token_logs_401_row;
+
+  --%test(a request with a wrong client token is answered with the rejection shape: success false, error Unauthorized, status 401 and a message)
+  --%beforetest(install_test_token)
+  --%aftertest(restore_client_token)
+  procedure wrong_token_answers_unauthorized_json;
+
   ---- impapp target (#131)
   --%test(impapp with a target_workspace other than the module's own answers 400 naming the expected workspace and imports nothing)
   procedure impapp_rejects_other_workspace;
@@ -254,6 +269,10 @@ create or replace package rest_compile_test is
 
   --%test(impapp with the module's own workspace and schema as target, in any case, imports there)
   procedure impapp_with_matching_target_uses_own_workspace_and_schema;
+
+  ---- OAuth module binding (#133)
+  --%test(with OAuth installed, the privilege DBFLOW_REST_COMPILE_API_PRIV protects the module com.dbflow.deploy; token-only installs pass)
+  procedure oauth_privilege_protects_deploy_module;
 
   ---- statement_preview redaction (#133)
   --%test(statement_preview hides the quoted password after IDENTIFIED BY)
@@ -287,6 +306,10 @@ create or replace package rest_compile_test is
   --%test(compile_schema without an enable-warnings value leaves the warning setting as it is)
   --%aftertest(restore_warning_setting)
   procedure compile_schema_without_warnings_value_changes_nothing;
+
+  --%test(compile_schema with a value that matches the format but that dbms_warning refuses (ENABLE:99999999) gives 400, compiles nothing and leaves the setting as it is)
+  --%aftertest(restore_warning_setting)
+  procedure compile_schema_rejects_value_dbms_warning_refuses;
 
   procedure restore_warning_setting;
 
