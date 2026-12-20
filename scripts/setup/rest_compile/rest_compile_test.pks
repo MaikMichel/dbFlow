@@ -208,6 +208,19 @@ create or replace package rest_compile_test is
   --%test(an anonymous block with a slash line runs, and the statement after it runs too)
   procedure anonymous_block_with_slash_runs;
 
+  ---- impapp target (#131)
+  --%test(impapp with a target_workspace other than the module's own answers 400 naming the expected workspace and imports nothing)
+  procedure impapp_rejects_other_workspace;
+
+  --%test(impapp with a target_schema other than the module's own answers 400 naming the expected schema and imports nothing)
+  procedure impapp_rejects_other_schema;
+
+  --%test(impapp without a target imports into the module's own workspace and schema)
+  procedure impapp_without_target_uses_own_workspace_and_schema;
+
+  --%test(impapp with the module's own workspace and schema as target, in any case, imports there)
+  procedure impapp_with_matching_target_uses_own_workspace_and_schema;
+
   ----
   --%test(runs json fixtures)
   procedure run_all;

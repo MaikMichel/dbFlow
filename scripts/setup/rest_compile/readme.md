@@ -40,7 +40,7 @@ All endpoints live under the module base path `/dbflow/deploy/` and are protecte
 |--------|------|---------|----------|
 | GET  | `compile` | health check, returns `version` and `api_level` | JSON |
 | POST | `compile` | execute a SQL/PLSQL payload (plain or ZIP) | JSON |
-| POST | `impapp` | import an APEX application | JSON |
+| POST | `impapp` | import an APEX application into the module's own workspace and schema (see [Import target](#client-contract)) | JSON |
 | POST | `compileschema` | recompile all/invalid objects of the schema | JSON |
 | POST | `expapp` | export an APEX application (split files) | ZIP |
 | POST | `expplugin` | export an APEX plugin component | ZIP |
@@ -91,7 +91,7 @@ The client token (`REST_CLIENT_TOKEN`) is the secret the install script prints; 
 
 **Header names.** The client token goes in `x-dbflow-token`. Parameters go in the hyphen form of their header (see [Request headers](#request-headers)). `enable-warnings` (`compileschema`) carries only a value such as `ENABLE:ALL`, never a whole `alter session` statement; the server builds the statement itself. **Not yet implemented, comes with [#127](https://github.com/MaikMichel/dbFlow/issues/127):** level 4 still accepts and runs the whole statement and does not validate the value yet.
 
-**Removed parameters.** `impapp` no longer takes `target_workspace` / `target-workspace` or `target_schema` / `target-schema`: an application is always imported into the module's own workspace and schema. Clients do not send them. **Not yet implemented, comes with [#127](https://github.com/MaikMichel/dbFlow/issues/127):** level 4 still takes both parameters, and `apply.sh` still sends them.
+**Import target.** `impapp` always imports into the module's own workspace and schema: the schema that owns `rest_compile` and the APEX workspace it belongs to. Clients do not send `target_workspace` / `target-workspace` or `target_schema` / `target-schema`; `apply.sh` sends neither. A request that still sends one is accepted when the value matches (case ignored), so older clients that send the right target keep working. A value that differs is answered with HTTP 400, `success:false` and a `message` naming the expected workspace or schema, and nothing is imported. Only when the schema belongs to several workspaces does `target-workspace` choose one of them; without it the request is answered with 400.
 
 **Reading the answer of `GET compile`.**
 
