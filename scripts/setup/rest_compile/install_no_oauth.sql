@@ -1,6 +1,6 @@
 -- Auto-generated install script
 -- Source definition: install_no_oauth.def
--- Generated at: 2026-12-20 12:10:45 +0100
+-- Generated at: 2026-12-20 13:09:29 +0100
 
 set define off
 
@@ -315,6 +315,7 @@ create or replace package body rest_compile is
 
     -- defined below
     procedure emit_json_header;
+    procedure emit_json_error_response;
     procedure emit_json_response(p_response in json_object_t);
 
     function reason_phrase(p_status in pls_integer) return varchar2 is
