@@ -652,6 +652,12 @@ end;
           return 'false';
         when '$.message' then
           return p_json.get_string('message');
+        when '$.status' then
+          return to_char(p_json.get_number('status'));
+        when '$.workspace' then
+          return p_json.get_string('workspace');
+        when '$.schema' then
+          return p_json.get_string('schema');
         when '$.info.total_statements' then
           l_info := treat(p_json.get_object('info') as json_object_t);
           return to_char(l_info.get_number('total_statements'));
@@ -2490,6 +2496,168 @@ end;
     ut.expect(l_count).to_equal(3);
 
     drop_rc_ab_tables;
+  end;
+
+    ------ impapp target (#131)
+
+  -- an application id no workspace uses, and a payload that leaves a trace
+  -- (table rc_impapp_marker) if anything of it were run
+  function unused_app_id return number is
+  begin
+    return 987131;
+  end;
+
+  function impapp_marker_payload return clob is
+  begin
+    return to_clob('create table rc_impapp_marker (x number);' || chr(10));
+  end;
+
+  function own_workspace return varchar2 is
+    l_workspace apex_workspace_schemas.workspace_name%type;
+  begin
+    select workspace_name
+      into l_workspace
+      from apex_workspace_schemas
+     where schema = user
+       and rownum = 1;
+    return l_workspace;
+  end;
+
+  procedure expect_nothing_imported is
+    l_count  number;
+    l_app_id number := unused_app_id;
+  begin
+    select count(*) into l_count from user_tables where table_name = 'RC_IMPAPP_MARKER';
+    ut.expect(l_count, 'payload was run').to_equal(0);
+    select count(*) into l_count from apex_applications where application_id = l_app_id;
+    ut.expect(l_count, 'application was installed').to_equal(0);
+  end;
+
+  procedure impapp_rejects_other_workspace is
+    l_result json_object_t;
+  begin
+    l_result := rest_compile.import_app(p_app_file_content => impapp_marker_payload,
+                                        p_to_workspace     => 'NO_SUCH_WORKSPACE_131',
+                                        p_to_schema        => null,
+                                        p_application_id   => unused_app_id);
+
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('false');
+    ut.expect(json_value_varchar2(l_result, '$.status')).to_equal('400');
+    ut.expect(json_value_varchar2(l_result, '$.message')).to_be_like('%NO_SUCH_WORKSPACE_131%');
+    ut.expect(json_value_varchar2(l_result, '$.message')).to_be_like('%' || own_workspace || '%');
+    expect_nothing_imported;
+  end;
+
+  procedure impapp_rejects_other_schema is
+    l_result json_object_t;
+  begin
+    l_result := rest_compile.import_app(p_app_file_content => impapp_marker_payload,
+                                        p_to_workspace     => null,
+                                        p_to_schema        => 'NO_SUCH_SCHEMA_131',
+                                        p_application_id   => unused_app_id);
+
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('false');
+    ut.expect(json_value_varchar2(l_result, '$.status')).to_equal('400');
+    ut.expect(json_value_varchar2(l_result, '$.message')).to_be_like('%NO_SUCH_SCHEMA_131%');
+    ut.expect(json_value_varchar2(l_result, '$.message')).to_be_like('%' || user || '%');
+    expect_nothing_imported;
+  end;
+
+  -- The target is resolved before anything is installed; installing a real
+  -- application needs an export file and is covered by test_endpoints.sh.
+  procedure impapp_without_target_uses_own_workspace_and_schema is
+    l_target json_object_t;
+  begin
+    l_target := rest_compile.import_target(p_to_workspace => null,
+                                           p_to_schema    => null);
+
+    ut.expect(json_value_varchar2(l_target, '$.status')).to_be_null;
+    ut.expect(json_value_varchar2(l_target, '$.workspace')).to_equal(own_workspace);
+    ut.expect(json_value_varchar2(l_target, '$.schema')).to_equal(user);
+  end;
+
+  procedure impapp_with_matching_target_uses_own_workspace_and_schema is
+    l_target json_object_t;
+  begin
+    l_target := rest_compile.import_target(p_to_workspace => lower(own_workspace),
+                                           p_to_schema    => lower(user));
+
+    ut.expect(json_value_varchar2(l_target, '$.status')).to_be_null;
+    ut.expect(json_value_varchar2(l_target, '$.workspace')).to_equal(own_workspace);
+    ut.expect(json_value_varchar2(l_target, '$.schema')).to_equal(user);
+  end;
+
+  ---- statement_preview redaction (#133)
+
+  -- the statement_preview of an unterminated statement: run_payload does not
+  -- run it, it only logs it as a WARNING with its preview
+  function preview_of(p_script in varchar2) return clob is
+    l_result json_object_t;
+    l_entry  json_object_t;
+  begin
+    l_result := rest_compile.run_payload(p_request_name => 'db/ati/sources/rc_redact.sql',
+                                         p_payload      => clob_to_blob_utf8(to_clob(p_script)),
+                                         p_content_type => 'text/plain');
+    l_entry  := treat(l_result.get_array('log_results').get(0) as json_object_t);
+    ut.expect(l_entry.get_string('status')).to_equal('WARNING');
+    return l_entry.get_array('statement_preview').to_clob;
+  end preview_of;
+
+  procedure preview_redacts_identified_by_quoted is
+    l_preview clob;
+  begin
+    l_preview := preview_of('create user rc_redact_u IDENTIFIED BY "Secret1"');
+
+    ut.expect(l_preview).not_to_be_like('%Secret1%');
+    ut.expect(l_preview).to_equal(to_clob('["create user rc_redact_u IDENTIFIED BY ***"]'));
+  end;
+
+  procedure preview_redacts_identified_by_unquoted is
+    l_preview clob;
+  begin
+    l_preview := preview_of('alter user rc_redact_u identified' || chr(10) ||
+                            '  by Secret2 account unlock');
+
+    ut.expect(l_preview).not_to_be_like('%Secret2%');
+    ut.expect(l_preview).to_equal(to_clob('["alter user rc_redact_u identified","by *** account unlock"]'));
+  end;
+
+  procedure preview_redacts_named_argument is
+    l_preview clob;
+  begin
+    l_preview := preview_of('begin' || chr(10) ||
+                            '  rc_pkg.connect(p_user => ''u'', p_password => ''x1'', p_pwd=>Secret3,' || chr(10) ||
+                            '                 p_client_secret => "s3cr3t", p_TOKEN => ''t0k'');');
+
+    ut.expect(l_preview).not_to_be_like('%x1%');
+    ut.expect(l_preview).not_to_be_like('%Secret3%');
+    ut.expect(l_preview).not_to_be_like('%s3cr3t%');
+    ut.expect(l_preview).not_to_be_like('%t0k%');
+    ut.expect(l_preview).to_be_like('%p_user => ''u''%');
+    ut.expect(l_preview).to_be_like('%p_password => ***%');
+    ut.expect(l_preview).to_be_like('%p_TOKEN => ***%');
+  end;
+
+  procedure preview_redacts_assignment is
+    l_preview clob;
+  begin
+    l_preview := preview_of('select ''token=abc'' a, ''PWD = "Geheim"'' b' || chr(10) ||
+                            '  from dual where secret=x9q');
+
+    ut.expect(l_preview).not_to_be_like('%abc%');
+    ut.expect(l_preview).not_to_be_like('%Geheim%');
+    ut.expect(l_preview).not_to_be_like('%x9q%');
+    ut.expect(l_preview).to_be_like('%token=***%');
+    ut.expect(l_preview).to_be_like('%PWD = ***%');
+  end;
+
+  procedure preview_without_credentials_unchanged is
+    l_preview clob;
+  begin
+    l_preview := preview_of('select token_count, pwd_hint' || chr(10) ||
+                            '  from rc_redact_t where id = 1');
+
+    ut.expect(l_preview).to_equal(to_clob('["select token_count, pwd_hint","from rc_redact_t where id = 1"]'));
   end;
 
     ------

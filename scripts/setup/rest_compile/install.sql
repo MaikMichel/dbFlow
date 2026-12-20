@@ -1,6 +1,6 @@
 -- Auto-generated install script
 -- Source definition: install.def
--- Generated at: 2026-12-20 11:55:37 +0100
+-- Generated at: 2026-12-20 11:56:06 +0100
 
 set define off
 
@@ -121,6 +121,19 @@ create or replace package rest_compile is
     function run_content(p_fname          in varchar2,
                          p_script_content in clob) return json_object_t;
 
+    -- impapp (#131): an application is always imported into the module's
+    -- own schema (the owner of rest_compile) and the APEX workspace that
+    -- schema belongs to. A requested target is optional; when it is given and
+    -- differs (case-insensitive), the answer is {success:false, status:400,
+    -- message naming the expected value} and nothing is imported.
+    -- import_target resolves the target: {workspace, schema} or the 400 answer.
+    function import_target(p_to_workspace in varchar2,
+                           p_to_schema    in varchar2) return json_object_t;
+    function import_app(p_app_file_content in clob,
+                        p_to_workspace     in varchar2,
+                        p_to_schema        in varchar2,
+                        p_application_id   in number) return json_object_t;
+
     procedure import_app_rest( p_app_file_content   in clob,
                                 p_to_workspace       in varchar2,
                                 p_to_schema          in varchar2,
@@ -160,9 +173,9 @@ create or replace package rest_compile is
     -- file-name, ...) because proxies like Akamai or nginx drop request
     -- headers whose names contain underscores.
     -- Level 4 (dbFlow 4.0.0, the minimum of dbFlow 4.0.0): the security fixes
-    -- of #51: the client token in both modes. Not yet implemented, comes
-    -- with #127: impapp without target_workspace / target_schema and the
-    -- value-only enable-warnings header.
+    -- of #51: the client token in both modes, impapp only into the module's
+    -- own workspace and schema (#131). Not yet implemented, comes with #127:
+    -- the value-only enable-warnings header.
     -- c_version is informational: the dbFlow release that last changed
     -- rest_compile. apply.sh compares it between the project's copy of the
     -- install script and the submodule's.
@@ -447,6 +460,23 @@ create or replace package body rest_compile is
         return l_array;
     end to_json_array_t;
 
+    -- statement_preview without credentials (#133): replaces with ***, case
+    -- ignored, the word after IDENTIFIED BY and the value after password,
+    -- pwd, secret or token followed by = or =>, quoted or not. Matches
+    -- inside longer names too (p_password =>, client_secret =): too much
+    -- hidden is fine, too little is not.
+    function redact_credentials(p_text in clob) return clob is
+        l_text clob;
+    begin
+        l_text := regexp_replace(p_text,
+                                 '(identified[[:space:]]+by[[:space:]]+)("[^"]*"|''[^'']*''|[^[:space:];]+)',
+                                 '\1***', 1, 0, 'i');
+        l_text := regexp_replace(l_text,
+                                 '((password|pwd|secret|token)[[:space:]]*=>?[[:space:]]*)("[^"]*"|''[^'']*''|[^[:space:],;)]+)',
+                                 '\1***', 1, 0, 'i');
+        return l_text;
+    end redact_credentials;
+
     function get_user_errors(p_file_name in varchar2) return json_array_t is
         l_finding json_object_t := json_object_t(); 
         l_return  json_array_t  := json_array_t;
@@ -500,7 +530,7 @@ create or replace package body rest_compile is
         end if;
 
         if p_stmt is not null then
-            l_entry.put('statement_preview', to_json_array_t(p_stmt));
+            l_entry.put('statement_preview', to_json_array_t(redact_credentials(p_stmt)));
         end if;
         if p_user_errors is not null then
             l_entry.put('user_errors', p_user_errors);
@@ -2045,36 +2075,87 @@ create or replace package body rest_compile is
 
 
 
-    procedure import_app( p_app_file_content   in clob,
-                         p_to_workspace       in varchar2,
-                         p_to_schema          in varchar2,
-                         p_application_id     in number )  is
-        l_files         apex_t_export_files := apex_t_export_files();
-        l_workspace_id	apex_workspaces.workspace_id%type;
+    function import_target(p_to_workspace in varchar2,
+                           p_to_schema    in varchar2) return json_object_t is
+        -- rest_compile is definer's rights: current_user is its owner
+        l_schema     varchar2(128 char) := sys_context('userenv', 'current_user');
+        l_workspaces apex_t_varchar2;
+        l_workspace  varchar2(255 char);
+        l_target     json_object_t := json_object_t();
+
+        function rejected(p_message in varchar2) return json_object_t is
+            l_response json_object_t := json_object_t();
+        begin
+            l_response.put('success', false);
+            l_response.put('error', true);
+            l_response.put('status', 400);
+            l_response.put('message', p_message);
+            return l_response;
+        end rejected;
     begin
+        if p_to_schema is not null and upper(p_to_schema) != l_schema then
+            return rejected('target_schema ' || p_to_schema || ' is not allowed: '
+                         || 'rest_compile imports only into its own schema ' || l_schema);
+        end if;
+
+        select upper(workspace_name)
+          bulk collect into l_workspaces
+          from apex_workspace_schemas
+         where schema = l_schema
+         order by workspace_name;
+
+        if l_workspaces.count = 0 then
+            raise_application_error(-20001, 'Schema ' || l_schema || ' is not assigned to an APEX workspace');
+        end if;
+
+        if p_to_workspace is not null then
+            if upper(p_to_workspace) not member of l_workspaces then
+                return rejected('target_workspace ' || p_to_workspace || ' is not allowed: '
+                             || 'rest_compile imports only into its own workspace '
+                             || apex_string.join(l_workspaces, ', '));
+            end if;
+            l_workspace := upper(p_to_workspace);
+        elsif l_workspaces.count > 1 then
+            return rejected('Schema ' || l_schema || ' belongs to several workspaces ('
+                         || apex_string.join(l_workspaces, ', ')
+                         || '): send target-workspace with one of them');
+        else
+            l_workspace := l_workspaces(1);
+        end if;
+
+        l_target.put('workspace', l_workspace);
+        l_target.put('schema', l_schema);
+        return l_target;
+    end import_target;
+
+    function import_app(p_app_file_content in clob,
+                        p_to_workspace     in varchar2,
+                        p_to_schema        in varchar2,
+                        p_application_id   in number) return json_object_t is
+        l_target   json_object_t := import_target(p_to_workspace, p_to_schema);
+        l_files    apex_t_export_files := apex_t_export_files();
+        l_response json_object_t := json_object_t();
+    begin
+        if l_target.has('status') then
+            return l_target;
+        end if;
 
         l_files.extend(1);
         l_files( 1 ) := apex_t_export_file( 'import-app.sql', p_app_file_content );
 
-        log('Workspace: ' || p_to_workspace);
-        log('Schema: ' || p_to_schema);
+        log('Workspace: ' || l_target.get_string('workspace'));
+        log('Schema: ' || l_target.get_string('schema'));
         log('Application ID: ' || p_application_id);
 
-        -- select workspace_id
-        --   into l_workspace_id
-        --   from apex_workspaces
-        --  where workspace = p_to_workspace;
-
-        -- apex_application_install.set_workspace_id(l_workspace_id);
-
-        apex_util.set_workspace(p_to_workspace);
-        -- apex_application_install.generate_offset;
-        apex_application_install.set_schema( p_to_schema );
-        apex_application_install.set_application_id(p_application_id );
+        apex_util.set_workspace(l_target.get_string('workspace'));
+        apex_application_install.set_schema(l_target.get_string('schema'));
+        apex_application_install.set_application_id(p_application_id);
 
         apex_application_install.install(p_source             => l_files,
                                          p_overwrite_existing => true );
 
+        l_response.put('success', true);
+        return l_response;
     end import_app;
 
     -- defined with the export helpers below
@@ -2084,7 +2165,7 @@ create or replace package body rest_compile is
                                 p_to_workspace       in varchar2,
                                 p_to_schema          in varchar2,
                                 p_application_id     in number) is
-        l_response json_object_t := json_object_t();
+        l_response json_object_t;
     begin
         if not check_client_token then
             log_request('impapp', null, clob_to_blob(p_app_file_content), false);
@@ -2092,22 +2173,29 @@ create or replace package body rest_compile is
         end if;
         reset_logs;
 
+        l_response := import_app(p_app_file_content => p_app_file_content,
+                                 p_to_workspace     => p_to_workspace,
+                                 p_to_schema        => p_to_schema,
+                                 p_application_id   => p_application_id);
+
+        if l_response.has('status') then
+            set_http_status(l_response.get_number('status'), 'Bad Request');
+        end if;
         owa_util.mime_header('application/json', false);
         sys.htp.p('Cache-Control: no-cache');
         owa_util.http_header_close;
 
-        import_app(p_app_file_content => p_app_file_content,
-                   p_to_workspace     => upper(p_to_workspace),
-                   p_to_schema        => upper(p_to_schema),
-                   p_application_id   => p_application_id);
-
-        l_response.put('success', true);
         append_runtime_logs(l_response);
         emit_json_response(l_response);
-        log_request('impapp', null, clob_to_blob(p_app_file_content), true);
+        log_request('impapp', null, clob_to_blob(p_app_file_content),
+                    nvl(l_response.get_boolean('success'), false));
     exception
         when others then
-            emit_json_response(build_error_response);
+            l_response := build_error_response;
+            owa_util.mime_header('application/json', false);
+            sys.htp.p('Cache-Control: no-cache');
+            owa_util.http_header_close;
+            emit_json_response(l_response);
             log_request('impapp', null, clob_to_blob(p_app_file_content), false);
     end import_app_rest;
 
@@ -3593,7 +3681,7 @@ end;'
       p_source_type        => 'HEADER',
       p_param_type         => 'STRING',
       p_access_method      => 'IN',
-      p_comments           => 'Name of the assigne schema the app should use');
+      p_comments           => 'optional, must be the module''s own schema (#131)');
   ORDS.DEFINE_PARAMETER(
       p_module_name        => 'com.dbflow.deploy',
       p_pattern            => 'impapp',
@@ -3613,7 +3701,7 @@ end;'
       p_source_type        => 'HEADER',
       p_param_type         => 'STRING',
       p_access_method      => 'IN',
-      p_comments           => 'Name of the workspace to import the app to');
+      p_comments           => 'optional, must be the module''s own workspace (#131)');
   ORDS.DEFINE_PARAMETER(
       p_module_name        => 'com.dbflow.deploy',
       p_pattern            => 'impapp',
@@ -4372,15 +4460,20 @@ prompt >> Executing rest_compile_api_priv.sql
 declare
     l_roles_arr    owa.vc_arr;
     l_patterns_arr owa.vc_arr;
+    l_modules_arr  owa.vc_arr;
 begin
     l_roles_arr(1)    := 'DBFLOW_REST_COMPILE_API_ROLE';
     l_patterns_arr(1) := '/dbflow/deploy/*';
+    -- bound to the module as well, so every handler of the module stays
+    -- protected even if a pattern of it does not match (#133)
+    l_modules_arr(1)  := 'com.dbflow.deploy';
 
     --  Define privilige and assign it to the role
     ords.define_privilege(
       p_privilege_name => 'DBFLOW_REST_COMPILE_API_PRIV',
       p_roles          => l_roles_arr,
       p_patterns       => l_patterns_arr,
+      p_modules        => l_modules_arr,
       p_label          => 'dbFlow REST compile',
       p_description    => 'Allow using dbFlow REST compile endpoint'
     );

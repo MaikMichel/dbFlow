@@ -237,6 +237,35 @@ create or replace package rest_compile_test is
   --%aftertest(restore_client_token)
   procedure compile_schema_logs_row;
 
+  ---- impapp target (#131)
+  --%test(impapp with a target_workspace other than the module's own answers 400 naming the expected workspace and imports nothing)
+  procedure impapp_rejects_other_workspace;
+
+  --%test(impapp with a target_schema other than the module's own answers 400 naming the expected schema and imports nothing)
+  procedure impapp_rejects_other_schema;
+
+  --%test(impapp without a target imports into the module's own workspace and schema)
+  procedure impapp_without_target_uses_own_workspace_and_schema;
+
+  --%test(impapp with the module's own workspace and schema as target, in any case, imports there)
+  procedure impapp_with_matching_target_uses_own_workspace_and_schema;
+
+  ---- statement_preview redaction (#133)
+  --%test(statement_preview hides the quoted password after IDENTIFIED BY)
+  procedure preview_redacts_identified_by_quoted;
+
+  --%test(statement_preview hides the unquoted password after identified by, case ignored)
+  procedure preview_redacts_identified_by_unquoted;
+
+  --%test(statement_preview hides the value after password, pwd, secret or token followed by =>)
+  procedure preview_redacts_named_argument;
+
+  --%test(statement_preview hides the value after password, pwd, secret or token followed by =)
+  procedure preview_redacts_assignment;
+
+  --%test(statement_preview of a statement without credentials is unchanged)
+  procedure preview_without_credentials_unchanged;
+
   ----
   --%test(runs json fixtures)
   procedure run_all;

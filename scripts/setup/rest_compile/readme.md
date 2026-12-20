@@ -24,13 +24,15 @@ The accompanying `install.sql` installs the following pieces:
 - the `rest_compile_logs` table, which records the metadata of every mutating request, see [Request log](#request-log)
 - an ORDS module under `/dbflow/deploy/`
 - REST handlers for script execution and APEX application import
-- ORDS role and privilege definitions required to secure the endpoint
+- ORDS role and privilege definitions required to secure the endpoint (the privilege `DBFLOW_REST_COMPILE_API_PRIV` is bound to the module `com.dbflow.deploy` and to the pattern `/dbflow/deploy/*`)
 
 ## How it works
 
 For script deployment, dbFlow sends a file payload to the ORDS endpoint. `rest_compile` accepts plain text content and also supports ZIP payloads that contain exactly one file. The payload is normalized, split into executable statements, and then executed sequentially in the target schema.
 
 The service returns a JSON response with execution status, statement counters, runtime information, and error details where available. This gives calling tools a machine-readable result that can be used for deployment feedback and troubleshooting.
+
+The `statement_preview` of a log entry hides credentials: case ignored, the word after `identified by` and the value after `password`, `pwd`, `secret` or `token` followed by `=` or `=>` (quoted or not) are replaced with `***`. The match also hits longer names such as `p_password =>` or `client_secret =`, so a preview may hide more than a credential.
 
 ## Endpoints
 
@@ -40,7 +42,7 @@ All endpoints live under the module base path `/dbflow/deploy/` and are protecte
 |--------|------|---------|----------|
 | GET  | `compile` | health check, returns `version` and `api_level` | JSON |
 | POST | `compile` | execute a SQL/PLSQL payload (plain or ZIP) | JSON |
-| POST | `impapp` | import an APEX application | JSON |
+| POST | `impapp` | import an APEX application into the module's own workspace and schema (see [Import target](#client-contract)) | JSON |
 | POST | `compileschema` | recompile all/invalid objects of the schema | JSON |
 | POST | `expapp` | export an APEX application (split files) | ZIP |
 | POST | `expplugin` | export an APEX plugin component | ZIP |
@@ -105,11 +107,13 @@ Clients (dbFlow's `apply.sh`, dbFlux) implement against this section.
 | OAuth | `TRUE` (default) | `install.sql` | `Authorization: Bearer <access token>` (client credentials flow against `REST_OAUTH_TOKEN_URL` with `REST_OAUTH_BASIC_B64`) and `x-dbflow-token: <client token>` |
 | Token only | `FALSE` | `install_no_oauth.sql` | `x-dbflow-token: <client token>` |
 
+To switch an OAuth install to token only, run `disable_oauth_protection.sql`: it deletes the OAuth client `DBFLOW_REST_COMPILE_API_CLIENT`, the privilege and the role. It can be run again without error.
+
 The client token (`REST_CLIENT_TOKEN`) is the secret the install script prints; it is mandatory in both modes. Environment variables override `apply.env`. How the token is created, kept and rotated: see [Client token](#client-token).
 
 **Header names.** The client token goes in `x-dbflow-token`. Parameters go in the hyphen form of their header (see [Request headers](#request-headers)). `enable-warnings` (`compileschema`) carries only a value such as `ENABLE:ALL`, never a whole `alter session` statement; the server builds the statement itself. **Not yet implemented, comes with [#127](https://github.com/MaikMichel/dbFlow/issues/127):** level 4 still accepts and runs the whole statement and does not validate the value yet.
 
-**Removed parameters.** `impapp` no longer takes `target_workspace` / `target-workspace` or `target_schema` / `target-schema`: an application is always imported into the module's own workspace and schema. Clients do not send them. **Not yet implemented, comes with [#127](https://github.com/MaikMichel/dbFlow/issues/127):** level 4 still takes both parameters, and `apply.sh` still sends them.
+**Import target.** `impapp` always imports into the module's own workspace and schema: the schema that owns `rest_compile` and the APEX workspace it belongs to. Clients do not send `target_workspace` / `target-workspace` or `target_schema` / `target-schema`; `apply.sh` sends neither. A request that still sends one is accepted when the value matches (case ignored), so older clients that send the right target keep working. A value that differs is answered with HTTP 400, `success:false` and a `message` naming the expected workspace or schema, and nothing is imported. Only when the schema belongs to several workspaces does `target-workspace` choose one of them; without it the request is answered with 400.
 
 **Reading the answer of `GET compile`.**
 
