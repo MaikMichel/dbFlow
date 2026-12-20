@@ -4,6 +4,15 @@ create or replace package body rest_compile_test is
     -- the session's warning setting before a compile_schema test (#130)
     g_saved_warning_setting varchar2(32767);
 
+    -- request log tests (#132)
+    -- known client token of the request log tests (lower case: set_request_token
+    -- lowers the header value)
+    c_test_token   constant varchar2(64) := 'rc-request-log-test-token';
+    c_test_client  constant varchar2(64) := 'dbflow_test_client';
+    c_test_ip      constant varchar2(64) := '192.0.2.10';
+    -- the spec of rest_compile_config before install_test_token, null if none
+    g_saved_config clob;
+
     g_fixtures constant clob := q'~[
       {
         "name": "collects_plsql_block",
@@ -1357,7 +1366,6 @@ end;
   procedure runs_plain_blob_payload is
     l_payload   blob;
     l_result    json_object_t;
-    l_log_count number;
   begin
     l_payload := clob_to_blob_utf8(to_clob('begin null; end;' || chr(10) || '/' || chr(10)));
 
@@ -1369,21 +1377,11 @@ end;
     ut.expect(json_value_varchar2(l_result, '$.file_name')).to_equal('plain_payload_test.sql');
     ut.expect(json_value_varchar2(l_result, '$.is_zip')).to_equal('false');
     ut.expect(json_value_varchar2(l_result, '$.info.total_statements')).to_equal('1');
-
-    select count(*)
-      into l_log_count
-      from rest_compile_logs
-     where rcl_fname = 'plain_payload_test.sql'
-       and rcl_is_zip = 'N'
-       and rcl_content_type = 'text/plain';
-
-    ut.expect(l_log_count).to_equal(1);
   end;
 
   procedure runs_single_file_zip_payload is
     l_payload   blob;
     l_result    json_object_t;
-    l_log_count number;
   begin
     l_payload := create_zip_payload(p_file_name    => 'db/ati/demo_zip_payload.sql',
                                     p_file_content => to_clob('begin null; end;' || chr(10) || '/' || chr(10)));
@@ -1396,15 +1394,6 @@ end;
     ut.expect(json_value_varchar2(l_result, '$.file_name')).to_equal('db/ati/demo_zip_payload.sql');
     ut.expect(json_value_varchar2(l_result, '$.is_zip')).to_equal('true');
     ut.expect(json_value_varchar2(l_result, '$.info.total_statements')).to_equal('1');
-
-    select count(*)
-      into l_log_count
-      from rest_compile_logs
-     where rcl_fname = 'db/ati/demo_zip_payload.sql'
-       and rcl_is_zip = 'Y'
-       and rcl_content_type = 'application/zip';
-
-    ut.expect(l_log_count).to_equal(1);
   end;
 
   procedure rejects_multi_file_zip_payload is
@@ -2867,6 +2856,189 @@ end;
 
 
     ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, '/*', 1, 1)).to_be_greater_than(0);
+  end;
+
+  -- ===================================================================
+  -- request log (#132)
+  -- ===================================================================
+
+  -- OWA environment of an ORDS request, so that the _rest endpoints can
+  -- write their response and read the remote address
+  procedure init_owa is
+    l_names  owa.vc_arr;
+    l_values owa.vc_arr;
+  begin
+    l_names(1) := 'REMOTE_ADDR';    l_values(1) := c_test_ip;
+    l_names(2) := 'REQUEST_METHOD'; l_values(2) := 'POST';
+    owa.init_cgi_env(2, l_names, l_values);
+    htp.init;
+  end;
+
+  procedure install_test_token is
+    l_hash varchar2(64);
+  begin
+    g_saved_config := null;
+    for s in (select text
+                from user_source
+               where name = 'REST_COMPILE_CONFIG'
+                 and type = 'PACKAGE'
+               order by line)
+    loop
+      g_saved_config := g_saved_config || s.text;
+    end loop;
+
+    select lower(rawtohex(standard_hash(c_test_token, 'SHA256')))
+      into l_hash
+      from dual;
+
+    execute immediate 'create or replace package rest_compile_config is' || chr(10)
+                   || '  c_client_token_hash constant varchar2(64) := ''' || l_hash || ''';' || chr(10)
+                   || 'end rest_compile_config;';
+    init_owa;
+  end;
+
+  procedure restore_client_token is
+  begin
+    if g_saved_config is not null then
+      execute immediate 'create or replace ' || rtrim(g_saved_config, chr(10));
+    else
+      execute immediate 'drop package rest_compile_config';
+    end if;
+    g_saved_config := null;
+  end;
+
+  -- highest log id before a request: the request's rows have higher ids
+  function last_log_id return number is
+    l_id number;
+  begin
+    select nvl(max(rcl_id), 0) into l_id from rest_compile_logs;
+    return l_id;
+  end;
+
+  -- the one row a request wrote after p_after_id; fails the test on
+  -- no row or more than one
+  function logged_row(p_after_id in number) return rest_compile_logs%rowtype is
+    l_count number;
+    l_row   rest_compile_logs%rowtype;
+  begin
+    select count(*) into l_count from rest_compile_logs where rcl_id > p_after_id;
+    ut.expect(l_count, 'log rows written by the request').to_equal(1);
+
+    select * into l_row from rest_compile_logs where rcl_id > p_after_id;
+    return l_row;
+  end;
+
+  procedure request_log_holds_no_content is
+    l_count number;
+  begin
+    select count(*)
+      into l_count
+      from user_tab_columns
+     where table_name = 'REST_COMPILE_LOGS'
+       and data_type in ('CLOB', 'NCLOB', 'BLOB', 'BFILE', 'LONG', 'LONG RAW');
+
+    ut.expect(l_count).to_equal(0);
+  end;
+
+  procedure compile_logs_success_row is
+    l_after_id number := last_log_id;
+    l_row      rest_compile_logs%rowtype;
+  begin
+    rest_compile.set_request_token(c_test_token, c_test_client);
+    rest_compile.run_payload_rest(p_request_name => 'log_success_test.sql',
+                                  p_payload      => clob_to_blob_utf8(to_clob('begin null; end;' || chr(10) || '/' || chr(10))),
+                                  p_content_type => 'text/plain');
+
+    l_row := logged_row(l_after_id);
+    ut.expect(l_row.rcl_endpoint).to_equal('compile');
+    ut.expect(l_row.rcl_file_name).to_equal('log_success_test.sql');
+    ut.expect(l_row.rcl_payload_size).to_equal(19);
+    -- shasum -a 256 of the 19 bytes 'begin null; end;\n/\n'
+    ut.expect(l_row.rcl_payload_sha256).to_equal('fda11a2aefa3fbc945f0596b28c10932c358e211e96da8b9ba56e84f90ae8bc5');
+    ut.expect(l_row.rcl_result).to_equal('SUCCESS');
+    ut.expect(l_row.rcl_http_status).to_equal(200);
+    ut.expect(l_row.rcl_client).to_equal(c_test_client);
+    ut.expect(l_row.rcl_remote_ip).to_equal(c_test_ip);
+    ut.expect(l_row.rcl_time).to_be_not_null;
+  end;
+
+  procedure failing_compile_logs_error_row is
+    l_after_id number := last_log_id;
+    l_row      rest_compile_logs%rowtype;
+  begin
+    rest_compile.set_request_token(c_test_token, c_test_client);
+    -- a zip with two files is rejected: the response is an error JSON
+    rest_compile.run_payload_rest(p_request_name => 'log_error_test.zip',
+                                  p_payload      => create_zip_payload(p_file_name           => 'a.sql',
+                                                                       p_file_content        => to_clob('select 1 from dual;'),
+                                                                       p_second_file_name    => 'b.sql',
+                                                                       p_second_file_content => to_clob('select 2 from dual;')),
+                                  p_content_type => 'application/zip');
+
+    l_row := logged_row(l_after_id);
+    ut.expect(l_row.rcl_endpoint).to_equal('compile');
+    ut.expect(l_row.rcl_file_name).to_equal('log_error_test.zip');
+    ut.expect(l_row.rcl_result).to_equal('ERROR');
+    -- the error JSON is sent with HTTP 200 (clients read success:false)
+    ut.expect(l_row.rcl_http_status).to_equal(200);
+    ut.expect(l_row.rcl_payload_size).to_be_greater_than(0);
+  end;
+
+  procedure wrong_token_logs_401_row is
+    l_after_id number := last_log_id;
+    l_row      rest_compile_logs%rowtype;
+  begin
+    rest_compile.set_request_token('not-the-client-token', null);
+    rest_compile.run_payload_rest(p_request_name => 'log_401_test.sql',
+                                  p_payload      => clob_to_blob_utf8(to_clob('begin null; end;' || chr(10) || '/' || chr(10))),
+                                  p_content_type => 'text/plain');
+
+    l_row := logged_row(l_after_id);
+    ut.expect(l_row.rcl_endpoint).to_equal('compile');
+    ut.expect(l_row.rcl_file_name).to_equal('log_401_test.sql');
+    ut.expect(l_row.rcl_result).to_equal('ERROR');
+    ut.expect(l_row.rcl_http_status).to_equal(401);
+    ut.expect(l_row.rcl_client).to_be_null;
+    ut.expect(l_row.rcl_remote_ip).to_equal(c_test_ip);
+  end;
+
+  procedure compile_schema_logs_row is
+    l_after_id number := last_log_id;
+    l_row      rest_compile_logs%rowtype;
+  begin
+    rest_compile.set_request_token(c_test_token, c_test_client);
+    rest_compile.compile_schema_rest(p_compile_all      => 'FALSE',
+                                     p_db_folder        => null,
+                                     p_enable_warnings  => null,
+                                     p_warning_string   => null,
+                                     p_warning_excludes => null);
+
+    l_row := logged_row(l_after_id);
+    ut.expect(l_row.rcl_endpoint).to_equal('compileschema');
+    ut.expect(l_row.rcl_result).to_equal('SUCCESS');
+    ut.expect(l_row.rcl_http_status).to_equal(200);
+    ut.expect(l_row.rcl_payload_size).to_be_null;
+    ut.expect(l_row.rcl_payload_sha256).to_be_null;
+  end;
+
+  -- #130's 400 for an invalid enable-warnings value goes through
+  -- set_http_status, so the log row records it (#132)
+  procedure compile_schema_invalid_warnings_logs_400_row is
+    l_after_id number := last_log_id;
+    l_row      rest_compile_logs%rowtype;
+  begin
+    rest_compile.set_request_token(c_test_token, c_test_client);
+    rest_compile.compile_schema_rest(p_compile_all      => 'FALSE',
+                                     p_db_folder        => null,
+                                     p_enable_warnings  => q'[alter session set plsql_warnings='ENABLE:ALL']',
+                                     p_warning_string   => null,
+                                     p_warning_excludes => null);
+
+    l_row := logged_row(l_after_id);
+    ut.expect(l_row.rcl_endpoint).to_equal('compileschema');
+    ut.expect(l_row.rcl_result).to_equal('ERROR');
+    ut.expect(l_row.rcl_http_status).to_equal(400);
+    ut.expect(l_row.rcl_client).to_equal(c_test_client);
   end;
 
 end;

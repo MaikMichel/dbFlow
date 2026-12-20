@@ -21,7 +21,7 @@ This makes it possible to deploy selected database changes through a controlled 
 The accompanying `install.sql` installs the following pieces:
 
 - the `rest_compile` PL/SQL package, which parses and executes incoming deployment content
-- the `rest_compile_logs` table, which stores the received payload and request metadata for traceability
+- the `rest_compile_logs` table, which records the metadata of every mutating request, see [Request log](#request-log)
 - an ORDS module under `/dbflow/deploy/`
 - REST handlers for script execution and APEX application import
 - ORDS role and privilege definitions required to secure the endpoint (the privilege `DBFLOW_REST_COMPILE_API_PRIV` is bound to the module `com.dbflow.deploy` and to the pattern `/dbflow/deploy/*`)
@@ -60,11 +60,29 @@ Endpoint parameters are passed as HTTP request headers. Since version 1.3.0 ever
 
 Clients should always send the hyphen form: reverse proxies and CDNs in front of ORDS (Akamai, nginx with its default `underscores_in_headers off`, ...) silently drop request headers whose names contain underscores, which makes the parameter arrive as `NULL` on the server. The underscore form is kept only for older clients on installations that are reached without such a proxy.
 
+## Request log
+
+Every call of an endpoint that changes the database (`compile`, `compileschema`, `impapp`, `rmstaticfile`) writes one row to `rest_compile_logs`, also when the request is rejected (wrong client token: 401) or fails. The row is written in an autonomous transaction, so it survives a rollback or a failing request.
+
+| Column | Content |
+|--------|---------|
+| `rcl_time` | time of the request (`timestamp with time zone`) |
+| `rcl_endpoint` | the endpoint, e.g. `compile` |
+| `rcl_file_name` | the `file-name` header (`compile`) or the file to remove (`rmstaticfile`) |
+| `rcl_payload_size` | size of the request body in bytes, null without one |
+| `rcl_payload_sha256` | SHA-256 of the request body (hex), null without one |
+| `rcl_result` | `SUCCESS` or `ERROR` (the `success` flag of the JSON response) |
+| `rcl_http_status` | HTTP status of the response; errors in the JSON response are sent with 200 |
+| `rcl_client` | the OAuth client (ORDS `:current_user`), null in token-only mode |
+| `rcl_remote_ip` | the remote address as ORDS sees it (`REMOTE_ADDR`) |
+
+The script content and the payload are never stored: to check which file was deployed, compare its SHA-256 (`shasum -a 256 <file>` for a plain payload). The read-only endpoints (`GET compile` and the exports) are not logged. Old rows are not cleaned up automatically.
+
 ## Versioning and upgrades
 
 `GET /dbflow/deploy/compile` returns the installed package `version` and an `api_level`. The `api_level` is the contract with clients, see [Client contract](#client-contract). The `version` (`c_version` in `rest_compile.pks`) is only informational: it names the dbFlow release that last changed rest_compile (4.0.0 for `api_level` 4).
 
-Upgrading means updating the dbFlow submodule first and then re-running the install script of your mode (`install.sql` or `install_no_oauth.sql`) in the target schema (all objects are created with `create or replace`, the ORDS module definition is re-applied). The client token and the OAuth client are kept. Note that re-running the install script drops and recreates the `rest_compile_logs` table, so previously logged payloads are lost.
+Upgrading means updating the dbFlow submodule first and then re-running the install script of your mode (`install.sql` or `install_no_oauth.sql`) in the target schema (all objects are created with `create or replace`, the ORDS module definition is re-applied). The client token and the OAuth client are kept. Note that re-running the install script drops and recreates the `rest_compile_logs` table, so previously logged requests are lost.
 
 In a dbFlow project the script to upload lives in `db/_setup/rest_compile/`, a copy that `setup.sh` takes from `.dbFlow/scripts/setup/rest_compile/` (the SQL Workshop upload dialog does not show the hidden `.dbFlow/` folder). `setup.sh --generate` copies only the script of the project's mode, plus this readme. After a submodule update, or after changing `REST_USES_OAUTH`, refresh the copy with:
 

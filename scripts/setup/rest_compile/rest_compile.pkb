@@ -19,6 +19,10 @@ create or replace package body rest_compile is
     -- true once an ORDS handler has called set_request_token in this session:
     -- rotate_client_token and install_client_token refuse to run then
     g_rest_request  boolean := false;
+    -- request log (#132): ORDS :current_user of the current request and the
+    -- HTTP status its response was given (see set_http_status)
+    g_request_client varchar2(255 char);
+    g_http_status    pls_integer := 200;
 
     -- state for the schema DDL export helpers (see export_schema_rest)
     c_exp_crlf          constant varchar2(10) := chr(13)||chr(10);
@@ -49,11 +53,25 @@ create or replace package body rest_compile is
         g_warning_count := 0;
     end reset_logs;
 
-    procedure set_request_token(p_token in varchar2) is
+    procedure set_request_token(p_token  in varchar2,
+                                p_client in varchar2 default null) is
     begin
-        g_rest_request  := true;
-        g_request_token := lower(trim(p_token));
+        g_rest_request   := true;
+        g_request_token  := lower(trim(p_token));
+        g_request_client := substr(p_client, 1, 255);
+        g_http_status    := 200;
     end set_request_token;
+
+    /*
+    * Set the HTTP status of the response. Use this instead of
+    * owa_util.status_line, so that rest_compile_logs records the status.
+    */
+    procedure set_http_status(p_status in pls_integer,
+                              p_reason in varchar2) is
+    begin
+        g_http_status := p_status;
+        owa_util.status_line(p_status, p_reason, false);
+    end set_http_status;
 
     function sha256_hex(p_text in varchar2) return varchar2 is
         l_hash varchar2(64);
@@ -90,7 +108,7 @@ create or replace package body rest_compile is
         l_hash varchar2(64) := client_token_hash;
     begin
         if l_hash is null or g_request_token is null or sha256_hex(g_request_token) <> l_hash then
-            owa_util.status_line(401, 'Unauthorized', false);
+            set_http_status(401, 'Unauthorized');
             owa_util.mime_header('application/json', false);
             owa_util.http_header_close;
             sys.htp.p('{"success":false,"error":"Unauthorized","message":"Invalid or missing x-dbflow-token header"}');
@@ -417,27 +435,227 @@ create or replace package body rest_compile is
         p_out_file_content := blob_to_clob_utf8(l_file_content);
     end extract_single_file_from_zip;
 
-    procedure log_request_payload(p_fname        in varchar2,
-                                  p_content      in clob,
-                                  p_payload      in blob,
-                                  p_content_type in varchar2,
-                                  p_is_zip       in boolean) is
+    /*
+    * SHA-256 of a BLOB in plain PL/SQL, as lower-case hex. Fallback of
+    * payload_sha256 where DBMS_CRYPTO is not granted (hosted APEX,
+    * docs/adr/0001); STANDARD_HASH does not take LOBs. 32-bit words are kept
+    * as NUMBER in 0 .. 2^32-1: xor is a + b - 2 * bitand(a, b).
+    */
+    function sha256_blob_plsql(p_payload in blob) return varchar2 is
+        type t_words is table of number index by pls_integer;
+        c_mod   constant number := 4294967296;
+        c_ones  constant number := 4294967295;
+        c_k_hex constant varchar2(512) :=
+               '428a2f9871374491b5c0fbcfe9b5dba53956c25b59f111f1923f82a4ab1c5ed5'
+            || 'd807aa9812835b01243185be550c7dc372be5d7480deb1fe9bdc06a7c19bf174'
+            || 'e49b69c1efbe47860fc19dc6240ca1cc2de92c6f4a7484aa5cb0a9dc76f988da'
+            || '983e5152a831c66db00327c8bf597fc7c6e00bf3d5a7914706ca635114292967'
+            || '27b70a852e1b21384d2c6dfc53380d13650a7354766a0abb81c2c92e92722c85'
+            || 'a2bfe8a1a81a664bc24b8b70c76c51a3d192e819d6990624f40e3585106aa070'
+            || '19a4c1161e376c082748774c34b0bcb5391c0cb34ed8aa4a5b9cca4f682e6ff3'
+            || '748f82ee78a5636f84c878148cc7020890befffaa4506cebbef9a3f7c67178f2';
+        c_h_hex constant varchar2(64) :=
+               '6a09e667bb67ae853c6ef372a54ff53a510e527f9b05688c1f83d9ab5be0cd19';
+        -- bytes read per chunk: 255 blocks of 64, whose hex fits a varchar2
+        c_chunk constant pls_integer := 16320;
+        l_k      t_words;
+        l_h      t_words;
+        l_pow    t_words;
+        l_len    number := nvl(dbms_lob.getlength(p_payload), 0);
+        l_full   number := trunc(l_len / 64);
+        l_offset number := 1;
+        l_amount integer;
+        l_chunk  raw(32767);
+        l_hex    varchar2(32767);
+        l_result varchar2(64);
+
+        function word(p_hex in varchar2, p_index in pls_integer) return number is
+        begin
+            return to_number(substr(p_hex, p_index * 8 + 1, 8), 'XXXXXXXX');
+        end word;
+
+        function bxor(a in number, b in number) return number is
+        begin
+            return a + b - 2 * bitand(a, b);
+        end bxor;
+
+        function rotr(x in number, n in pls_integer) return number is
+        begin
+            return trunc(x / l_pow(n)) + mod(x, l_pow(n)) * l_pow(32 - n);
+        end rotr;
+
+        function shr(x in number, n in pls_integer) return number is
+        begin
+            return trunc(x / l_pow(n));
+        end shr;
+
+        -- one 64-byte block, given as 128 hex characters
+        procedure compress(p_block_hex in varchar2) is
+            w  t_words;
+            a  number := l_h(0);
+            b  number := l_h(1);
+            c  number := l_h(2);
+            d  number := l_h(3);
+            e  number := l_h(4);
+            f  number := l_h(5);
+            g  number := l_h(6);
+            hh number := l_h(7);
+            s0 number;
+            s1 number;
+            t1 number;
+            t2 number;
+        begin
+            for i in 0 .. 15 loop
+                w(i) := word(p_block_hex, i);
+            end loop;
+            for i in 16 .. 63 loop
+                s0 := bxor(bxor(rotr(w(i - 15), 7), rotr(w(i - 15), 18)), shr(w(i - 15), 3));
+                s1 := bxor(bxor(rotr(w(i - 2), 17), rotr(w(i - 2), 19)), shr(w(i - 2), 10));
+                w(i) := mod(w(i - 16) + s0 + w(i - 7) + s1, c_mod);
+            end loop;
+
+            for i in 0 .. 63 loop
+                s1 := bxor(bxor(rotr(e, 6), rotr(e, 11)), rotr(e, 25));
+                t1 := mod(hh + s1 + bxor(bitand(e, f), bitand(c_ones - e, g)) + l_k(i) + w(i), c_mod);
+                s0 := bxor(bxor(rotr(a, 2), rotr(a, 13)), rotr(a, 22));
+                t2 := mod(s0 + bxor(bxor(bitand(a, b), bitand(a, c)), bitand(b, c)), c_mod);
+                hh := g;
+                g  := f;
+                f  := e;
+                e  := mod(d + t1, c_mod);
+                d  := c;
+                c  := b;
+                b  := a;
+                a  := mod(t1 + t2, c_mod);
+            end loop;
+
+            l_h(0) := mod(l_h(0) + a, c_mod);
+            l_h(1) := mod(l_h(1) + b, c_mod);
+            l_h(2) := mod(l_h(2) + c, c_mod);
+            l_h(3) := mod(l_h(3) + d, c_mod);
+            l_h(4) := mod(l_h(4) + e, c_mod);
+            l_h(5) := mod(l_h(5) + f, c_mod);
+            l_h(6) := mod(l_h(6) + g, c_mod);
+            l_h(7) := mod(l_h(7) + hh, c_mod);
+        end compress;
     begin
+        for i in 0 .. 32 loop
+            l_pow(i) := power(2, i);
+        end loop;
+        for i in 0 .. 63 loop
+            l_k(i) := word(c_k_hex, i);
+        end loop;
+        for i in 0 .. 7 loop
+            l_h(i) := word(c_h_hex, i);
+        end loop;
+
+        -- the complete blocks, straight from the payload
+        while l_offset <= l_full * 64 loop
+            l_amount := least(c_chunk, l_full * 64 - l_offset + 1);
+            dbms_lob.read(p_payload, l_amount, l_offset, l_chunk);
+            l_hex := rawtohex(l_chunk);
+            for j in 0 .. l_amount / 64 - 1 loop
+                compress(substr(l_hex, j * 128 + 1, 128));
+            end loop;
+            l_offset := l_offset + l_amount;
+        end loop;
+
+        -- the rest, padded: 0x80, zeros, the length in bits as 64-bit integer
+        l_hex := null;
+        if l_len > l_full * 64 then
+            l_hex := rawtohex(dbms_lob.substr(p_payload, l_len - l_full * 64, l_full * 64 + 1));
+        end if;
+        l_hex := l_hex || '80';
+        while mod(length(l_hex), 128) != 112 loop
+            l_hex := l_hex || '00';
+        end loop;
+        l_hex := l_hex || lpad(to_char(l_len * 8, 'FMXXXXXXXXXXXXXXXX'), 16, '0');
+        for j in 0 .. length(l_hex) / 128 - 1 loop
+            compress(substr(l_hex, j * 128 + 1, 128));
+        end loop;
+
+        for i in 0 .. 7 loop
+            l_result := l_result || lpad(to_char(l_h(i), 'FMXXXXXXXX'), 8, '0');
+        end loop;
+        return lower(l_result);
+    end sha256_blob_plsql;
+
+    /*
+    * SHA-256 of the payload as lower-case hex, null without payload.
+    * DBMS_CRYPTO where granted (called dynamically, so the package compiles
+    * without the grant), else the plain PL/SQL implementation.
+    */
+    function payload_sha256(p_payload in blob) return varchar2 is
+        l_hash raw(32);
+    begin
+        if p_payload is null then
+            return null;
+        end if;
+        begin
+            -- 4 = dbms_crypto.hash_sh256
+            execute immediate 'begin :h := sys.dbms_crypto.hash(:p, 4); end;'
+                using out l_hash, in p_payload;
+            return lower(rawtohex(l_hash));
+        exception
+            when others then
+                return sha256_blob_plsql(p_payload);
+        end;
+    end payload_sha256;
+
+    /*
+    * Request log (#132): one row in rest_compile_logs per call of a mutating
+    * endpoint, rejected calls included. Metadata only, never the script
+    * content or the payload: its size and SHA-256. The HTTP status is the
+    * one set with set_http_status (200 otherwise). Autonomous, so the row
+    * survives a rollback or a failing request. A failure to log does not
+    * fail the request.
+    */
+    procedure log_request(p_endpoint  in varchar2,
+                          p_file_name in varchar2,
+                          p_payload   in blob,
+                          p_success   in boolean) is
+        pragma autonomous_transaction;
+        l_remote_ip varchar2(255 char);
+        -- computed here: a private function can't be called in SQL
+        l_size      number       := dbms_lob.getlength(p_payload);
+        l_sha256    varchar2(64) := payload_sha256(p_payload);
+        l_result    varchar2(10) := case when p_success then 'SUCCESS' else 'ERROR' end;
+        l_status    pls_integer  := g_http_status;
+        l_client    varchar2(255 char) := g_request_client;
+    begin
+        begin
+            l_remote_ip := substr(owa_util.get_cgi_env('REMOTE_ADDR'), 1, 255);
+        exception
+            when others then
+                l_remote_ip := null;
+        end;
+
         insert into rest_compile_logs (
-            rcl_fname,
-            rcl_content,
-            rcl_payload,
-            rcl_content_type,
-            rcl_is_zip
+            rcl_time,
+            rcl_endpoint,
+            rcl_file_name,
+            rcl_payload_size,
+            rcl_payload_sha256,
+            rcl_result,
+            rcl_http_status,
+            rcl_client,
+            rcl_remote_ip
         ) values (
-            p_fname,
-            p_content,
-            p_payload,
-            p_content_type,
-            case when p_is_zip then 'Y' else 'N' end
+            systimestamp,
+            p_endpoint,
+            substr(p_file_name, 1, 4000),
+            l_size,
+            l_sha256,
+            l_result,
+            l_status,
+            l_client,
+            l_remote_ip
         );
         commit;
-    end log_request_payload;
+    exception
+        when others then
+            rollback;
+    end log_request;
 
     function normalize_input(p_script in clob) return clob is
         l_clean clob := p_script;
@@ -1579,12 +1797,6 @@ create or replace package body rest_compile is
             l_effective_name := p_request_name;
         end if;
 
-        log_request_payload(p_fname        => l_effective_name,
-                            p_content      => l_script_content,
-                            p_payload      => p_payload,
-                            p_content_type => p_content_type,
-                            p_is_zip       => l_is_zip);
-
         l_info := run_content(p_fname          => l_effective_name,
                               p_script_content => l_script_content);
 
@@ -1606,6 +1818,7 @@ create or replace package body rest_compile is
         l_response json_object_t;
     begin
         if not check_client_token then
+            log_request('compile', p_request_name, p_payload, false);
             return;
         end if;
         owa_util.mime_header('application/json', false);
@@ -1616,6 +1829,7 @@ create or replace package body rest_compile is
                                   p_payload      => p_payload,
                                   p_content_type => p_content_type);
         emit_json_response(l_response);
+        log_request('compile', p_request_name, p_payload, nvl(l_response.get_boolean('success'), false));
     end run_payload_rest;
 
     procedure run_content_rest(p_fname          in varchar2,
@@ -1727,6 +1941,9 @@ create or replace package body rest_compile is
         return l_response;
     end import_app;
 
+    -- defined with the export helpers below
+    function clob_to_blob(p_clob in clob) return blob;
+
      procedure import_app_rest( p_app_file_content   in clob,
                                 p_to_workspace       in varchar2,
                                 p_to_schema          in varchar2,
@@ -1734,6 +1951,7 @@ create or replace package body rest_compile is
         l_response json_object_t;
     begin
         if not check_client_token then
+            log_request('impapp', null, clob_to_blob(p_app_file_content), false);
             return;
         end if;
         reset_logs;
@@ -1744,7 +1962,7 @@ create or replace package body rest_compile is
                                  p_application_id   => p_application_id);
 
         if l_response.has('status') then
-            owa_util.status_line(l_response.get_number('status'), 'Bad Request', false);
+            set_http_status(l_response.get_number('status'), 'Bad Request');
         end if;
         owa_util.mime_header('application/json', false);
         sys.htp.p('Cache-Control: no-cache');
@@ -1752,6 +1970,8 @@ create or replace package body rest_compile is
 
         append_runtime_logs(l_response);
         emit_json_response(l_response);
+        log_request('impapp', null, clob_to_blob(p_app_file_content),
+                    nvl(l_response.get_boolean('success'), false));
     exception
         when others then
             l_response := build_error_response;
@@ -1759,6 +1979,7 @@ create or replace package body rest_compile is
             sys.htp.p('Cache-Control: no-cache');
             owa_util.http_header_close;
             emit_json_response(l_response);
+            log_request('impapp', null, clob_to_blob(p_app_file_content), false);
     end import_app_rest;
 
     -- #####################################################################
@@ -2008,6 +2229,7 @@ create or replace package body rest_compile is
         l_response json_object_t;
     begin
         if not check_client_token then
+            log_request('compileschema', null, null, false);
             return;
         end if;
 
@@ -2019,13 +2241,16 @@ create or replace package body rest_compile is
                                      p_status           => l_status);
 
         if l_status != 200 then
-            owa_util.status_line(l_status, 'Bad Request', false);
+            set_http_status(l_status, 'Bad Request');
         end if;
         emit_json_header;
         emit_json_response(l_response);
+        log_request('compileschema', null, null,
+                    nvl(l_response.get_boolean('success'), false));
     exception
         when others then
             emit_json_error_response;
+            log_request('compileschema', null, null, false);
     end compile_schema_rest;
 
     -- #####################################################################
@@ -2245,6 +2470,7 @@ create or replace package body rest_compile is
         end restore_schema;
     begin
         if not check_client_token then
+            log_request('rmstaticfile', p_file_name, null, false);
             return;
         end if;
         reset_logs;
@@ -2273,6 +2499,7 @@ create or replace package body rest_compile is
         l_response.put('removed', l_removed);
         append_runtime_logs(l_response);
         emit_json_response(l_response);
+        log_request('rmstaticfile', p_file_name, null, true);
     exception
         when others then
             declare
@@ -2280,6 +2507,7 @@ create or replace package body rest_compile is
             begin
                 restore_schema;
                 emit_json_response(l_error);
+                log_request('rmstaticfile', p_file_name, null, false);
             end;
     end remove_static_file_rest;
 

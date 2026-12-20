@@ -208,6 +208,40 @@ create or replace package rest_compile_test is
   --%test(an anonymous block with a slash line runs, and the statement after it runs too)
   procedure anonymous_block_with_slash_runs;
 
+  ---- request log (#132)
+  -- these tests replace rest_compile_config with a known test token and
+  -- restore the original spec afterwards
+  procedure install_test_token;
+  procedure restore_client_token;
+
+  --%test(the request log has no CLOB, BLOB or other column that could hold request content)
+  procedure request_log_holds_no_content;
+
+  --%test(a successful compile writes one log row with endpoint, file name, payload size, SHA-256 of the payload, result SUCCESS, status 200, client and remote IP)
+  --%beforetest(install_test_token)
+  --%aftertest(restore_client_token)
+  procedure compile_logs_success_row;
+
+  --%test(a failing compile writes one log row with result ERROR and the HTTP status of the response)
+  --%beforetest(install_test_token)
+  --%aftertest(restore_client_token)
+  procedure failing_compile_logs_error_row;
+
+  --%test(a compile with a wrong client token writes one log row with result ERROR and status 401)
+  --%beforetest(install_test_token)
+  --%aftertest(restore_client_token)
+  procedure wrong_token_logs_401_row;
+
+  --%test(a schema compile writes one log row with endpoint compileschema and no payload)
+  --%beforetest(install_test_token)
+  --%aftertest(restore_client_token)
+  procedure compile_schema_logs_row;
+
+  --%test(a schema compile with an invalid enable-warnings value writes one log row with result ERROR and status 400)
+  --%beforetest(install_test_token)
+  --%aftertest(restore_client_token)
+  procedure compile_schema_invalid_warnings_logs_400_row;
+
   ---- impapp target (#131)
   --%test(impapp with a target_workspace other than the module's own answers 400 naming the expected workspace and imports nothing)
   procedure impapp_rejects_other_workspace;
