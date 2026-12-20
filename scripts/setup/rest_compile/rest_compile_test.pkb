@@ -1,6 +1,9 @@
 create or replace package body rest_compile_test is
     --%suite(Tests for rest_compile package)
 
+    -- the session's warning setting before a compile_schema test (#130)
+    g_saved_warning_setting varchar2(32767);
+
     g_fixtures constant clob := q'~[
       {
         "name": "collects_plsql_block",
@@ -2500,6 +2503,177 @@ end;
     ut.expect(l_count).to_equal(3);
 
     drop_rc_ab_tables;
+  end;
+
+  -- compile_schema and the enable-warnings value (#130). Fixture: procedure
+  -- RC_WRN_P depends on table RC_WRN_T; dropping and recreating the table
+  -- leaves the procedure INVALID, so compile_schema (compile_all false)
+  -- compiles it. RC_WRN_P has no AUTHID clause: with ENABLE:ALL its compile
+  -- reports PLW-05018.
+
+  procedure drop_wrn_fixtures is
+  begin
+    begin
+      execute immediate 'drop procedure rc_wrn_p';
+    exception
+      when others then
+        if sqlcode != -4043 then raise; end if;
+    end;
+    begin
+      execute immediate 'drop table rc_wrn_t purge';
+    exception
+      when others then
+        if sqlcode != -942 then raise; end if;
+    end;
+  end;
+
+  procedure create_invalid_wrn_procedure is
+  begin
+    drop_wrn_fixtures;
+    execute immediate 'create table rc_wrn_t (x number)';
+    execute immediate 'create or replace procedure rc_wrn_p is l_count number; begin select count(*) into l_count from rc_wrn_t; end;';
+    execute immediate 'drop table rc_wrn_t purge';
+    execute immediate 'create table rc_wrn_t (x number)';
+  end;
+
+  function wrn_procedure_status return varchar2 is
+    l_status user_objects.status%type;
+  begin
+    select status into l_status from user_objects where object_name = 'RC_WRN_P' and object_type = 'PROCEDURE';
+    return l_status;
+  end;
+
+  function has_rc_wrn_p_warning(p_errors in json_array_t) return boolean is
+    l_finding json_object_t;
+  begin
+    for i in 0 .. p_errors.get_size - 1 loop
+      l_finding := treat(p_errors.get(i) as json_object_t);
+      if l_finding.get_string('attribute') = 'WARNING'
+         and l_finding.get_string('fileinfo') like '%/rc_wrn_p.sql:%' then
+        return true;
+      end if;
+    end loop;
+    return false;
+  end;
+
+  procedure restore_warning_setting is
+  begin
+    if g_saved_warning_setting is not null then
+      dbms_warning.set_warning_setting_string(g_saved_warning_setting, 'SESSION');
+      g_saved_warning_setting := null;
+    end if;
+    drop_wrn_fixtures;
+  end;
+
+  procedure compile_schema_applies_and_restores_warnings is
+    l_status  pls_integer;
+    l_result  json_object_t;
+    l_before  varchar2(32767);
+  begin
+    g_saved_warning_setting := dbms_warning.get_warning_setting_string;
+    dbms_warning.set_warning_setting_string('DISABLE:ALL', 'SESSION');
+    l_before := dbms_warning.get_warning_setting_string;
+    create_invalid_wrn_procedure;
+
+    l_result := rest_compile.compile_schema(p_compile_all      => 'false',
+                                            p_db_folder        => 'db',
+                                            p_enable_warnings  => 'ENABLE:ALL',
+                                            p_warning_string   => 'WARNING',
+                                            p_warning_excludes => null,
+                                            p_status           => l_status);
+
+    ut.expect(l_status).to_equal(200);
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('true');
+    ut.expect(wrn_procedure_status).to_equal('VALID');
+    ut.expect(has_rc_wrn_p_warning(l_result.get_array('errors'))).to_be_true;
+    ut.expect(dbms_warning.get_warning_setting_string).to_equal(l_before);
+  end;
+
+  procedure compile_schema_rejects_invalid_warnings_value is
+    type t_values is table of varchar2(4000);
+    l_values t_values := t_values(
+      q'[alter session set plsql_warnings='ENABLE:ALL']',
+      'ENABLE:ALL; drop table rc_wrn_t',
+      'ENABLE:ALL'' drop',
+      'ENABLE:ALL,',
+      'ENABLE:(5050,)',
+      'ENABLE:SEVERE PERFORMANCE',
+      'WARN:ALL');
+    l_status pls_integer;
+    l_result json_object_t;
+    l_before varchar2(32767);
+    l_count  number;
+  begin
+    g_saved_warning_setting := dbms_warning.get_warning_setting_string;
+    dbms_warning.set_warning_setting_string('DISABLE:ALL', 'SESSION');
+    l_before := dbms_warning.get_warning_setting_string;
+
+    for i in 1 .. l_values.count loop
+      create_invalid_wrn_procedure;
+
+      l_result := rest_compile.compile_schema(p_compile_all      => 'false',
+                                              p_db_folder        => 'db',
+                                              p_enable_warnings  => l_values(i),
+                                              p_warning_string   => 'WARNING',
+                                              p_warning_excludes => null,
+                                              p_status           => l_status);
+
+      ut.expect(l_status, 'status for: ' || l_values(i)).to_equal(400);
+      ut.expect(json_value_varchar2(l_result, '$.success'), 'success for: ' || l_values(i)).to_equal('false');
+      ut.expect(l_result.get_string('message'), 'message for: ' || l_values(i)).to_be_like('%ENABLE:ALL,DISABLE:(5050,6009)%');
+      ut.expect(wrn_procedure_status, 'RC_WRN_P after: ' || l_values(i)).to_equal('INVALID');
+      ut.expect(dbms_warning.get_warning_setting_string, 'setting after: ' || l_values(i)).to_equal(l_before);
+    end loop;
+
+    select count(*) into l_count from user_tables where table_name = 'RC_WRN_T';
+    ut.expect(l_count).to_equal(1);
+  end;
+
+  procedure compile_schema_restores_warnings_on_error is
+    l_status pls_integer;
+    l_result json_object_t;
+    l_before varchar2(32767);
+  begin
+    g_saved_warning_setting := dbms_warning.get_warning_setting_string;
+    dbms_warning.set_warning_setting_string('DISABLE:ALL', 'SESSION');
+    l_before := dbms_warning.get_warning_setting_string;
+    create_invalid_wrn_procedure;
+
+    -- a warning-excludes value that is no number list fails (ORA-01722)
+    -- while the compile result is read, with the warnings enabled
+    l_result := rest_compile.compile_schema(p_compile_all      => 'false',
+                                            p_db_folder        => 'db',
+                                            p_enable_warnings  => 'enable:all,disable:(5050,6009)',
+                                            p_warning_string   => 'WARNING',
+                                            p_warning_excludes => 'not-a-number',
+                                            p_status           => l_status);
+
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('false');
+    ut.expect(dbms_warning.get_warning_setting_string).to_equal(l_before);
+  end;
+
+  procedure compile_schema_without_warnings_value_changes_nothing is
+    l_status pls_integer;
+    l_result json_object_t;
+    l_before varchar2(32767);
+  begin
+    g_saved_warning_setting := dbms_warning.get_warning_setting_string;
+    dbms_warning.set_warning_setting_string('DISABLE:ALL', 'SESSION');
+    l_before := dbms_warning.get_warning_setting_string;
+    create_invalid_wrn_procedure;
+
+    l_result := rest_compile.compile_schema(p_compile_all      => 'false',
+                                            p_db_folder        => 'db',
+                                            p_enable_warnings  => '  ',
+                                            p_warning_string   => 'WARNING',
+                                            p_warning_excludes => null,
+                                            p_status           => l_status);
+
+    ut.expect(l_status).to_equal(200);
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('true');
+    ut.expect(wrn_procedure_status).to_equal('VALID');
+    ut.expect(has_rc_wrn_p_warning(l_result.get_array('errors'))).to_be_false;
+    ut.expect(dbms_warning.get_warning_setting_string).to_equal(l_before);
   end;
 
     ------

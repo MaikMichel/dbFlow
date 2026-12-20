@@ -1836,38 +1836,79 @@ create or replace package body rest_compile is
         return l_return;
     end get_schema_errors;
 
-    procedure compile_schema_rest(p_compile_all      in varchar2,
-                                  p_db_folder        in varchar2,
-                                  p_enable_warnings  in varchar2,
-                                  p_warning_string   in varchar2,
-                                  p_warning_excludes in varchar2) is
+    -- enable-warnings carries a dbms_warning setting string, e.g.
+    -- ENABLE:ALL,DISABLE:(5050,6009): entries of
+    -- (ENABLE|DISABLE|ERROR):(ALL|SEVERE|PERFORMANCE|INFORMATIONAL|<number>|(<number>,...)),
+    -- comma separated, case ignored (#127)
+    c_warning_entry constant varchar2(200) :=
+        '(ENABLE|DISABLE|ERROR):(ALL|SEVERE|PERFORMANCE|INFORMATIONAL|[0-9]+|\([0-9]+(,[0-9]+)*\))';
+    c_warning_format constant varchar2(200) :=
+        'a dbms_warning setting without quotes, e.g. ENABLE:ALL,DISABLE:(5050,6009)';
+
+    function is_valid_warning_setting(p_value in varchar2) return boolean is
+    begin
+        -- no whitespace or control characters at all, so that $ cannot
+        -- match before a trailing line feed
+        return regexp_instr(p_value, '[[:space:][:cntrl:]]') = 0
+           and regexp_like(p_value, '^' || c_warning_entry || '(,' || c_warning_entry || ')*$', 'i');
+    end is_valid_warning_setting;
+
+    function compile_schema(p_compile_all      in varchar2,
+                            p_db_folder        in varchar2,
+                            p_enable_warnings  in varchar2,
+                            p_warning_string   in varchar2,
+                            p_warning_excludes in varchar2,
+                            p_status           out pls_integer) return json_object_t is
         l_response    json_object_t := json_object_t();
         l_info        json_object_t := json_object_t();
         l_errors      json_array_t;
         l_compile_all boolean := upper(nvl(p_compile_all, 'FALSE')) = 'TRUE';
         l_start       number  := dbms_utility.get_time;
+        l_warnings    varchar2(32767) := trim(p_enable_warnings);
+        l_saved       varchar2(32767);
     begin
-        if not check_client_token then
-            return;
-        end if;
         reset_logs;
-        emit_json_header;
+        p_status := 200;
 
-        if trim(p_enable_warnings) is not null then
-            execute immediate rtrim(trim(p_enable_warnings), ';');
+        if l_warnings is not null and not is_valid_warning_setting(l_warnings) then
+            p_status := 400;
+            l_response.put('success', false);
+            l_response.put('error', 'Bad Request');
+            l_response.put('message', 'enable-warnings must be ' || c_warning_format
+                || '; nothing was compiled');
+            return l_response;
         end if;
 
-        -- Never call dbms_session.reset_package here: its deferred reset fires
-        -- when the ORDS handler call ends and wipes ALL package state of the
-        -- pooled session — including the htp/OWA page buffer holding the JSON
-        -- response — before ORDS fetches it (client sees HTTP 555). Stale state
-        -- of recompiled packages is handled by Oracle itself: the next call
-        -- raises ORA-04068 once and reinitializes automatically.
-        dbms_utility.compile_schema(schema => user, compile_all => l_compile_all);
+        -- the setting applies to this compile only: the pooled ORDS session
+        -- gets its own setting back afterwards, on errors too
+        if l_warnings is not null then
+            l_saved := dbms_warning.get_warning_setting_string;
+            dbms_warning.set_warning_setting_string(l_warnings, 'SESSION');
+        end if;
 
-        l_errors := get_schema_errors(p_db_folder        => p_db_folder,
-                                      p_warning_string   => p_warning_string,
-                                      p_warning_excludes => p_warning_excludes);
+        begin
+            -- Never call dbms_session.reset_package here: its deferred reset fires
+            -- when the ORDS handler call ends and wipes ALL package state of the
+            -- pooled session — including the htp/OWA page buffer holding the JSON
+            -- response — before ORDS fetches it (client sees HTTP 555). Stale state
+            -- of recompiled packages is handled by Oracle itself: the next call
+            -- raises ORA-04068 once and reinitializes automatically.
+            dbms_utility.compile_schema(schema => user, compile_all => l_compile_all);
+
+            l_errors := get_schema_errors(p_db_folder        => p_db_folder,
+                                          p_warning_string   => p_warning_string,
+                                          p_warning_excludes => p_warning_excludes);
+        exception
+            when others then
+                if l_warnings is not null then
+                    dbms_warning.set_warning_setting_string(l_saved, 'SESSION');
+                end if;
+                raise;
+        end;
+
+        if l_warnings is not null then
+            dbms_warning.set_warning_setting_string(l_saved, 'SESSION');
+        end if;
 
         l_info.put('compile_all', l_compile_all);
         l_info.put('error_count', l_errors.get_size);
@@ -1878,10 +1919,39 @@ create or replace package body rest_compile is
         l_response.put('errors', l_errors);
         l_response.put('info', l_info);
         append_runtime_logs(l_response);
+        return l_response;
+    exception
+        when others then
+            return build_error_response;
+    end compile_schema;
+
+    procedure compile_schema_rest(p_compile_all      in varchar2,
+                                  p_db_folder        in varchar2,
+                                  p_enable_warnings  in varchar2,
+                                  p_warning_string   in varchar2,
+                                  p_warning_excludes in varchar2) is
+        l_status   pls_integer;
+        l_response json_object_t;
+    begin
+        if not check_client_token then
+            return;
+        end if;
+
+        l_response := compile_schema(p_compile_all      => p_compile_all,
+                                     p_db_folder        => p_db_folder,
+                                     p_enable_warnings  => p_enable_warnings,
+                                     p_warning_string   => p_warning_string,
+                                     p_warning_excludes => p_warning_excludes,
+                                     p_status           => l_status);
+
+        if l_status != 200 then
+            owa_util.status_line(l_status, 'Bad Request', false);
+        end if;
+        emit_json_header;
         emit_json_response(l_response);
     exception
         when others then
-            emit_json_response(build_error_response);
+            emit_json_error_response;
     end compile_schema_rest;
 
     -- #####################################################################

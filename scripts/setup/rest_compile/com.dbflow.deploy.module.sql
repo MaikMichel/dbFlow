@@ -275,7 +275,7 @@ end;'
       p_source_type        => 'HEADER',
       p_param_type         => 'STRING',
       p_access_method      => 'IN',
-      p_comments           => 'optional ALTER SESSION SET PLSQL_WARNINGS statement');
+      p_comments           => 'optional dbms_warning setting for this compile, without quotes, e.g. ENABLE:ALL,DISABLE:(5050,6009); other values get HTTP 400');
   ORDS.DEFINE_PARAMETER(
       p_module_name        => 'com.dbflow.deploy',
       p_pattern            => 'compileschema',
