@@ -2502,6 +2502,79 @@ end;
     drop_rc_ab_tables;
   end;
 
+  ---- statement_preview redaction (#133)
+
+  -- the statement_preview of an unterminated statement: run_payload does not
+  -- run it, it only logs it as a WARNING with its preview
+  function preview_of(p_script in varchar2) return clob is
+    l_result json_object_t;
+    l_entry  json_object_t;
+  begin
+    l_result := rest_compile.run_payload(p_request_name => 'db/ati/sources/rc_redact.sql',
+                                         p_payload      => clob_to_blob_utf8(to_clob(p_script)),
+                                         p_content_type => 'text/plain');
+    l_entry  := treat(l_result.get_array('log_results').get(0) as json_object_t);
+    ut.expect(l_entry.get_string('status')).to_equal('WARNING');
+    return l_entry.get_array('statement_preview').to_clob;
+  end preview_of;
+
+  procedure preview_redacts_identified_by_quoted is
+    l_preview clob;
+  begin
+    l_preview := preview_of('create user rc_redact_u IDENTIFIED BY "Secret1"');
+
+    ut.expect(l_preview).not_to_be_like('%Secret1%');
+    ut.expect(l_preview).to_equal(to_clob('["create user rc_redact_u IDENTIFIED BY ***"]'));
+  end;
+
+  procedure preview_redacts_identified_by_unquoted is
+    l_preview clob;
+  begin
+    l_preview := preview_of('alter user rc_redact_u identified' || chr(10) ||
+                            '  by Secret2 account unlock');
+
+    ut.expect(l_preview).not_to_be_like('%Secret2%');
+    ut.expect(l_preview).to_equal(to_clob('["alter user rc_redact_u identified","by *** account unlock"]'));
+  end;
+
+  procedure preview_redacts_named_argument is
+    l_preview clob;
+  begin
+    l_preview := preview_of('begin' || chr(10) ||
+                            '  rc_pkg.connect(p_user => ''u'', p_password => ''x1'', p_pwd=>Secret3,' || chr(10) ||
+                            '                 p_client_secret => "s3cr3t", p_TOKEN => ''t0k'');');
+
+    ut.expect(l_preview).not_to_be_like('%x1%');
+    ut.expect(l_preview).not_to_be_like('%Secret3%');
+    ut.expect(l_preview).not_to_be_like('%s3cr3t%');
+    ut.expect(l_preview).not_to_be_like('%t0k%');
+    ut.expect(l_preview).to_be_like('%p_user => ''u''%');
+    ut.expect(l_preview).to_be_like('%p_password => ***%');
+    ut.expect(l_preview).to_be_like('%p_TOKEN => ***%');
+  end;
+
+  procedure preview_redacts_assignment is
+    l_preview clob;
+  begin
+    l_preview := preview_of('select ''token=abc'' a, ''PWD = "Geheim"'' b' || chr(10) ||
+                            '  from dual where secret=x9q');
+
+    ut.expect(l_preview).not_to_be_like('%abc%');
+    ut.expect(l_preview).not_to_be_like('%Geheim%');
+    ut.expect(l_preview).not_to_be_like('%x9q%');
+    ut.expect(l_preview).to_be_like('%token=***%');
+    ut.expect(l_preview).to_be_like('%PWD = ***%');
+  end;
+
+  procedure preview_without_credentials_unchanged is
+    l_preview clob;
+  begin
+    l_preview := preview_of('select token_count, pwd_hint' || chr(10) ||
+                            '  from rc_redact_t where id = 1');
+
+    ut.expect(l_preview).to_equal(to_clob('["select token_count, pwd_hint","from rc_redact_t where id = 1"]'));
+  end;
+
     ------
 
    procedure test_multiline_comment_slashs is

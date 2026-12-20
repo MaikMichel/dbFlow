@@ -208,6 +208,22 @@ create or replace package rest_compile_test is
   --%test(an anonymous block with a slash line runs, and the statement after it runs too)
   procedure anonymous_block_with_slash_runs;
 
+  ---- statement_preview redaction (#133)
+  --%test(statement_preview hides the quoted password after IDENTIFIED BY)
+  procedure preview_redacts_identified_by_quoted;
+
+  --%test(statement_preview hides the unquoted password after identified by, case ignored)
+  procedure preview_redacts_identified_by_unquoted;
+
+  --%test(statement_preview hides the value after password, pwd, secret or token followed by =>)
+  procedure preview_redacts_named_argument;
+
+  --%test(statement_preview hides the value after password, pwd, secret or token followed by =)
+  procedure preview_redacts_assignment;
+
+  --%test(statement_preview of a statement without credentials is unchanged)
+  procedure preview_without_credentials_unchanged;
+
   ----
   --%test(runs json fixtures)
   procedure run_all;
