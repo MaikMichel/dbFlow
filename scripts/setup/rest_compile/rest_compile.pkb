@@ -2178,6 +2178,62 @@ create or replace package body rest_compile is
            and regexp_like(p_value, '^' || c_warning_entry || '(,' || c_warning_entry || ')*$', 'i');
     end is_valid_warning_setting;
 
+    -- dbms_utility.compile_schema compiles every object with the warning
+    -- setting it was last compiled with, not with the session's: only an
+    -- explicit ALTER ... COMPILE picks up the setting of enable-warnings
+    -- (#130). The PL/SQL objects to compile that way: all of them with
+    -- compile-all, otherwise the invalid ones. rest_compile itself is left
+    -- out: it is running, and compiling it would wait for itself.
+    function plsql_objects_to_warn(p_compile_all in boolean) return apex_t_varchar2 is
+        l_objects apex_t_varchar2;
+    begin
+        select object_type || ':' || object_name
+          bulk collect into l_objects
+          from user_objects
+         where object_type in ('TYPE', 'PACKAGE', 'PROCEDURE', 'FUNCTION', 'TRIGGER', 'TYPE BODY', 'PACKAGE BODY')
+           and (p_compile_all or status = 'INVALID')
+           and object_name not in ('REST_COMPILE')
+           and object_name not like 'BIN$%'
+         order by case object_type
+                    when 'TYPE'         then 1
+                    when 'PACKAGE'      then 2
+                    when 'PROCEDURE'    then 3
+                    when 'FUNCTION'     then 3
+                    when 'TRIGGER'      then 4
+                    when 'TYPE BODY'    then 5
+                    when 'PACKAGE BODY' then 6
+                  end, object_name;
+        return l_objects;
+    end plsql_objects_to_warn;
+
+    -- compiles the given objects with the session's warning setting; a
+    -- compile error is left in user_errors, where get_schema_errors finds it
+    procedure compile_with_session_warnings(p_objects in apex_t_varchar2) is
+        l_type varchar2(30);
+        l_name varchar2(128);
+        l_sql  varchar2(400);
+        e_compiled_with_errors exception;
+        pragma exception_init(e_compiled_with_errors, -24344);
+    begin
+        for i in 1 .. p_objects.count loop
+            l_type := substr(p_objects(i), 1, instr(p_objects(i), ':') - 1);
+            l_name := substr(p_objects(i), instr(p_objects(i), ':') + 1);
+            l_sql  := case l_type
+                        when 'PACKAGE'      then 'alter package ' || dbms_assert.enquote_name(l_name, false) || ' compile specification'
+                        when 'PACKAGE BODY' then 'alter package ' || dbms_assert.enquote_name(l_name, false) || ' compile body'
+                        when 'TYPE'         then 'alter type '    || dbms_assert.enquote_name(l_name, false) || ' compile specification'
+                        when 'TYPE BODY'    then 'alter type '    || dbms_assert.enquote_name(l_name, false) || ' compile body'
+                        else 'alter ' || lower(l_type) || ' ' || dbms_assert.enquote_name(l_name, false) || ' compile'
+                      end;
+            begin
+                execute immediate l_sql;
+            exception
+                when e_compiled_with_errors then
+                    null;
+            end;
+        end loop;
+    end compile_with_session_warnings;
+
     function compile_schema(p_compile_all      in varchar2,
                             p_db_folder        in varchar2,
                             p_enable_warnings  in varchar2,
@@ -2191,6 +2247,7 @@ create or replace package body rest_compile is
         l_start       number  := dbms_utility.get_time;
         l_warnings    varchar2(32767) := trim(p_enable_warnings);
         l_saved       varchar2(32767);
+        l_to_warn     apex_t_varchar2;
     begin
         reset_logs;
 
@@ -2228,7 +2285,18 @@ create or replace package body rest_compile is
                 -- response — before ORDS fetches it (client sees HTTP 555). Stale state
                 -- of recompiled packages is handled by Oracle itself: the next call
                 -- raises ORA-04068 once and reinitializes automatically.
+                if l_warnings is not null then
+                    l_to_warn := plsql_objects_to_warn(l_compile_all);
+                end if;
+
                 dbms_utility.compile_schema(schema => user, compile_all => l_compile_all);
+
+                if l_warnings is not null then
+                    compile_with_session_warnings(l_to_warn);
+                    -- an ALTER ... COMPILE of a specification can invalidate
+                    -- what depends on it: make that valid again
+                    dbms_utility.compile_schema(schema => user, compile_all => false);
+                end if;
 
                 l_errors := get_schema_errors(p_db_folder        => p_db_folder,
                                               p_warning_string   => p_warning_string,

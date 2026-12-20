@@ -657,6 +657,14 @@ end;
           return 'false';
         when '$.message' then
           return p_json.get_string('message');
+        when '$.error' then
+          -- a reason phrase in rejections, a boolean in script errors
+          if p_json.get('error') is null then
+            return null;
+          elsif p_json.get('error').is_boolean then
+            return case when p_json.get_boolean('error') then 'true' else 'false' end;
+          end if;
+          return p_json.get_string('error');
         when '$.status' then
           return to_char(p_json.get_number('status'));
         when '$.workspace' then
