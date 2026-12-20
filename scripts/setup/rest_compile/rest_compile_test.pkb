@@ -12,6 +12,9 @@ create or replace package body rest_compile_test is
     c_test_ip      constant varchar2(64) := '192.0.2.10';
     -- the spec of rest_compile_config before install_test_token, null if none
     g_saved_config clob;
+    -- highest rest_compile_logs id before the suite ran: teardown deletes only
+    -- rows after it that the tests wrote, never real audit rows
+    g_log_id_before_suite number;
 
     g_fixtures constant clob := q'~[
       {
@@ -711,12 +714,16 @@ end;
 
     procedure setup_suite is
     begin
-        null;
+        select nvl(max(rcl_id), 0) into g_log_id_before_suite from rest_compile_logs;
     end;
 
+    -- the request log tests write their rows with the remote address
+    -- c_test_ip (TEST-NET-1, never a real client) through init_owa
     procedure teardown_test is
     begin
-        delete from rest_compile_logs;
+        delete from rest_compile_logs
+         where rcl_id > g_log_id_before_suite
+           and rcl_remote_ip = c_test_ip;
         commit;
     end;
 
@@ -2545,6 +2552,7 @@ end;
 
     ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('false');
     ut.expect(json_value_varchar2(l_result, '$.status')).to_equal('400');
+    ut.expect(json_value_varchar2(l_result, '$.error')).to_equal('Bad Request');
     ut.expect(json_value_varchar2(l_result, '$.message')).to_be_like('%NO_SUCH_WORKSPACE_131%');
     ut.expect(json_value_varchar2(l_result, '$.message')).to_be_like('%' || own_workspace || '%');
     expect_nothing_imported;
@@ -2565,8 +2573,9 @@ end;
     expect_nothing_imported;
   end;
 
-  -- The target is resolved before anything is installed; installing a real
-  -- application needs an export file and is covered by test_endpoints.sh.
+  -- The target is resolved before anything is installed. Installing a real
+  -- application needs an export file: neither this suite nor
+  -- test_endpoints.sh does that.
   procedure impapp_without_target_uses_own_workspace_and_schema is
     l_target json_object_t;
   begin
@@ -2587,6 +2596,31 @@ end;
     ut.expect(json_value_varchar2(l_target, '$.status')).to_be_null;
     ut.expect(json_value_varchar2(l_target, '$.workspace')).to_equal(own_workspace);
     ut.expect(json_value_varchar2(l_target, '$.schema')).to_equal(user);
+  end;
+
+  ---- OAuth module binding (#133)
+
+  procedure oauth_privilege_protects_deploy_module is
+    l_privs   number;
+    l_modules number;
+  begin
+    select count(*)
+      into l_privs
+      from user_ords_privileges
+     where name = 'DBFLOW_REST_COMPILE_API_PRIV';
+
+    if l_privs = 0 then
+      -- token-only install (install_no_oauth.sql): nothing to check
+      return;
+    end if;
+
+    select count(*)
+      into l_modules
+      from user_ords_privilege_modules
+     where privilege_name = 'DBFLOW_REST_COMPILE_API_PRIV'
+       and module_name    = 'com.dbflow.deploy';
+
+    ut.expect(l_modules, 'com.dbflow.deploy bound to DBFLOW_REST_COMPILE_API_PRIV').to_equal(1);
   end;
 
   ---- statement_preview redaction (#133)
@@ -2725,7 +2759,6 @@ end;
   end;
 
   procedure compile_schema_applies_and_restores_warnings is
-    l_status  pls_integer;
     l_result  json_object_t;
     l_before  varchar2(32767);
   begin
@@ -2738,10 +2771,9 @@ end;
                                             p_db_folder        => 'db',
                                             p_enable_warnings  => 'ENABLE:ALL',
                                             p_warning_string   => 'WARNING',
-                                            p_warning_excludes => null,
-                                            p_status           => l_status);
+                                            p_warning_excludes => null);
 
-    ut.expect(l_status).to_equal(200);
+    ut.expect(json_value_varchar2(l_result, '$.status')).to_be_null;
     ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('true');
     ut.expect(wrn_procedure_status).to_equal('VALID');
     ut.expect(has_rc_wrn_p_warning(l_result.get_array('errors'))).to_be_true;
@@ -2758,7 +2790,6 @@ end;
       'ENABLE:(5050,)',
       'ENABLE:SEVERE PERFORMANCE',
       'WARN:ALL');
-    l_status pls_integer;
     l_result json_object_t;
     l_before varchar2(32767);
     l_count  number;
@@ -2774,10 +2805,10 @@ end;
                                               p_db_folder        => 'db',
                                               p_enable_warnings  => l_values(i),
                                               p_warning_string   => 'WARNING',
-                                              p_warning_excludes => null,
-                                              p_status           => l_status);
+                                              p_warning_excludes => null);
 
-      ut.expect(l_status, 'status for: ' || l_values(i)).to_equal(400);
+      ut.expect(json_value_varchar2(l_result, '$.status'), 'status for: ' || l_values(i)).to_equal('400');
+      ut.expect(json_value_varchar2(l_result, '$.error'), 'error for: ' || l_values(i)).to_equal('Bad Request');
       ut.expect(json_value_varchar2(l_result, '$.success'), 'success for: ' || l_values(i)).to_equal('false');
       ut.expect(l_result.get_string('message'), 'message for: ' || l_values(i)).to_be_like('%ENABLE:ALL,DISABLE:(5050,6009)%');
       ut.expect(wrn_procedure_status, 'RC_WRN_P after: ' || l_values(i)).to_equal('INVALID');
@@ -2789,7 +2820,6 @@ end;
   end;
 
   procedure compile_schema_restores_warnings_on_error is
-    l_status pls_integer;
     l_result json_object_t;
     l_before varchar2(32767);
   begin
@@ -2804,15 +2834,37 @@ end;
                                             p_db_folder        => 'db',
                                             p_enable_warnings  => 'enable:all,disable:(5050,6009)',
                                             p_warning_string   => 'WARNING',
-                                            p_warning_excludes => 'not-a-number',
-                                            p_status           => l_status);
+                                            p_warning_excludes => 'not-a-number');
 
     ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('false');
     ut.expect(dbms_warning.get_warning_setting_string).to_equal(l_before);
   end;
 
+  -- passes the format check, but dbms_warning knows no such warning number
+  procedure compile_schema_rejects_value_dbms_warning_refuses is
+    l_result json_object_t;
+    l_before varchar2(32767);
+  begin
+    g_saved_warning_setting := dbms_warning.get_warning_setting_string;
+    dbms_warning.set_warning_setting_string('DISABLE:ALL', 'SESSION');
+    l_before := dbms_warning.get_warning_setting_string;
+    create_invalid_wrn_procedure;
+
+    l_result := rest_compile.compile_schema(p_compile_all      => 'false',
+                                            p_db_folder        => 'db',
+                                            p_enable_warnings  => 'ENABLE:99999999',
+                                            p_warning_string   => 'WARNING',
+                                            p_warning_excludes => null);
+
+    ut.expect(json_value_varchar2(l_result, '$.status')).to_equal('400');
+    ut.expect(json_value_varchar2(l_result, '$.error')).to_equal('Bad Request');
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('false');
+    ut.expect(l_result.get_string('message')).to_be_like('%ENABLE:99999999%');
+    ut.expect(wrn_procedure_status).to_equal('INVALID');
+    ut.expect(dbms_warning.get_warning_setting_string).to_equal(l_before);
+  end;
+
   procedure compile_schema_without_warnings_value_changes_nothing is
-    l_status pls_integer;
     l_result json_object_t;
     l_before varchar2(32767);
   begin
@@ -2825,10 +2877,9 @@ end;
                                             p_db_folder        => 'db',
                                             p_enable_warnings  => '  ',
                                             p_warning_string   => 'WARNING',
-                                            p_warning_excludes => null,
-                                            p_status           => l_status);
+                                            p_warning_excludes => null);
 
-    ut.expect(l_status).to_equal(200);
+    ut.expect(json_value_varchar2(l_result, '$.status')).to_be_null;
     ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('true');
     ut.expect(wrn_procedure_status).to_equal('VALID');
     ut.expect(has_rc_wrn_p_warning(l_result.get_array('errors'))).to_be_false;
@@ -3039,6 +3090,73 @@ end;
     ut.expect(l_row.rcl_result).to_equal('ERROR');
     ut.expect(l_row.rcl_http_status).to_equal(400);
     ut.expect(l_row.rcl_client).to_equal(c_test_client);
+  end;
+
+  procedure impapp_wrong_token_logs_401_row is
+    l_after_id number := last_log_id;
+    l_row      rest_compile_logs%rowtype;
+  begin
+    rest_compile.set_request_token('not-the-client-token', null);
+    rest_compile.import_app_rest(p_app_file_content => impapp_marker_payload,
+                                 p_to_workspace     => null,
+                                 p_to_schema        => null,
+                                 p_application_id   => unused_app_id);
+
+    l_row := logged_row(l_after_id);
+    ut.expect(l_row.rcl_endpoint).to_equal('impapp');
+    ut.expect(l_row.rcl_result).to_equal('ERROR');
+    ut.expect(l_row.rcl_http_status).to_equal(401);
+    ut.expect(l_row.rcl_remote_ip).to_equal(c_test_ip);
+    expect_nothing_imported;
+  end;
+
+  procedure rmstaticfile_wrong_token_logs_401_row is
+    l_after_id number := last_log_id;
+    l_row      rest_compile_logs%rowtype;
+  begin
+    rest_compile.set_request_token('not-the-client-token', null);
+    rest_compile.remove_static_file_rest(p_app_id    => to_char(unused_app_id),
+                                         p_file_name => 'rc_log_401_test.js',
+                                         p_file_ext  => 'js');
+
+    l_row := logged_row(l_after_id);
+    ut.expect(l_row.rcl_endpoint).to_equal('rmstaticfile');
+    ut.expect(l_row.rcl_file_name).to_equal('rc_log_401_test.js');
+    ut.expect(l_row.rcl_result).to_equal('ERROR');
+    ut.expect(l_row.rcl_http_status).to_equal(401);
+    ut.expect(l_row.rcl_remote_ip).to_equal(c_test_ip);
+  end;
+
+  -- the JSON body of the response in the OWA page buffer
+  function response_json return json_object_t is
+    l_page htp.htbuf_arr;
+    l_rows integer := 99999;
+    l_body clob;
+    l_in_body boolean := false;
+  begin
+    owa.get_page(l_page, l_rows);
+    for i in 1 .. l_rows loop
+      if l_in_body then
+        l_body := l_body || l_page(i);
+      elsif ltrim(l_page(i)) like '{%' then
+        l_in_body := true;
+        l_body := l_page(i);
+      end if;
+    end loop;
+    return json_object_t.parse(l_body);
+  end;
+
+  procedure wrong_token_answers_unauthorized_json is
+    l_response json_object_t;
+  begin
+    rest_compile.set_request_token('not-the-client-token', null);
+    ut.expect(rest_compile.check_client_token).to_be_false;
+
+    l_response := response_json;
+    ut.expect(l_response.get_boolean('success')).to_be_false;
+    ut.expect(l_response.get_string('error')).to_equal('Unauthorized');
+    ut.expect(l_response.get_number('status')).to_equal(401);
+    ut.expect(l_response.get_string('message')).to_be_like('%x-dbflow-token%');
   end;
 
 end;

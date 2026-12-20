@@ -5,9 +5,10 @@
 # - disable_oauth_protection.sql also deletes the OAuth client that
 #   rest_compile_api_client.sql creates, and does not fail without it
 # - the generated install.sql carries the module binding
-# No database needed: these check the script text. The behavior in the
-# database (user_ords_privilege_modules, user_ords_clients) is checked by
-# test_endpoints.sh against a live install.
+# No database needed: these check the script text. In the database, the
+# utPLSQL test rest_compile_test.oauth_privilege_protects_deploy_module
+# checks user_ords_privilege_modules; test_endpoints.sh only checks that
+# requests without valid credentials are refused.
 #
 #   bash tests/unit/rest_oauth_scripts.test.sh
 

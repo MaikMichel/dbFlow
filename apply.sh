@@ -625,9 +625,8 @@ function run_sql_file_rest() {
 
 function run_app_import_rest() {
   local targetschema=$1
-  local targetworkspace=$2
-  local targetappid=$3
-  local orginalappid=$4
+  local targetappid=$2
+  local orginalappid=$3
 
 
   local expanded_tmp_sql
@@ -2113,7 +2112,7 @@ EOF
           fi
         else
           timelog "Installing $line using REST API Num: ${target_app_id} Workspace: ${REST_WORKSPACE} Schema: ${REST_APP_SCHEMA} Original Num: ${original_app_id}"
-          if ! run_app_import_rest "${REST_APP_SCHEMA}" "${REST_WORKSPACE}" "${target_app_id}" "${original_app_id}"; then
+          if ! run_app_import_rest "${REST_APP_SCHEMA}" "${target_app_id}" "${original_app_id}"; then
             timelog "ERROR when executing ${line}" "${failure}"
             exit 3
           fi

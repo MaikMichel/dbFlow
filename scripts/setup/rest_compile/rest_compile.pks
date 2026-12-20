@@ -86,8 +86,9 @@ create or replace package rest_compile is
     -- impapp (#131): an application is always imported into the module's
     -- own schema (the owner of rest_compile) and the APEX workspace that
     -- schema belongs to. A requested target is optional; when it is given and
-    -- differs (case-insensitive), the answer is {success:false, status:400,
-    -- message naming the expected value} and nothing is imported.
+    -- differs (case-insensitive), the answer is a rejection
+    -- {success:false, error:'Bad Request', status:400, message naming the
+    -- expected value} and nothing is imported.
     -- import_target resolves the target: {workspace, schema} or the 400 answer.
     function import_target(p_to_workspace in varchar2,
                            p_to_schema    in varchar2) return json_object_t;
@@ -152,15 +153,15 @@ create or replace package rest_compile is
     -- p_enable_warnings is a dbms_warning setting string without quotes, e.g.
     -- ENABLE:ALL,DISABLE:(5050,6009); it applies to this compile only, the
     -- session's setting is restored afterwards, on errors too. Empty: the
-    -- setting stays as it is. Any other value: p_status 400, nothing is
-    -- compiled. p_status is the HTTP status for the response (200 otherwise,
-    -- also for an error response with success false).
+    -- setting stays as it is. Any other value, and a value dbms_warning
+    -- refuses: a rejection {success:false, error:'Bad Request', status:400,
+    -- message}, nothing is compiled. Only a rejection carries status; every
+    -- other answer, an error response with success false too, is HTTP 200.
     function compile_schema(p_compile_all      in varchar2,
                             p_db_folder        in varchar2,
                             p_enable_warnings  in varchar2,
                             p_warning_string   in varchar2,
-                            p_warning_excludes in varchar2,
-                            p_status           out pls_integer) return json_object_t;
+                            p_warning_excludes in varchar2) return json_object_t;
 
     procedure compile_schema_rest(p_compile_all      in varchar2,
                                   p_db_folder        in varchar2,

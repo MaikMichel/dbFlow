@@ -544,10 +544,24 @@ else
   t_fail "POST compileschema with a whole ALTER SESSION statement in enable-warnings returns 400" "HTTP ${RESP_STATUS}: $(body_excerpt)"
 fi
 
+# --- POST compileschema rejects a value dbms_warning refuses --------------
+
+call_endpoint "${TEST_COMPILE_MAX_TIME}" "compileschema" \
+  --header "compile-all: false" \
+  --header "db-folder: db" \
+  --header "enable-warnings: ENABLE:99999999"
+
+if [[ "${RESP_STATUS}" == "400" ]] && [[ "$(body_json '.success')" == "false" ]]; then
+  t_ok "POST compileschema with a warning number dbms_warning refuses returns 400"
+else
+  t_fail "POST compileschema with a warning number dbms_warning refuses returns 400" "HTTP ${RESP_STATUS}: $(body_excerpt)"
+fi
+
 # --- POST impapp (non-destructive: foreign workspace) ---------------------
 # a target other than the module's own workspace/schema is rejected (HTTP
 # 400, #131) before anything is installed; still proves handler wiring,
-# hyphen header bindings and the JSON error contract
+# hyphen header bindings and the JSON error contract. No application is
+# ever imported here: an import into the matching target is not tested.
 
 printf -- '-- dbflow smoke test payload, never installed\n' > "${WORK_DIR}/impapp_dummy.sql"
 call_endpoint "${TEST_COMPILE_MAX_TIME}" "impapp" \
@@ -556,7 +570,11 @@ call_endpoint "${TEST_COMPILE_MAX_TIME}" "impapp" \
   --header "target-schema: __DBFLOW_SMOKE_TEST__" \
   --header "target-app-id: 999999999" \
   --data-binary @"${WORK_DIR}/impapp_dummy.sql"
-expect_json_error "POST impapp with unknown workspace returns a JSON error (nothing installed)"
+if [[ "${RESP_STATUS}" == "400" ]] && [[ "$(body_json '.success')" == "false" ]]; then
+  t_ok "POST impapp with a foreign target workspace/schema returns 400 (nothing installed)"
+else
+  t_fail "POST impapp with a foreign target workspace/schema returns 400 (nothing installed)" "HTTP ${RESP_STATUS}: $(body_excerpt)"
+fi
 
 # --- POST expapp -------------------------------------------------------
 
