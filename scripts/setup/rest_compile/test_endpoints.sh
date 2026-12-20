@@ -515,13 +515,13 @@ else
 fi
 
 # --- POST compileschema with PL/SQL warnings enabled ----------------------
-# exercises the execute-immediate branch for enable-warnings, which is
-# otherwise only hit in production deployments
+# enable-warnings carries a dbms_warning setting value, applied for this
+# compile only (#130)
 
 call_endpoint "${TEST_COMPILE_MAX_TIME}" "compileschema" \
   --header "compile-all: false" \
   --header "db-folder: db" \
-  --header "enable-warnings: alter session set plsql_warnings='ENABLE:ALL'" \
+  --header "enable-warnings: ENABLE:ALL,DISABLE:(5050,6009)" \
   --header "warning-string: WARNING" \
   --header "warning-excludes: 5050,6009"
 
@@ -529,6 +529,19 @@ if [[ "$(body_json '.success')" == "true" ]] && [[ "$(body_json '.errors | type'
   t_ok "POST compileschema with enable-warnings/warning-string returns success"
 else
   t_fail "POST compileschema with enable-warnings/warning-string returns success" "HTTP ${RESP_STATUS}: $(body_excerpt)"
+fi
+
+# --- POST compileschema rejects a whole statement in enable-warnings -------
+
+call_endpoint "${TEST_COMPILE_MAX_TIME}" "compileschema" \
+  --header "compile-all: false" \
+  --header "db-folder: db" \
+  --header "enable-warnings: alter session set plsql_warnings='ENABLE:ALL'"
+
+if [[ "${RESP_STATUS}" == "400" ]] && [[ "$(body_json '.success')" == "false" ]]; then
+  t_ok "POST compileschema with a whole ALTER SESSION statement in enable-warnings returns 400"
+else
+  t_fail "POST compileschema with a whole ALTER SESSION statement in enable-warnings returns 400" "HTTP ${RESP_STATUS}: $(body_excerpt)"
 fi
 
 # --- POST impapp (non-destructive: foreign workspace) ---------------------

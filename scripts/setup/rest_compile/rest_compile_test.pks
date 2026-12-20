@@ -238,6 +238,25 @@ create or replace package rest_compile_test is
   procedure preview_without_credentials_unchanged;
 
   ----
+  --%test(compile_schema with a valid enable-warnings value compiles with these warnings, then restores the session's warning setting)
+  --%aftertest(restore_warning_setting)
+  procedure compile_schema_applies_and_restores_warnings;
+
+  --%test(compile_schema with an invalid enable-warnings value (a whole ALTER SESSION statement, an injected statement) gives 400 and compiles nothing)
+  --%aftertest(restore_warning_setting)
+  procedure compile_schema_rejects_invalid_warnings_value;
+
+  --%test(compile_schema restores the session's warning setting when the compile raises an error)
+  --%aftertest(restore_warning_setting)
+  procedure compile_schema_restores_warnings_on_error;
+
+  --%test(compile_schema without an enable-warnings value leaves the warning setting as it is)
+  --%aftertest(restore_warning_setting)
+  procedure compile_schema_without_warnings_value_changes_nothing;
+
+  procedure restore_warning_setting;
+
+  ----
   --%test(runs json fixtures)
   procedure run_all;
 

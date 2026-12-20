@@ -132,9 +132,9 @@ create or replace package rest_compile is
     -- file-name, ...) because proxies like Akamai or nginx drop request
     -- headers whose names contain underscores.
     -- Level 4 (dbFlow 4.0.0, the minimum of dbFlow 4.0.0): the security fixes
-    -- of #51: the client token in both modes, impapp only into the module's
-    -- own workspace and schema (#131). Not yet implemented, comes with #127:
-    -- the value-only enable-warnings header.
+    -- of #51: the client token in both modes, the value-only enable-warnings
+    -- header (compile_schema, #130), impapp only into the module's own
+    -- workspace and schema (#131).
     -- c_version is informational: the dbFlow release that last changed
     -- rest_compile. apply.sh compares it between the project's copy of the
     -- install script and the submodule's.
@@ -145,7 +145,20 @@ create or replace package rest_compile is
     function get_api_level return number;
     procedure get_info_rest;
 
-    -- schema compilation (response: JSON with errors in user_errors shape)
+    -- schema compilation (response: JSON with errors in user_errors shape).
+    -- p_enable_warnings is a dbms_warning setting string without quotes, e.g.
+    -- ENABLE:ALL,DISABLE:(5050,6009); it applies to this compile only, the
+    -- session's setting is restored afterwards, on errors too. Empty: the
+    -- setting stays as it is. Any other value: p_status 400, nothing is
+    -- compiled. p_status is the HTTP status for the response (200 otherwise,
+    -- also for an error response with success false).
+    function compile_schema(p_compile_all      in varchar2,
+                            p_db_folder        in varchar2,
+                            p_enable_warnings  in varchar2,
+                            p_warning_string   in varchar2,
+                            p_warning_excludes in varchar2,
+                            p_status           out pls_integer) return json_object_t;
+
     procedure compile_schema_rest(p_compile_all      in varchar2,
                                   p_db_folder        in varchar2,
                                   p_enable_warnings  in varchar2,
