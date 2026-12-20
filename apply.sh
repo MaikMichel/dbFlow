@@ -706,19 +706,19 @@ function run_app_import_rest() {
 
   timelog "Running APP Import file ${expanded_tmp_sql} on ${targetschema} via REST"
 
-  if [[ -z "${targetworkspace}" || -z "${targetschema}" || -z "${targetappid}" ]]; then
-    timelog "REST APP import requires target workspace, schema and application ID" "${failure}"
+  if [[ -z "${targetappid}" ]]; then
+    timelog "REST APP import requires an application ID" "${failure}"
     return 1
   fi
 
+  # No target workspace / schema (#131): rest_compile always imports into the
+  # workspace and schema of its own module and rejects any other target.
   local -a curl_args
   curl_args=(
     -sS
     -X POST
     --header "Content-Type:text/plain"
     --header "target_app_id:${targetappid}"
-    --header "target_schema:${targetschema}"
-    --header "target_workspace:${targetworkspace}"
     --header "original-app-id:${orginalappid}"
 
   )

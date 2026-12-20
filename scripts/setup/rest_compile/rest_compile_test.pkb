@@ -642,6 +642,12 @@ end;
           return 'false';
         when '$.message' then
           return p_json.get_string('message');
+        when '$.status' then
+          return to_char(p_json.get_number('status'));
+        when '$.workspace' then
+          return p_json.get_string('workspace');
+        when '$.schema' then
+          return p_json.get_string('schema');
         when '$.info.total_statements' then
           l_info := treat(p_json.get_object('info') as json_object_t);
           return to_char(l_info.get_number('total_statements'));
@@ -2500,6 +2506,95 @@ end;
     ut.expect(l_count).to_equal(3);
 
     drop_rc_ab_tables;
+  end;
+
+    ------ impapp target (#131)
+
+  -- an application id no workspace uses, and a payload that leaves a trace
+  -- (table rc_impapp_marker) if anything of it were run
+  function unused_app_id return number is
+  begin
+    return 987131;
+  end;
+
+  function impapp_marker_payload return clob is
+  begin
+    return to_clob('create table rc_impapp_marker (x number);' || chr(10));
+  end;
+
+  function own_workspace return varchar2 is
+    l_workspace apex_workspace_schemas.workspace_name%type;
+  begin
+    select workspace_name
+      into l_workspace
+      from apex_workspace_schemas
+     where schema = user
+       and rownum = 1;
+    return l_workspace;
+  end;
+
+  procedure expect_nothing_imported is
+    l_count  number;
+    l_app_id number := unused_app_id;
+  begin
+    select count(*) into l_count from user_tables where table_name = 'RC_IMPAPP_MARKER';
+    ut.expect(l_count, 'payload was run').to_equal(0);
+    select count(*) into l_count from apex_applications where application_id = l_app_id;
+    ut.expect(l_count, 'application was installed').to_equal(0);
+  end;
+
+  procedure impapp_rejects_other_workspace is
+    l_result json_object_t;
+  begin
+    l_result := rest_compile.import_app(p_app_file_content => impapp_marker_payload,
+                                        p_to_workspace     => 'NO_SUCH_WORKSPACE_131',
+                                        p_to_schema        => null,
+                                        p_application_id   => unused_app_id);
+
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('false');
+    ut.expect(json_value_varchar2(l_result, '$.status')).to_equal('400');
+    ut.expect(json_value_varchar2(l_result, '$.message')).to_be_like('%NO_SUCH_WORKSPACE_131%');
+    ut.expect(json_value_varchar2(l_result, '$.message')).to_be_like('%' || own_workspace || '%');
+    expect_nothing_imported;
+  end;
+
+  procedure impapp_rejects_other_schema is
+    l_result json_object_t;
+  begin
+    l_result := rest_compile.import_app(p_app_file_content => impapp_marker_payload,
+                                        p_to_workspace     => null,
+                                        p_to_schema        => 'NO_SUCH_SCHEMA_131',
+                                        p_application_id   => unused_app_id);
+
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('false');
+    ut.expect(json_value_varchar2(l_result, '$.status')).to_equal('400');
+    ut.expect(json_value_varchar2(l_result, '$.message')).to_be_like('%NO_SUCH_SCHEMA_131%');
+    ut.expect(json_value_varchar2(l_result, '$.message')).to_be_like('%' || user || '%');
+    expect_nothing_imported;
+  end;
+
+  -- The target is resolved before anything is installed; installing a real
+  -- application needs an export file and is covered by test_endpoints.sh.
+  procedure impapp_without_target_uses_own_workspace_and_schema is
+    l_target json_object_t;
+  begin
+    l_target := rest_compile.import_target(p_to_workspace => null,
+                                           p_to_schema    => null);
+
+    ut.expect(json_value_varchar2(l_target, '$.status')).to_be_null;
+    ut.expect(json_value_varchar2(l_target, '$.workspace')).to_equal(own_workspace);
+    ut.expect(json_value_varchar2(l_target, '$.schema')).to_equal(user);
+  end;
+
+  procedure impapp_with_matching_target_uses_own_workspace_and_schema is
+    l_target json_object_t;
+  begin
+    l_target := rest_compile.import_target(p_to_workspace => lower(own_workspace),
+                                           p_to_schema    => lower(user));
+
+    ut.expect(json_value_varchar2(l_target, '$.status')).to_be_null;
+    ut.expect(json_value_varchar2(l_target, '$.workspace')).to_equal(own_workspace);
+    ut.expect(json_value_varchar2(l_target, '$.schema')).to_equal(user);
   end;
 
   ---- statement_preview redaction (#133)

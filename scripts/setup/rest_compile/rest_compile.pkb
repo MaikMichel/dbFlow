@@ -1644,64 +1644,121 @@ create or replace package body rest_compile is
 
 
 
-    procedure import_app( p_app_file_content   in clob,
-                         p_to_workspace       in varchar2,
-                         p_to_schema          in varchar2,
-                         p_application_id     in number )  is
-        l_files         apex_t_export_files := apex_t_export_files();
-        l_workspace_id	apex_workspaces.workspace_id%type;
+    function import_target(p_to_workspace in varchar2,
+                           p_to_schema    in varchar2) return json_object_t is
+        -- rest_compile is definer's rights: current_user is its owner
+        l_schema     varchar2(128 char) := sys_context('userenv', 'current_user');
+        l_workspaces apex_t_varchar2;
+        l_workspace  varchar2(255 char);
+        l_target     json_object_t := json_object_t();
+
+        function rejected(p_message in varchar2) return json_object_t is
+            l_response json_object_t := json_object_t();
+        begin
+            l_response.put('success', false);
+            l_response.put('error', true);
+            l_response.put('status', 400);
+            l_response.put('message', p_message);
+            return l_response;
+        end rejected;
     begin
+        if p_to_schema is not null and upper(p_to_schema) != l_schema then
+            return rejected('target_schema ' || p_to_schema || ' is not allowed: '
+                         || 'rest_compile imports only into its own schema ' || l_schema);
+        end if;
+
+        select upper(workspace_name)
+          bulk collect into l_workspaces
+          from apex_workspace_schemas
+         where schema = l_schema
+         order by workspace_name;
+
+        if l_workspaces.count = 0 then
+            raise_application_error(-20001, 'Schema ' || l_schema || ' is not assigned to an APEX workspace');
+        end if;
+
+        if p_to_workspace is not null then
+            if upper(p_to_workspace) not member of l_workspaces then
+                return rejected('target_workspace ' || p_to_workspace || ' is not allowed: '
+                             || 'rest_compile imports only into its own workspace '
+                             || apex_string.join(l_workspaces, ', '));
+            end if;
+            l_workspace := upper(p_to_workspace);
+        elsif l_workspaces.count > 1 then
+            return rejected('Schema ' || l_schema || ' belongs to several workspaces ('
+                         || apex_string.join(l_workspaces, ', ')
+                         || '): send target-workspace with one of them');
+        else
+            l_workspace := l_workspaces(1);
+        end if;
+
+        l_target.put('workspace', l_workspace);
+        l_target.put('schema', l_schema);
+        return l_target;
+    end import_target;
+
+    function import_app(p_app_file_content in clob,
+                        p_to_workspace     in varchar2,
+                        p_to_schema        in varchar2,
+                        p_application_id   in number) return json_object_t is
+        l_target   json_object_t := import_target(p_to_workspace, p_to_schema);
+        l_files    apex_t_export_files := apex_t_export_files();
+        l_response json_object_t := json_object_t();
+    begin
+        if l_target.has('status') then
+            return l_target;
+        end if;
 
         l_files.extend(1);
         l_files( 1 ) := apex_t_export_file( 'import-app.sql', p_app_file_content );
 
-        log('Workspace: ' || p_to_workspace);
-        log('Schema: ' || p_to_schema);
+        log('Workspace: ' || l_target.get_string('workspace'));
+        log('Schema: ' || l_target.get_string('schema'));
         log('Application ID: ' || p_application_id);
 
-        -- select workspace_id
-        --   into l_workspace_id
-        --   from apex_workspaces
-        --  where workspace = p_to_workspace;
-
-        -- apex_application_install.set_workspace_id(l_workspace_id);
-
-        apex_util.set_workspace(p_to_workspace);
-        -- apex_application_install.generate_offset;
-        apex_application_install.set_schema( p_to_schema );
-        apex_application_install.set_application_id(p_application_id );
+        apex_util.set_workspace(l_target.get_string('workspace'));
+        apex_application_install.set_schema(l_target.get_string('schema'));
+        apex_application_install.set_application_id(p_application_id);
 
         apex_application_install.install(p_source             => l_files,
                                          p_overwrite_existing => true );
 
+        l_response.put('success', true);
+        return l_response;
     end import_app;
 
      procedure import_app_rest( p_app_file_content   in clob,
                                 p_to_workspace       in varchar2,
                                 p_to_schema          in varchar2,
                                 p_application_id     in number) is
-        l_response json_object_t := json_object_t();
+        l_response json_object_t;
     begin
         if not check_client_token then
             return;
         end if;
         reset_logs;
 
+        l_response := import_app(p_app_file_content => p_app_file_content,
+                                 p_to_workspace     => p_to_workspace,
+                                 p_to_schema        => p_to_schema,
+                                 p_application_id   => p_application_id);
+
+        if l_response.has('status') then
+            owa_util.status_line(l_response.get_number('status'), 'Bad Request', false);
+        end if;
         owa_util.mime_header('application/json', false);
         sys.htp.p('Cache-Control: no-cache');
         owa_util.http_header_close;
 
-        import_app(p_app_file_content => p_app_file_content,
-                   p_to_workspace     => upper(p_to_workspace),
-                   p_to_schema        => upper(p_to_schema),
-                   p_application_id   => p_application_id);
-
-        l_response.put('success', true);
         append_runtime_logs(l_response);
         emit_json_response(l_response);
     exception
         when others then
-            emit_json_response(build_error_response);
+            l_response := build_error_response;
+            owa_util.mime_header('application/json', false);
+            sys.htp.p('Cache-Control: no-cache');
+            owa_util.http_header_close;
+            emit_json_response(l_response);
     end import_app_rest;
 
     -- #####################################################################

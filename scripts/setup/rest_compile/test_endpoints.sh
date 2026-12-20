@@ -35,7 +35,7 @@
 # All tests are non-destructive: nothing is imported, removed or changed.
 # POST /compile only executes harmless anonymous blocks (begin null; end;,
 # a raise_application_error probe, dbms_output) that leave no objects behind;
-# the impapp test targets a non-existing workspace and fails before install.
+# the impapp test targets a foreign workspace and is rejected before install.
 
 set -u
 
@@ -531,9 +531,10 @@ else
   t_fail "POST compileschema with enable-warnings/warning-string returns success" "HTTP ${RESP_STATUS}: $(body_excerpt)"
 fi
 
-# --- POST impapp (non-destructive: unknown workspace) ---------------------
-# fails inside apex_util.set_workspace before anything is installed; still
-# proves handler wiring, hyphen header bindings and the JSON error contract
+# --- POST impapp (non-destructive: foreign workspace) ---------------------
+# a target other than the module's own workspace/schema is rejected (HTTP
+# 400, #131) before anything is installed; still proves handler wiring,
+# hyphen header bindings and the JSON error contract
 
 printf -- '-- dbflow smoke test payload, never installed\n' > "${WORK_DIR}/impapp_dummy.sql"
 call_endpoint "${TEST_COMPILE_MAX_TIME}" "impapp" \

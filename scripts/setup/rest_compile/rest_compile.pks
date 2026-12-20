@@ -83,6 +83,19 @@ create or replace package rest_compile is
     function run_content(p_fname          in varchar2,
                          p_script_content in clob) return json_object_t;
 
+    -- impapp (#131): an application is always imported into the module's
+    -- own schema (the owner of rest_compile) and the APEX workspace that
+    -- schema belongs to. A requested target is optional; when it is given and
+    -- differs (case-insensitive), the answer is {success:false, status:400,
+    -- message naming the expected value} and nothing is imported.
+    -- import_target resolves the target: {workspace, schema} or the 400 answer.
+    function import_target(p_to_workspace in varchar2,
+                           p_to_schema    in varchar2) return json_object_t;
+    function import_app(p_app_file_content in clob,
+                        p_to_workspace     in varchar2,
+                        p_to_schema        in varchar2,
+                        p_application_id   in number) return json_object_t;
+
     procedure import_app_rest( p_app_file_content   in clob,
                                 p_to_workspace       in varchar2,
                                 p_to_schema          in varchar2,
@@ -119,9 +132,9 @@ create or replace package rest_compile is
     -- file-name, ...) because proxies like Akamai or nginx drop request
     -- headers whose names contain underscores.
     -- Level 4 (dbFlow 4.0.0, the minimum of dbFlow 4.0.0): the security fixes
-    -- of #51: the client token in both modes. Not yet implemented, comes
-    -- with #127: impapp without target_workspace / target_schema and the
-    -- value-only enable-warnings header.
+    -- of #51: the client token in both modes, impapp only into the module's
+    -- own workspace and schema (#131). Not yet implemented, comes with #127:
+    -- the value-only enable-warnings header.
     -- c_version is informational: the dbFlow release that last changed
     -- rest_compile. apply.sh compares it between the project's copy of the
     -- install script and the submodule's.
