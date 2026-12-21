@@ -247,6 +247,43 @@ p="$(make_project)"
 out="$(run_script "${p}" build.sh --help)"
 assert_not_contains "build.sh: no warning without installed skills" "setup.sh --agents" "${out}"
 
+echo "# the skills in the submodule"
+
+skills_dir="${DBFLOW_DIR}/docs/agents/skills"
+assert_eq "the submodule holds exactly the three skills" "dbflow-apply dbflow-build dbflow-exec-sql" \
+  "$(cd "${skills_dir}" && ls -d */ | tr -d '/' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+
+# the version of the newest CHANGELOG entry, "## [4.0.0 - unreleased]" -> 4.0.0
+changelog_version="$(sed -n 's/^## \[\([0-9][0-9.]*\).*/\1/p' "${DBFLOW_DIR}/CHANGELOG.md" | head -n 1)"
+for skill in "${SKILLS[@]}"; do
+  file="${skills_dir}/${skill}/SKILL.md"
+  assert_eq "${skill}: the frontmatter names the skill" "name: ${skill}" "$(sed -n '2p' "${file}")"
+  assert_contains "${skill}: the frontmatter has a description" "description: " "$(sed -n '/^---$/,/^---$/p' "${file}")"
+  assert_contains "${skill}: carries the dbFlow version of the newest CHANGELOG entry" \
+    "dbflow-version: \"${changelog_version}\"" "$(sed -n '/^---$/,/^---$/p' "${file}")"
+  assert_contains "${skill}: points to .dbFlow/docs for details" ".dbFlow/docs/" "$(cat "${file}")"
+done
+
+# the guardrails, worded as decided in #61
+apply_skill="$(tr '\n' ' ' < "${skills_dir}/dbflow-apply/SKILL.md")"
+assert_contains "dbflow-apply: only the development DB in the project's own apply.env" \
+  "Deploy only to the development database in the project's own \`apply.env\`" "${apply_skill}"
+assert_contains "dbflow-apply: any other instance needs an explicit go-ahead" \
+  "Any other instance" "${apply_skill}"
+assert_contains "dbflow-apply: needs the user's explicit go-ahead first" \
+  "needs the user's explicit go-ahead first" "${apply_skill}"
+assert_contains "dbflow-apply: --init with CLEAR_SCHEMA_ON_INIT=YES needs a go-ahead, even on development" \
+  "\`--init\` with \`CLEAR_SCHEMA_ON_INIT=YES\` drops every object in the project's schemas. It needs the user's explicit go-ahead first, even on development." "${apply_skill}"
+
+build_skill="$(tr '\n' ' ' < "${skills_dir}/dbflow-build/SKILL.md")"
+assert_contains "dbflow-build: build.sh and --listfiles are free to run" \
+  "\`build.sh\` and \`build.sh --listfiles\` are free to run." "${build_skill}"
+assert_contains "dbflow-build: release.sh only after a go-ahead naming source, target and version" \
+  "\`release.sh\` runs only after the user's explicit go-ahead for this specific run, naming source branch, target branch and version." "${build_skill}"
+assert_contains "dbflow-build: shows what it would do first (list.sh)" "./.dbFlow/list.sh" "${build_skill}"
+assert_contains "dbflow-build: never picks the version itself" \
+  "never pick or calculate one yourself" "${build_skill}"
+
 echo
 echo "${passes} passed, ${failures} failed"
 [[ ${failures} -eq 0 ]]
