@@ -204,6 +204,13 @@ case "${cmd}" in
     done
     ;;
   down) : > "${state}/running"; : > "${state}/existing" ;;
+  rm)
+    for svc in "$@"; do
+      [[ "${svc}" == -* ]] && continue
+      grep -vx "${svc}" "${state}/running" > "${state}/tmp"; mv "${state}/tmp" "${state}/running"
+      grep -vx "${svc}" "${state}/existing" > "${state}/tmp"; mv "${state}/tmp" "${state}/existing"
+    done
+    ;;
   exec) exit "${STUB_CASE_RC:-0}" ;;
 esac
 exit 0
@@ -296,6 +303,17 @@ for flavour in v1 v2; do
   STUB_SELECTION=single-sqlnet-sql,single-rest-token
   stub_run "${flavour}" "db runner ords nginx" "db runner ords"
   assert_call "${flavour}: a token-only case anywhere in the selection starts a stopped nginx" yes '^compose up -d nginx'
+  assert_call "${flavour}: nginx started in a stack that ran before the run is removed again" yes '^compose rm -s -f nginx$'
+  assert_call "${flavour}: the rest of that stack is kept" no '^compose (down|rm)( .*)? (db|runner|ords)( |$)'
+  stub_run "${flavour}" "db runner ords nginx" "db runner ords nginx"
+  assert_call "${flavour}: a running nginx is not started again" no '^compose up -d .*nginx'
+  assert_call "${flavour}: and, as it ran before the run, kept" no '^compose (down|rm)'
+  stub_run "${flavour}" "db runner ords" "db runner ords" HARNESS_KEEP=YES
+  assert_call "${flavour}: HARNESS_KEEP=YES keeps the nginx the run started" no '^compose (down|rm)'
+  STUB_SELECTION=single-rest-token
+  stub_run "${flavour}" "" ""
+  assert_call "${flavour}: in a stack the run owns, down removes nginx with the rest" yes '^compose down --volumes'
+  assert_call "${flavour}: with no rm of its own" no '^compose rm'
   unset STUB_SELECTION
   assert_eq "${flavour}: every compose call has the profile cdn, so down removes nginx too" "" \
     "$(grep -v -- ' --profile cdn ' <<< "${raw_calls}")"

@@ -120,6 +120,8 @@ service_running() {
 # start_stack <case>... : starts db, runner and ords unless they run already,
 # and nginx for a token-only case; waits for the DB.
 # The run owns (and stop_stack removes) the stack only when db was not running.
+# In a stack it does not own, it owns the nginx it started (STARTED_NGINX):
+# stop_stack removes that one and keeps the rest.
 start_stack() {
   local health="" svc missing=""
   for svc in db runner; do
@@ -157,7 +159,9 @@ start_stack() {
 
   # ORDS starts once the DB is open, so its pool comes up at the first try
   compose up -d ords || return 1
-  if needs_cdn "$@"; then
+  STARTED_NGINX=NO
+  if needs_cdn "$@" && ! service_running nginx; then
+    STARTED_NGINX=YES
     compose up -d nginx || return 1
   fi
 }
@@ -169,6 +173,10 @@ stop_stack() {
     log "Removing the containers of ${HARNESS_PROJECT}"
     compose down --volumes --timeout 30 > /dev/null 2>&1
   else
+    if [[ "${STARTED_NGINX:-NO}" == "YES" ]]; then
+      log "Removing the nginx this run started"
+      compose rm -s -f nginx > /dev/null 2>&1
+    fi
     log "Leaving the containers of ${HARNESS_PROJECT} running, they ran before this run"
   fi
 }

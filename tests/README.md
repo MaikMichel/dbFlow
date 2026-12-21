@@ -217,6 +217,9 @@ Environment: `IMAGE_PREFIX`, `HARNESS_OUT`, `HARNESS_PROJECT` (compose
 project name, default `dbflow-harness`), `HARNESS_KEEP=YES` (leave the
 containers running; the next run reuses them, and a case whose schemas exist
 already is installed with `setup.sh --install --force`; a REST case first ends the app schema's sessions, which ORDS keeps pooled), `DB_TIMEOUT`.
+A run removes the containers only when it started the DB; it leaves a stack
+that ran before it running, except for an nginx it started there itself for a
+token-only case, which it removes again.
 
 The passwords the harness uses (`DB_SYS_PWD` from `versions.env`, and the
 `DB_APP_USER` password in `lib/case.sh`) are fixed test values, **not
