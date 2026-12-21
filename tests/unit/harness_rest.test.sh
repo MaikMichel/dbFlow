@@ -342,14 +342,23 @@ assert_eq "and says why" "YES" \
 #########################################
 
 # every step of every case has its own number, and its step log and files
-# carry it: "step 6" means one step, whatever the case. The assert_next
-# calls of case.sh, continuation lines joined, as "<number> <log>"
+# carry it: "step 6" means one step, whatever the case. The assert_next and
+# assert_step calls of case.sh, continuation lines joined, in their order, as
+# "<number> <log>"
 steps="$(awk '{ if (sub(/\\$/, "")) { buf = buf $0; next } print buf $0; buf = "" }' "${DBFLOW_DIR}/tests/lib/case.sh" \
-  | sed -n 's/^[[:space:]]*assert_next \([0-9][0-9]*\) ".*"\${STEPS_DIR}\/\([^"]*\)".*/\1 \2/p')"
+  | sed -nE 's/^[[:space:]]*assert_(next|step) ([0-9]+) ".*"\$\{STEPS_DIR\}\/([^"]*)".*/\2 \3/p')"
 assert_eq "case.sh has steps" "YES" "$([[ -n "${steps}" ]] && echo YES || echo NO)"
 assert_eq "no step number is used twice" "" "$(echo "${steps}" | cut -d ' ' -f 1 | sort | uniq -d)"
 assert_eq "every step log starts with its step number" "" \
   "$(echo "${steps}" | while read -r nr log; do [[ "${log}" == "${nr}-"* ]] || echo "${nr} ${log}"; done)"
+# the canary checks the proxy all REST steps of the token-only case go
+# through: it runs right after step 1 (which installs rest_compile), so a
+# failure in steps 2-10 cannot skip it, and with assert_step, so no earlier
+# failure can
+assert_eq "the canary (13) runs right after step 1" "1 13 2" \
+  "$(echo "${steps}" | cut -d ' ' -f 1 | head -n 3 | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "and is never skipped (assert_step, not assert_next)" "1" \
+  "$(grep -cE '^[[:space:]]*assert_step 13 ' "${DBFLOW_DIR}/tests/lib/case.sh")"
 
 #########################################
 

@@ -169,9 +169,12 @@ The token-only case adds:
     with only the legacy header `file_name: harness_canary.sql` and once with
     only `file-name: harness_canary.sql`. Both must get HTTP 200 with
     `success:true`; the first must echo `file_name` null (the proxy dropped the
-    header), the second the name. This proves steps 2-10 ran behind a proxy
+    header), the second the name. This proves steps 2-10 run behind a proxy
     that really drops underscore headers: with a plain pass-through that keeps
-    them (`underscores_in_headers on`, or ORDS directly) the step fails
+    them (`underscores_in_headers on`, or ORDS directly) the step fails. It
+    runs right after step 1 (which installs rest_compile), before steps 2-10,
+    and is never skipped, so a failing step 2-10 cannot hide it; when it
+    fails, steps 2-10 are skipped
 
 The SINGLE x SQLNET cases deploy as `<project>_depl`, while their schema
 folder is `<project>`: steps 1-5 deploy into a **label folder** (ADR 0007).
@@ -201,7 +204,7 @@ and step 10 are checked only against what they expect), and when the fixture ver
 connected the way dbFlow connects (ADR 0007: SINGLE as `DB_APP_USER`, MULTI and
 FLEX with `DB_APP_USER` as proxy), so it needs no special privileges; it sees the
 data and logic parts through the fixture's grants to the app schema. After a failed step the later steps
-of the case do not run and are reported as `SKIP`. A run whose
+of the case do not run and are reported as `SKIP`, except the canary (step 13). A run whose
 selected cases were all skipped exits 77, not 0, so it does not pass in CI; a
 run with a skipped and a passed case (such as `--smoke`) exits 0.
 

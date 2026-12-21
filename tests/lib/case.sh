@@ -32,7 +32,9 @@
 #  13. (token-only, #67) the underscore canary: the case talks to ORDS through
 #      the nginx of the compose profile cdn (rest_ords_base), and a request with
 #      only the legacy file_name header must arrive without it, one with
-#      file-name with it
+#      file-name with it. It runs right after step 1, before
+#      steps 2-10, and is never skipped (assert_step); when it fails, the
+#      later steps are skipped, as after any failed step
 # The SINGLE x SQLNET cases deploy as <PROJECT>_depl, so their schema folder
 # <PROJECT> is a label and steps 1-5 check that (docs/adr/0007, #68), and add
 # (tests/lib/single.sh):
@@ -59,7 +61,8 @@
 # however case.sh ends; if it ends before the folder is set up, /out/<case>
 # gets case-exit.txt instead.
 #
-# After a failed step, every later step is reported as SKIP.
+# After a failed step, every later step is reported as SKIP, except the canary
+# (step 13), which runs right after step 1 whatever step 1 did.
 # Exits 0 (every step passed), 1 (a step failed) or 77 (skipped).
 
 set -o nounset -o pipefail
@@ -691,8 +694,10 @@ SQL
 # through the nginx of the compose profile cdn; a request with only the legacy
 # file_name header must arrive without it (rest_compile echoes file_name
 # null), one with file-name with it. This proves the proxy really drops
-# underscore headers as a CDN does, so steps 2-10 ran behind such a proxy.
+# underscore headers as a CDN does, so steps 2-10 run behind such a proxy.
+# Runs after step 1 even when it failed: then it says what is missing.
 step_rest_canary() {
+  [[ -n "$(rest_env REST_SQL_URL)" ]] || { echo "no REST_SQL_URL in ${INSTANCE_DIR}/apply.env: step 1 did not install rest_compile"; return 1; }
   echo "--- the canary through $(rest_env REST_SQL_URL)"
   rest_canary "${STEPS_DIR}/13-answers" "$(rest_env REST_CLIENT_TOKEN)"
 }
@@ -787,6 +792,13 @@ main() {
   # after a failed step, every later step is reported as SKIP
   local rc=0
   assert_next 1 "generate the project and setup.sh --install" ok "${STEPS_DIR}/1-generate.log" step_generate || rc=1
+  # the canary runs right after step 1, with assert_step: a failure of a
+  # later step cannot skip it, and when the proxy is to blame for one, the
+  # canary says so
+  if [[ ${CASE_CONN} == "REST" && ${CASE_REST_AUTH} == "token" ]]; then
+    assert_step 13 "REST token-only: through the cdn proxy the file_name header is dropped, file-name arrives (canary)" ok \
+      "${STEPS_DIR}/13-rest-canary.log" step_rest_canary || rc=1
+  fi
   assert_next 2 "fixture v1: init build and apply --init on empty schemas" ok "${STEPS_DIR}/2-v1-init.log" step_init || rc=1
   assert_next 3 "fixture v2: patch build and apply --patch" ok "${STEPS_DIR}/3-v2-patch.log" step_patch || rc=1
   assert_next 4 "apply --init without CLEAR_SCHEMA_ON_INIT must fail with ORA-00955 from T_ITEM" \
@@ -804,10 +816,6 @@ main() {
       "${STEPS_DIR}/9-rest-upgrade.log" step_rest_upgrade || rc=1
     assert_next 10 "REST: apply --init with CLEAR_SCHEMA_ON_INIT=YES must fail in schema clearing with ORA-24005 (AQ queue table)" \
       "fail:^schema clearing failed with ORA-24005$" "${STEPS_DIR}/10-rest-drop-all.log" step_rest_drop_all || rc=1
-    if [[ ${CASE_REST_AUTH} == "token" ]]; then
-      assert_next 13 "REST token-only: through the cdn proxy the file_name header is dropped, file-name arrives (canary)" ok \
-        "${STEPS_DIR}/13-rest-canary.log" step_rest_canary || rc=1
-    fi
   fi
   if [[ ${CASE_MODE} == "SINGLE" && ${CASE_CONN} == "SQLNET" ]]; then
     assert_next 11 "SINGLE: a leftover proxy setup stops apply.sh and exec-sql.sh with exit 2 before any step" ok \
