@@ -27,8 +27,9 @@ marker() { echo "${MARKER_PREFIX}$1"; }
 
 valid_sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
 
-# run=true with a reason; a warning when GitHub could not be asked
-decide() {
+# print_run <true|false> <reason> : prints the step output run=<true|false>,
+# and the reason to stderr (the log)
+print_run() {
   echo "nightly.sh: $2" >&2
   echo "run=$1"
 }
@@ -69,13 +70,13 @@ main() {
 
   if ! last="$(last_green_sha)"; then
     echo "::warning::Could not look up the last green nightly, running the nightly anyway" >&2
-    decide true "no answer from GitHub"
+    print_run true "no answer from GitHub"
   elif [[ -z "${last}" ]]; then
-    decide true "no green nightly with a marker in the last ${LOOKBACK}, running"
+    print_run true "no green nightly with a marker in the last ${LOOKBACK}, running"
   elif [[ "${last}" == "${sha}" ]]; then
-    decide false "develop is still at ${sha}, which the last green nightly tested: nothing new, skipping"
+    print_run false "develop is still at ${sha}, which the last green nightly tested: nothing new, skipping"
   else
-    decide true "develop moved from ${last} (last green nightly) to ${sha}, running"
+    print_run true "develop moved from ${last} (last green nightly) to ${sha}, running"
   fi
   return 0
 }
