@@ -135,7 +135,14 @@ for file in "${CASES_DIR}"/*.env; do
   if [[ ${mode} != "FLEX" ]]; then
     assert_eq "${name}: ${mode} has the workspace <PROJECT>" "${project}" "$(value "${name}" WORKSPACE)"
   fi
-  expected_name="$(echo "${mode}" | tr '[:upper:]' '[:lower:]')-$(echo "${conn}" | tr '[:upper:]' '[:lower:]')"
+  # SINGLE x SQLNET: a label folder (docs/adr/0007, #68), DB_APP_USER is not
+  # the project; SINGLE x REST: the app schema is the project
+  if [[ ${mode} == "SINGLE" && ${conn} == "SQLNET" ]]; then
+    assert_eq "${name}: SINGLE x SQLNET deploys as <PROJECT>_depl (label folder)" "${project}_depl" "$(value "${name}" DB_APP_USER)"
+  elif [[ ${mode} == "SINGLE" ]]; then
+    assert_eq "${name}: SINGLE x REST deploys as <PROJECT>" "${project}" "$(value "${name}" DB_APP_USER)"
+  fi
+  expected_name="$(echo "${mode}"| tr '[:upper:]' '[:lower:]')-$(echo "${conn}" | tr '[:upper:]' '[:lower:]')"
   if [[ ${conn} == "REST" ]]; then
     expected_name+="-$(value "${name}" REST_AUTH)"
   else
