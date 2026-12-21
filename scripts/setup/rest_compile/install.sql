@@ -4687,14 +4687,25 @@ prompt >> Executing rest_compile_api_role.sql
 -- =====================================================================
 -- Begin File: rest_compile_api_role.sql
 -- =====================================================================
+-- safe to re-run (#75): the role is created only when it is missing
+declare
+    l_exists number;
 begin
+    select count(*)
+      into l_exists
+      from user_ords_roles
+     where name = 'DBFLOW_REST_COMPILE_API_ROLE';
+
     -- Define role
-    ords.create_role(
-        p_role_name => 'DBFLOW_REST_COMPILE_API_ROLE'
-    );
-    commit;
+    if l_exists = 0 then
+        ords.create_role(
+            p_role_name => 'DBFLOW_REST_COMPILE_API_ROLE'
+        );
+        commit;
+    end if;
 end;
 /
+
 -- =====================================================================
 -- End File: rest_compile_api_role.sql
 -- =====================================================================
@@ -4738,8 +4749,10 @@ prompt >> Executing rest_compile_api_client.sql
 -- =====================================================================
 declare
   C_CLIENT_NAME   varchar2(100) := 'DBFLOW_REST_COMPILE_API_CLIENT';
+  C_ROLE_NAME     constant varchar2(100) := 'DBFLOW_REST_COMPILE_API_ROLE';
   l_client_row    user_ords_clients%rowtype;
   l_exists        number;
+  l_has_role      number;
   l_workspace     varchar2(200);
   l_basic_plain   varchar2(4000);
   l_basic_b64     varchar2(4000);
@@ -4789,9 +4802,22 @@ begin
       p_privilege_names => 'DBFLOW_REST_COMPILE_API_PRIV'
     );
 
+    commit;
+  end if;
+
+  -- on every run, not only for a new client (#75): a client that lost the role
+  -- (e.g. ords.delete_role) gets it back, so this script is the way from token
+  -- only mode back to OAuth mode
+  select count(*)
+    into l_has_role
+    from user_ords_client_roles
+   where client_name = C_CLIENT_NAME
+     and role_name = C_ROLE_NAME;
+
+  if l_has_role = 0 then
     oauth.grant_client_role(
       p_client_name => C_CLIENT_NAME,
-      p_role_name   => 'DBFLOW_REST_COMPILE_API_ROLE'
+      p_role_name   => C_ROLE_NAME
     );
 
     commit;

@@ -78,6 +78,24 @@ assert_matches "rest_compile_logs.sql: ignores ORA-00942 (table does not exist)"
 assert_matches "rest_compile_logs.sql: then creates the table" \
   "end; / create table rest_compile_logs" "${logs}"
 
+role="$(flat "${RC_DIR}/rest_compile_api_role.sql")"
+assert_matches "rest_compile_api_role.sql: looks the role up in user_ords_roles" \
+  "from user_ords_roles where name = 'dbflow_rest_compile_api_role'" "${role}"
+assert_matches "rest_compile_api_role.sql: creates the role only when it is missing" \
+  "if l_exists = 0 then ords\.create_role\(" "${role}"
+
+client="$(flat "${RC_DIR}/rest_compile_api_client.sql")"
+assert_matches "rest_compile_api_client.sql: looks the grant up in user_ords_client_roles" \
+  "from user_ords_client_roles where client_name = c_client_name and role_name = c_role_name" "${client}"
+assert_matches "rest_compile_api_client.sql: grants the role after the client block, on every run when missing" \
+  "end if; [^;]*select count\(\*\) into l_has_role from user_ords_client_roles .* if l_has_role = 0 then oauth\.grant_client_role\(" "${client}"
+grants="$(grep -o "oauth\.grant_client_role(" <<< "${client}" | wc -l | tr -d ' ')"
+if [[ "${grants}" == "1" ]]; then
+  pass "rest_compile_api_client.sql: one grant_client_role, not a second one for new clients"
+else
+  fail "rest_compile_api_client.sql: one grant_client_role, not a second one for new clients" "found ${grants}"
+fi
+
 echo
 echo "${passes} passed, ${failures} failed"
 [[ ${failures} -eq 0 ]]
