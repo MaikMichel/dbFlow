@@ -233,22 +233,31 @@ rest_canary_verdict() {
   return "${failed}"
 }
 
+# rest_canary_request <dir> <client-token> <answer> <name-header> [<header>...] :
+# one request of the canary: POST compile of a harmless "begin null; end;"
+# (written to <dir>/canary.sql) with Content-Type: text/plain and the header
+# <name-header>: harness_canary.sql (file_name or file-name), plus <header>s.
+# The hosted run's user-agent probe sends it too. Prints the HTTP status.
+rest_canary_request() {
+  local dir=$1 token=$2 answer=$3 name=$4
+  shift 4
+  mkdir -p "${dir}" || return 1
+  printf 'begin null; end;\n/\n' > "${dir}/canary.sql"
+  rest_request "${token}" "${dir}/canary.sql" "${answer}" POST compile \
+    "Content-Type: text/plain" "${name}: ${REST_CANARY_FILE}" "$@"
+}
+
 # rest_canary <answers-dir> <client-token> : the underscore canary against the
-# REST_SQL_URL of the instance's apply.env (with REST_BEARER in OAuth mode).
-# Each request runs a harmless "begin null; end;"; the answers go to
-# <answers-dir>/canary-{underscore,hyphen}.json. Prints and returns what
+# REST_SQL_URL of the instance's apply.env (with REST_BEARER in OAuth mode):
+# rest_canary_request once with file_name and once with file-name; the answers
+# go to <answers-dir>/canary-{underscore,hyphen}.json. Prints and returns what
 # rest_canary_verdict decides.
 rest_canary() {
-  local dir=$1 token=$2 payload u_status h_status
-  mkdir -p "${dir}" || return 1
-  payload="${dir}/canary.sql"
-  printf 'begin null; end;\n/\n' > "${payload}"
+  local dir=$1 token=$2 u_status h_status
   echo "--- POST compile with only the legacy header file_name: ${REST_CANARY_FILE}"
-  u_status="$(rest_request "${token}" "${payload}" "${dir}/canary-underscore.json" POST compile \
-    "Content-Type: text/plain" "file_name: ${REST_CANARY_FILE}")"
+  u_status="$(rest_canary_request "${dir}" "${token}" "${dir}/canary-underscore.json" file_name)"
   echo "--- POST compile with only the header file-name: ${REST_CANARY_FILE}"
-  h_status="$(rest_request "${token}" "${payload}" "${dir}/canary-hyphen.json" POST compile \
-    "Content-Type: text/plain" "file-name: ${REST_CANARY_FILE}")"
+  h_status="$(rest_canary_request "${dir}" "${token}" "${dir}/canary-hyphen.json" file-name)"
   rest_canary_verdict "${u_status}" "${dir}/canary-underscore.json" \
     "${h_status}" "${dir}/canary-hyphen.json" "${REST_CANARY_FILE}"
 }

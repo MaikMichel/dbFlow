@@ -337,6 +337,24 @@ assert_eq "behind a plain pass-through that keeps underscores the canary fails" 
 assert_eq "and says why" "YES" \
   "$([[ "${canary_out}" == *"FAIL - the legacy file_name header arrived (file_name harness_canary.sql)"* ]] && echo YES || echo "${canary_out}")"
 
+# rest_canary_request <dir> <token> <answer> <name-header> [<header>...]
+# (#67): the hosted run's user-agent probe sends the canary's file-name
+# request, with only its own headers added
+run_canary cdn
+canary_config="$(sed '$d' "${WORK}/stub/calls/curl.2")"
+canary_args="$(tail -n 1 "${WORK}/stub/calls/curl.2" | sed 's| -o [^ ]*||; s|@[^ ]*|@PAYLOAD|')"
+rm -rf "${WORK}/stub/calls" "${WORK}/probe-answers"
+mkdir -p "${WORK}/stub/calls" "${WORK}/probe-answers"
+probe_status="$(PATH="${WORK}/stub/bin:${PATH}" STUB_DIR="${WORK}/stub/calls" STUB_PROXY=cdn \
+  INSTANCE_DIR="${WORK}/canary-instance" rest_canary_request "${WORK}/probe-answers" tok123 \
+  "${WORK}/probe-answers/probe.json" file-name "User-Agent: dbFlow/4.0.0")"
+assert_eq "the probe request is answered" "200" "${probe_status}"
+assert_eq "its headers are the canary's file-name request's plus its own" "${canary_config}
+header = \"User-Agent: dbFlow/4.0.0\"" "$(sed '$d' "${WORK}/stub/calls/curl.1")"
+assert_eq "the same method, body and URL" "${canary_args}" \
+  "$(tail -n 1 "${WORK}/stub/calls/curl.1" | sed 's| -o [^ ]*||; s|@[^ ]*|@PAYLOAD|')"
+assert_eq "the same payload" "$(cat "${WORK}/canary-answers/canary.sql")" "$(cat "${WORK}/probe-answers/canary.sql" 2> /dev/null)"
+
 #########################################
 # rest_request: REST_ALLOW_HTTP and REST_PROXY of the instance's apply.env
 #########################################
