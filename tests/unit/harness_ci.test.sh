@@ -5,6 +5,8 @@
 #   tests/ci/nightly.sh  whether a nightly runs (develop changed since the last
 #                        green nightly), with a stubbed gh
 #   tests/ci/verdict.sh  the aggregate check `harness` over the job results
+#   tests/ci/images.sh   waiting for the pinned images and pulling them, with
+#                        a stubbed docker
 # No database, no Docker and no network needed.
 #
 #   bash tests/unit/harness_ci.test.sh
@@ -244,6 +246,90 @@ assert_eq "--marker names what the lookup finds" "run=false" "${out}"
 
 nightly --marker "abc"
 assert_eq "--marker with a short sha: exits 2" "2" "${rc}"
+
+#########################################
+# images.sh: wait for the pinned images, pull them
+#########################################
+
+# A stub docker on PATH: `docker manifest inspect <ref>` succeeds when <ref>
+# is a line of STUB_DOCKER/published; after STUB_DOCKER/publish_after calls
+# every ref counts as published (test-images.yml finishing). Every call goes
+# to STUB_DOCKER/calls.
+STUB_DOCKER="$(mktemp -d)"
+STUB_DOCKER_BIN="$(mktemp -d)"
+trap 'rm -rf "${EMPTY_ROOT}" "${STUB_GH}" "${STUB_BIN}" "${STUB_DOCKER}" "${STUB_DOCKER_BIN}"' EXIT
+cat > "${STUB_DOCKER_BIN}/docker" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "${STUB_DOCKER}/calls"
+if [[ "$1 $2" == "manifest inspect" ]]; then
+  n=$(grep -c '^manifest inspect' "${STUB_DOCKER}/calls")
+  if [[ -f "${STUB_DOCKER}/publish_after" && ${n} -gt $(cat "${STUB_DOCKER}/publish_after") ]]; then exit 0; fi
+  grep -qx "$3" "${STUB_DOCKER}/published" 2>/dev/null && exit 0
+  echo "manifest unknown" >&2; exit 1
+fi
+exit 0
+STUB
+chmod +x "${STUB_DOCKER_BIN}/docker"
+
+TAG="$(bash "${DBFLOW_DIR}/tests/images/build.sh" --tag)"
+NGINX="nginx:$(sed -n 's/^NGINX_TAG=//p' "${DBFLOW_DIR}/tests/nginx/nginx.env")"
+UPSTREAM=ghcr.io/maikmichel/dbflow-test-
+
+# images <args>... : runs images.sh with the stub, sets $out (stdout+stderr), $rc, $dcalls
+images() {
+  : > "${STUB_DOCKER}/calls"
+  out="$(PATH="${STUB_DOCKER_BIN}:${PATH}" STUB_DOCKER="${STUB_DOCKER}" IMAGES_POLL_SECONDS=0 IMAGES_POLL_TRIES=3 \
+         bash "${CI_DIR}/images.sh" "$@" 2>&1)"
+  rc=$?
+  dcalls="$(cat "${STUB_DOCKER}/calls")"
+}
+
+rm -f "${STUB_DOCKER}"/*
+printf '%s\n' "${UPSTREAM}runner:${TAG}" "${UPSTREAM}ords:${TAG}" "${UPSTREAM}db:${TAG}" > "${STUB_DOCKER}/published"
+images wait
+assert_eq "wait, the pinned tag is published: exits 0" "0" "${rc}"
+assert_eq "wait, published: asks once per image, under the upstream prefix" \
+  "manifest inspect ${UPSTREAM}runner:${TAG}
+manifest inspect ${UPSTREAM}ords:${TAG}
+manifest inspect ${UPSTREAM}db:${TAG}" "${dcalls}"
+
+rm -f "${STUB_DOCKER}"/*
+echo 4 > "${STUB_DOCKER}/publish_after"
+images wait
+assert_eq "wait, the tag gets published while waiting (test-images.yml running): exits 0" "0" "${rc}"
+case "${out}" in
+  *"not published yet"*) pass "wait: says what it waits for" ;;
+  *) fail "wait: says what it waits for" "${out}" ;;
+esac
+
+rm -f "${STUB_DOCKER}"/*
+printf '%s\n' "${UPSTREAM}runner:${TAG}" > "${STUB_DOCKER}/published"
+images wait
+assert_eq "wait, never published: exits 1 after the last try" "1" "${rc}"
+assert_eq "wait, never published: tries IMAGES_POLL_TRIES times" "3" "$(grep -c "db:${TAG}" <<< "${dcalls}")"
+case "${out}" in
+  *"::error::"*"${TAG}"*"test-images.yml"*) pass "wait, never published: a workflow error names the tag and test-images.yml" ;;
+  *) fail "wait, never published: a workflow error names the tag and test-images.yml" "${out}" ;;
+esac
+
+rm -f "${STUB_DOCKER}"/*
+images pull
+assert_eq "pull: exits 0" "0" "${rc}"
+assert_eq "pull: the pinned images under the upstream prefix and the pinned nginx" \
+  "pull ${UPSTREAM}runner:${TAG}
+pull ${UPSTREAM}ords:${TAG}
+pull ${UPSTREAM}db:${TAG}
+pull ${NGINX}" "${dcalls}"
+
+rm -f "${STUB_DOCKER}"/*
+: > "${STUB_DOCKER}/calls"
+out="$(PATH="${STUB_DOCKER_BIN}:${PATH}" STUB_DOCKER="${STUB_DOCKER}" IMAGE_PREFIX=dbflow-test- \
+       bash "${CI_DIR}/images.sh" pull 2>&1)"
+assert_eq "pull: IMAGE_PREFIX overrides the prefix, as for run.sh" "pull dbflow-test-runner:${TAG}" \
+  "$(head -n 1 "${STUB_DOCKER}/calls")"
+
+images bogus
+assert_eq "an unknown action: exits 2" "2" "${rc}"
 
 #########################################
 echo

@@ -2,6 +2,10 @@
 # Helpers shared by the Docker test harness (#70): tests/run.sh on the host
 # (bash 3.2 too), tests/lib/case.sh in the runner and the unit tests.
 
+# the public test images of this repository (docs/adr/0006); a fork pulls
+# these too, as it publishes none of its own (tests/run.sh, tests/ci/images.sh)
+DEFAULT_IMAGE_PREFIX="ghcr.io/maikmichel/dbflow-test-"
+
 # case_value <case-file> <key> : the value of KEY in a test case's file
 # (plain KEY=value lines, as in versions.env)
 case_value() {
