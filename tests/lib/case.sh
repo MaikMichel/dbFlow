@@ -4,6 +4,16 @@
 #
 #   bash /dbflow/tests/lib/case.sh <case>
 #
+# or, by tests/run.sh --host (#79), on the host with dbFlow running in the
+# host's bash and tools, with these set (each defaults to the runner's value):
+#   HARNESS_DBFLOW    the dbFlow checkout (/dbflow)
+#   HARNESS_WORK      the folder of the cases' work folders (/work)
+#   HARNESS_CASE_OUT  where a failed case's folder goes (/out)
+#   HARNESS_DB_TNS    the DB (db:1521/FREEPDB1)
+#   HARNESS_ORDS_URL  ORDS (http://ords:8080/ords)
+#   HARNESS_CDN_URL   ORDS through the nginx of the profile cdn (http://nginx/ords)
+# Works with bash 3.2 and BSD tools, so it runs on a stock macOS host too.
+#
 # Steps (decided on #45):
 #   1. generate a git project (setup.sh -g <project> -w, wiz_* exported; FLEX
 #      adds the case's schemas and, with --add_workspace, its workspace) and
@@ -52,11 +62,12 @@
 # facts of the fixture's patch_log.expect (tests/lib/deploy_log.sh).
 # Pass rule: tests/lib/assert.sh.
 #
-# Layout of /work/<case>:
+# Layout of /work/<case> (HARNESS_WORK):
 #   project/   the generated git project (dbFlow as .dbFlow -> /dbflow), branch develop
 #   instance/  the target instance: build.env, apply.env, .dbFlow; apply.sh runs here
 #   origin.git the project's remote, for release.sh
-#   steps/     the output of every step
+#   steps/     the output of every step, and results.txt: ASSERT_RESULTS, one
+#              per line (the host run's summary reads it)
 # On failure the folder is copied to /out/<case> (tests/out/<case> on the host),
 # however case.sh ends; if it ends before the folder is set up, /out/<case>
 # gets case-exit.txt instead.
@@ -70,19 +81,21 @@ set -o nounset -o pipefail
 CASE=${1:?usage: case.sh <case>}
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CASE_FILE="${TESTS_DIR}/cases/${CASE}.env"
-WORK="/work/${CASE}"
+DBFLOW="${HARNESS_DBFLOW:-/dbflow}"
+OUT_DIR="${HARNESS_CASE_OUT:-/out}"
+WORK="${HARNESS_WORK:-/work}/${CASE}"
 PROJECT_DIR="${WORK}/project"
 INSTANCE_DIR="${WORK}/instance"
 STEPS_DIR="${WORK}/steps"
 
 # fixed test password of every case's DB_APP_USER, not secret (like versions.env)
 APP_PWD="dbFlow_App_70"
-DB_TNS="db:1521/FREEPDB1"
+DB_TNS="${HARNESS_DB_TNS:-db:1521/FREEPDB1}"
 # ORDS of the compose project; plain http, so the REST cases set REST_ALLOW_HTTP=TRUE
-ORDS_URL="http://ords:8080/ords"
+ORDS_URL="${HARNESS_ORDS_URL:-http://ords:8080/ords}"
 # the same ORDS through the nginx of the compose profile cdn (tests/nginx, #67),
 # which drops request headers with an underscore like a CDN does
-CDN_URL="http://nginx/ords"
+CDN_URL="${HARNESS_CDN_URL:-http://nginx/ords}"
 
 # shellcheck source=common.sh
 source "${TESTS_DIR}/lib/common.sh"
@@ -102,21 +115,26 @@ source "${TESTS_DIR}/lib/steps.sh"
 # WORK holds this run's case once main has set it up, before that a stale one
 WORK_READY=NO
 
-# collect_failure <exit-code> : the failure folder /out/<case>
+# collect_failure <exit-code> : the failure folder <OUT_DIR>/<case>
 collect_failure() {
-  rm -rf "/out/${CASE:?}"
-  mkdir -p "/out/${CASE}"
+  rm -rf "${OUT_DIR:?}/${CASE:?}"
+  mkdir -p "${OUT_DIR}/${CASE}"
   if [[ ${WORK_READY} == "YES" ]]; then
-    log "Copying ${WORK} to /out/${CASE}"
-    # a bind-mounted /out (Docker Desktop on macOS) refuses the runner's owner
-    # and the times of a symlink (.dbFlow -> /dbflow), and cp would report each
-    # file; the owner is set below, the dbFlow logs carry the time in their name
-    cp -a --no-preserve=ownership,timestamps "${WORK}/." "/out/${CASE}/"
+    log "Copying ${WORK} to ${OUT_DIR}/${CASE}"
+    if [[ -n "${HARNESS_CASE_OUT:-}" ]]; then
+      # on the host (BSD cp too): the host's own owner, symlinks as symlinks
+      cp -R "${WORK}/." "${OUT_DIR}/${CASE}/"
+    else
+      # a bind-mounted /out (Docker Desktop on macOS) refuses the runner's owner
+      # and the times of a symlink (.dbFlow -> /dbflow), and cp would report each
+      # file; the owner is set below, the dbFlow logs carry the time in their name
+      cp -a --no-preserve=ownership,timestamps "${WORK}/." "${OUT_DIR}/${CASE}/"
+    fi
   else
     echo "case.sh ended with exit $1 before ${WORK} was set up; its output is in the run's output" \
-      > "/out/${CASE}/case-exit.txt"
+      > "${OUT_DIR}/${CASE}/case-exit.txt"
   fi
-  chown -R "${HOST_UID:-0}:${HOST_GID:-0}" "/out/${CASE}" 2> /dev/null || true
+  [[ -n "${HARNESS_CASE_OUT:-}" ]] || chown -R "${HOST_UID:-0}:${HOST_GID:-0}" "${OUT_DIR}/${CASE}" 2> /dev/null || true
 }
 
 # however case.sh ends (a failed step, an exit or an unbound variable), a
@@ -218,7 +236,7 @@ flex_add_schemas_and_workspace() {
   for schema in $(printf '%s\n' "${CASE_DATA}" "${CASE_LOGIC}" "${CASE_APP}" | awk '!seen[$0]++'); do
     echo "--- FLEX: schema ${schema}"
     sed -e "s/\^schema_name/${schema}/g" -e "s/\^wiz_db_app_user/${CASE_APP_USER}/g" \
-      /dbflow/scripts/setup/users/01_schema.sql > "${PROJECT_DIR}/db/_setup/users/0${n}_create_${schema}.sql" || return 1
+      "${DBFLOW}/scripts/setup/users/01_schema.sql" > "${PROJECT_DIR}/db/_setup/users/0${n}_create_${schema}.sql" || return 1
     n=$((n + 1))
   done
   echo "--- FLEX: workspace ${CASE_WORKSPACE} on schema ${CASE_APP}"
@@ -460,7 +478,7 @@ step_generate() {
   git init -q --bare "${WORK}/origin.git" || return 1
   git init -q -b develop "${PROJECT_DIR}" || return 1
   git -C "${PROJECT_DIR}" remote add origin "${WORK}/origin.git" || return 1
-  ln -s /dbflow "${PROJECT_DIR}/.dbFlow" || return 1
+  ln -s "${DBFLOW}" "${PROJECT_DIR}/.dbFlow" || return 1
 
   echo "--- setup.sh -g ${CASE_PROJECT} -w"
   (
@@ -492,6 +510,7 @@ step_generate() {
   fi
   check_generated || return 1
 
+  # with nounset, bash 3.2 calls an empty "${force[@]}" unbound: ${force[@]+...}
   local force=()
   if already_installed; then
     echo "--- schemas or workspace of ${CASE_PROJECT} exist (rerun on the same DB): --install --force"
@@ -500,7 +519,7 @@ step_generate() {
     # connected user cannot be dropped (ORA-01940)
     [[ ${CASE_CONN} == "REST" ]] && { kill_app_sessions || return 1; }
   fi
-  echo "--- setup.sh --install ${force[*]}"
+  echo "--- setup.sh --install ${force[*]:-}"
   if [[ ${CASE_CONN} == "REST" ]]; then
     # setup.sh --install is SQLNET only: here the DBA's part of a REST target
     # (schema, workspace) comes from the project's own db/_setup, through
@@ -509,10 +528,10 @@ step_generate() {
     (
       export CONN_MODE=SQLNET DB_TNS="${DB_TNS}" DB_ADMIN_USER=sys DB_ADMIN_PWD="${DB_SYS_PWD}" \
              DB_APP_USER="${CASE_APP_USER}" DB_APP_PWD="${APP_PWD}"
-      in_project bash .dbFlow/setup.sh --install "${force[@]}"
+      in_project bash .dbFlow/setup.sh --install ${force[@]+"${force[@]}"}
     ) || return 1
   else
-    in_project bash .dbFlow/setup.sh --install "${force[@]}" || return 1
+    in_project bash .dbFlow/setup.sh --install ${force[@]+"${force[@]}"} || return 1
   fi
   check_workspace_installed || return 1
   ords_enable_app_schema || return 1
@@ -522,8 +541,10 @@ step_generate() {
 
   # the instance gets the environment, the depot stays in the project
   cp "${PROJECT_DIR}/build.env" "${PROJECT_DIR}/apply.env" "${INSTANCE_DIR}/" || return 1
-  sed -i 's|^DEPOT_PATH=.*|DEPOT_PATH=../project/_depot|' "${INSTANCE_DIR}/apply.env" || return 1
-  ln -s /dbflow "${INSTANCE_DIR}/.dbFlow" || return 1
+  # no sed -i: BSD sed (macOS host run) wants a suffix argument, GNU sed none
+  sed 's|^DEPOT_PATH=.*|DEPOT_PATH=../project/_depot|' "${INSTANCE_DIR}/apply.env" > "${INSTANCE_DIR}/apply.env.tmp" \
+    && mv "${INSTANCE_DIR}/apply.env.tmp" "${INSTANCE_DIR}/apply.env" || return 1
+  ln -s "${DBFLOW}" "${INSTANCE_DIR}/.dbFlow" || return 1
 
   commit_all "generated ${CASE_PROJECT}"
 }
@@ -589,8 +610,8 @@ step_rest_utplsql() {
   sqlplus -s -L "$(app_connect)" > "${out}" 2>&1 <<SQL
 whenever sqlerror exit failure
 set serveroutput on size unlimited linesize 4000 pagesize 0 feedback off
-@/dbflow/scripts/setup/rest_compile/rest_compile_test.pks
-@/dbflow/scripts/setup/rest_compile/rest_compile_test.pkb
+@${DBFLOW}/scripts/setup/rest_compile/rest_compile_test.pks
+@${DBFLOW}/scripts/setup/rest_compile/rest_compile_test.pkb
 whenever sqlerror continue
 exec ut.run('rest_compile_test', a_color_console => false)
 exit
@@ -649,7 +670,7 @@ step_rest_upgrade() {
   rest_bearer || return 1
   rest_expect_status "GET compile with the old credentials" 200 \
     rest_request "${token}" - "${answer}" GET compile || return 1
-  expected="$(rest_pks_api_level /dbflow/scripts/setup/rest_compile/rest_compile.pks)"
+  expected="$(rest_pks_api_level "${DBFLOW}"/scripts/setup/rest_compile/rest_compile.pks)"
   level="$(rest_api_level "${answer}")"
   if [[ -z "${expected}" || "${level}" != "${expected}" ]]; then
     echo "GET compile reports api_level ${level:-none}, rest_compile.pks declares ${expected:-none}: $(cat "${answer}")"
@@ -825,6 +846,7 @@ main() {
   fi
 
   echo "--- ${CASE}: ${ASSERT_RESULTS[*]}"
+  printf '%s\n' "${ASSERT_RESULTS[@]}" > "${STEPS_DIR}/results.txt"
   return "${rc}"
 }
 

@@ -1,0 +1,16 @@
+# The host run of the Docker test harness (#79): tests/run.sh --host adds
+# this file to compose.yml, so dbFlow on the host reaches the DB, ORDS and the
+# nginx of the profile cdn. Each port is published on 127.0.0.1 only, on a
+# free port Docker picks (no clash with other stacks); run.sh asks
+# `compose port` for it.
+
+services:
+  db:
+    ports:
+      - "127.0.0.1::1521"
+  ords:
+    ports:
+      - "127.0.0.1::8080"
+  nginx:
+    ports:
+      - "127.0.0.1::80"
