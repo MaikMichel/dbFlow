@@ -246,6 +246,20 @@ printf '1 test, 0 failed, 0 errored, 0 disabled, 0 warning(s)\n' > "${WORK}/ut_o
 assert_rc "a run of one test (singular) passes" 0 utplsql_passed "${WORK}/ut_one.log"
 
 #########################################
+# the step numbers of tests/lib/case.sh
+#########################################
+
+# every step of every case has its own number, and its step log and files
+# carry it: "step 6" means one step, whatever the case. The assert_next
+# calls of case.sh, continuation lines joined, as "<number> <log>"
+steps="$(awk '{ if (sub(/\\$/, "")) { buf = buf $0; next } print buf $0; buf = "" }' "${DBFLOW_DIR}/tests/lib/case.sh" \
+  | sed -n 's/^[[:space:]]*assert_next \([0-9][0-9]*\) ".*"\${STEPS_DIR}\/\([^"]*\)".*/\1 \2/p')"
+assert_eq "case.sh has steps" "YES" "$([[ -n "${steps}" ]] && echo YES || echo NO)"
+assert_eq "no step number is used twice" "" "$(echo "${steps}" | cut -d ' ' -f 1 | sort | uniq -d)"
+assert_eq "every step log starts with its step number" "" \
+  "$(echo "${steps}" | while read -r nr log; do [[ "${log}" == "${nr}-"* ]] || echo "${nr} ${log}"; done)"
+
+#########################################
 
 echo
 echo "${passes} passed, ${failures} failed"

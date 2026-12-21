@@ -19,11 +19,12 @@
 #   6. (RELEASE=YES only) release.sh develop -> master
 # The REST cases (CONN_MODE=REST, REST_AUTH oauth or token, #71) install
 # rest_compile in step 1 with the installer of their mode, deploy through REST
-# in steps 2-5, and add (tests/lib/rest.sh):
-#   6. a wrong or a missing client token gets 401, an impapp with another
+# in steps 2-5, and add (tests/lib/rest.sh; a step number means the same step
+# in every case, so the REST steps start after release.sh's 6):
+#   7. a wrong or a missing client token gets 401, an impapp with another
 #      target-workspace or target-schema gets 400
-#   7. the utPLSQL suite rest_compile_test passes
-#   8. an upgrade (the installer re-run) keeps the client token and the OAuth
+#   8. the utPLSQL suite rest_compile_test passes
+#   9. an upgrade (the installer re-run) keeps the client token and the OAuth
 #      client, and GET compile reports the api_level of rest_compile.pks
 # Before it is committed, each fixture snapshot gets gentest.sh's path coverage
 # (--init --hooks for v1, --patch --hooks for v2, tests/lib/fixture.sh), whose
@@ -529,7 +530,7 @@ step_release() {
 # rejected with exactly the expected status; the first, with the right
 # credentials, shows the others are not rejected for another reason.
 step_rest_negative() {
-  local token answers="${STEPS_DIR}/6-answers" payload failed=0
+  local token answers="${STEPS_DIR}/7-answers" payload failed=0
   token="$(rest_env REST_CLIENT_TOKEN)"
   mkdir -p "${answers}" || return 1
   payload="${answers}/payload.sql"
@@ -566,11 +567,11 @@ step_rest_negative() {
 
 # REST: the utPLSQL suite rest_compile_test, installed in the app schema only
 # for this step (never by the installer) and dropped afterwards. Its output
-# goes to 7-utplsql.out, not into the step log: the suite's test names quote
+# goes to 8-utplsql.out, not into the step log: the suite's test names quote
 # errors (ORA-24344) that the pass rule would match. The suite's own summary
 # decides.
 step_rest_utplsql() {
-  local out="${STEPS_DIR}/7-utplsql.out" rc
+  local out="${STEPS_DIR}/8-utplsql.out" rc
   echo "--- rest_compile_test as ${CASE_APP}, output in ${out#"${WORK}/"}"
   sqlplus -s -L "$(app_connect)" > "${out}" 2>&1 <<SQL
 whenever sqlerror exit failure
@@ -595,7 +596,7 @@ SQL
 # credentials in apply.env still work, and GET compile reports the api_level
 # of the submodule's rest_compile.pks
 step_rest_upgrade() {
-  local out="${STEPS_DIR}/8-upgrade.out" token expected level answer="${STEPS_DIR}/8-health.json"
+  local out="${STEPS_DIR}/9-upgrade.out" token expected level answer="${STEPS_DIR}/9-health.json"
   rest_run_installer "${out}" || return 1
   if [[ -n "$(rest_install_value "${out}" REST_CLIENT_TOKEN)" ]]; then
     echo "the upgrade printed a new REST_CLIENT_TOKEN, it must keep the token"
@@ -644,16 +645,16 @@ main() {
     "fail:^ORA-00955 raised by db/[^/]+/tables/t_item\.sql$" \
     "${STEPS_DIR}/4-init-without-clearing.log" step_init_without_clearing || rc=1
   assert_next 5 "apply --init with CLEAR_SCHEMA_ON_INIT=YES" ok "${STEPS_DIR}/5-init-with-clearing.log" step_init_with_clearing || rc=1
-  if [[ ${CASE_CONN} == "REST" ]]; then
-    # the failing drop_all step of the REST cases (#68) goes here, after step 5
-    assert_next 6 "REST: wrong or missing client token gets 401, impapp target mismatch gets 400" ok \
-      "${STEPS_DIR}/6-rest-negative.log" step_rest_negative || rc=1
-    assert_next 7 "REST: utPLSQL suite rest_compile_test" ok "${STEPS_DIR}/7-rest-utplsql.log" step_rest_utplsql || rc=1
-    assert_next 8 "REST: upgrade keeps the client token and the OAuth client, GET compile reports the api_level" ok \
-      "${STEPS_DIR}/8-rest-upgrade.log" step_rest_upgrade || rc=1
-  fi
   if [[ ${CASE_RELEASE} == "YES" ]]; then
     assert_next 6 "release.sh develop -> master" ok "${STEPS_DIR}/6-release.log" step_release || rc=1
+  fi
+  if [[ ${CASE_CONN} == "REST" ]]; then
+    # the failing drop_all step of the REST cases (#68) goes here, after step 5
+    assert_next 7 "REST: wrong or missing client token gets 401, impapp target mismatch gets 400" ok \
+      "${STEPS_DIR}/7-rest-negative.log" step_rest_negative || rc=1
+    assert_next 8 "REST: utPLSQL suite rest_compile_test" ok "${STEPS_DIR}/8-rest-utplsql.log" step_rest_utplsql || rc=1
+    assert_next 9 "REST: upgrade keeps the client token and the OAuth client, GET compile reports the api_level" ok \
+      "${STEPS_DIR}/9-rest-upgrade.log" step_rest_upgrade || rc=1
   fi
 
   echo "--- ${CASE}: ${ASSERT_RESULTS[*]}"

@@ -120,9 +120,11 @@ Steps of every test case:
 5. `apply.sh --init` with `CLEAR_SCHEMA_ON_INIT=YES` must succeed
 6. only with `RELEASE=YES` (single-sqlnet-sqlplus): `release.sh --source develop --target master`
 
-The REST cases go on with (the failing drop_all step of #68 comes after step 5):
+The REST cases go on with the steps below. A step number means the same step in
+every case, so they start after `release.sh`'s 6 (the failing drop_all step of
+#68 comes after step 5):
 
-6. the negative checks: `GET compile` with a wrong client token, with the
+7. the negative checks: `GET compile` with a wrong client token, with the
    right one plus more characters and without one, and `POST compile` with a
    wrong one and without one, must each get HTTP 401; `impapp` with another
    `target-workspace` or `target-schema` must get HTTP 400 with the rejection
@@ -131,12 +133,12 @@ The REST cases go on with (the failing drop_all step of #68 comes after step 5):
    request carries a valid access token, so the 401 comes from rest_compile. A
    first `GET compile` with the right credentials must get 200. Any other
    status fails the step
-7. the utPLSQL suite `rest_compile_test`, installed in the app schema for
+8. the utPLSQL suite `rest_compile_test`, installed in the app schema for
    this step only (the installer never installs it) and dropped afterwards.
-   Its output goes to `steps/7-utplsql.out`, not into the step log, as the
+   Its output goes to `steps/8-utplsql.out`, not into the step log, as the
    suite's test names quote errors such as ORA-24344; the step passes when the
    suite's summary has tests and none failed or errored
-8. an upgrade (GLOSSARY.md: Upgrade): the installer runs again over the
+9. an upgrade (GLOSSARY.md: Upgrade): the installer runs again over the
    installation. It must print no new client token, and in OAuth mode the same
    `REST_OAUTH_BASIC_B64`; with the credentials in `apply.env` (the old client
    token, in OAuth mode a new access token of the old OAuth client) `GET
