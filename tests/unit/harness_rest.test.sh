@@ -310,7 +310,7 @@ printf '200'
 STUB
 chmod +x "${WORK}/stub/bin/curl"
 mkdir -p "${WORK}/canary-instance"
-printf 'REST_SQL_URL="http://nginx:8080/ords/t_x/dbflow/deploy"\n' > "${WORK}/canary-instance/apply.env"
+printf 'REST_SQL_URL="http://nginx:8080/ords/t_x/dbflow/deploy"\nREST_ALLOW_HTTP=TRUE\n' > "${WORK}/canary-instance/apply.env"
 
 # run_canary <proxy> : rest_canary through the stub; sets $canary_rc and $canary_out
 run_canary() {
@@ -336,6 +336,41 @@ run_canary passthrough
 assert_eq "behind a plain pass-through that keeps underscores the canary fails" 1 "${canary_rc}"
 assert_eq "and says why" "YES" \
   "$([[ "${canary_out}" == *"FAIL - the legacy file_name header arrived (file_name harness_canary.sql)"* ]] && echo YES || echo "${canary_out}")"
+
+#########################################
+# rest_request: REST_ALLOW_HTTP and REST_PROXY of the instance's apply.env
+#########################################
+
+# request <apply.env lines> : one GET compile through the stub curl; sets
+# $req_rc, $req_status and $req_call (the stub's record: config, then arguments)
+request() {
+  rm -rf "${WORK}/stub/calls" "${WORK}/req-instance"
+  mkdir -p "${WORK}/stub/calls" "${WORK}/req-instance"
+  printf '%s\n' "$1" > "${WORK}/req-instance/apply.env"
+  req_status="$(PATH="${WORK}/stub/bin:${PATH}" STUB_DIR="${WORK}/stub/calls" STUB_PROXY=cdn \
+    INSTANCE_DIR="${WORK}/req-instance" rest_request tok123 - "${WORK}/req.json" GET compile 2> "${WORK}/req.err")"
+  req_rc=$?
+  req_call="$(cat "${WORK}/stub/calls"/curl.* 2> /dev/null)"
+}
+
+request 'REST_SQL_URL="http://ords:8080/ords/t_x/dbflow/deploy"'
+assert_eq "an http:// REST_SQL_URL without REST_ALLOW_HTTP is refused" 1 "${req_rc}"
+assert_eq "before any request, so the token is not sent in clear text" "" "${req_call}"
+assert_eq "and the refusal names REST_ALLOW_HTTP" "YES" "$(grep -q REST_ALLOW_HTTP "${WORK}/req.err" && echo YES || cat "${WORK}/req.err")"
+
+request 'REST_SQL_URL="http://ords:8080/ords/t_x/dbflow/deploy"
+REST_ALLOW_HTTP=true'
+assert_eq "with REST_ALLOW_HTTP=true (case ignored) it is sent" "0 200" "${req_rc} ${req_status}"
+
+request 'REST_SQL_URL="https://apex.example.com/ords/t_x/dbflow/deploy"'
+assert_eq "https:// needs no REST_ALLOW_HTTP" "0 200" "${req_rc} ${req_status}"
+assert_eq "without REST_PROXY no proxy" "" "$(grep -i proxy <<< "${req_call}")"
+
+request 'REST_SQL_URL="https://apex.example.com/ords/t_x/dbflow/deploy"
+REST_PROXY="http://user:s3cret@proxy.example.com:3128"'
+assert_eq "REST_PROXY goes to curl in the config on stdin" \
+  'proxy = "http://user:s3cret@proxy.example.com:3128"' "$(grep '^proxy = ' <<< "${req_call}")"
+assert_eq "never as an argument, which the process list shows" "1" "$(grep -c 's3cret' <<< "${req_call}")"
 
 #########################################
 # the step numbers of tests/lib/case.sh

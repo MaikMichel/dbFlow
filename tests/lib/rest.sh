@@ -87,18 +87,35 @@ rest_env() {
 # token), <payload> as body ("-" sends none); the secret headers go to curl on
 # stdin, as apply.sh sends them. The answer goes to <answer>, the HTTP status
 # to stdout.
+# Like apply.sh (check_rest_urls_allowed and rest_curl in lib.sh) it honours
+# REST_ALLOW_HTTP and REST_PROXY of the instance's apply.env: an http://
+# REST_SQL_URL is refused before any request (return 1) unless
+# REST_ALLOW_HTTP is TRUE, and REST_PROXY goes to curl in the config on stdin
+# too, as it may hold credentials.
 rest_request() {
-  local token=$1 payload=$2 answer=$3 method=$4 endpoint=$5 header
+  local token=$1 payload=$2 answer=$3 method=$4 endpoint=$5 header url proxy allow
   shift 5
-  local data=()
+  local data=() nl='
+'
+  url="$(rest_env REST_SQL_URL)"
+  proxy="$(rest_env REST_PROXY)"
+  allow="$(rest_env REST_ALLOW_HTTP | tr '[:lower:]' '[:upper:]')"
+  if [[ "$(echo "${url}" | tr '[:upper:]' '[:lower:]')" == http://* && "${allow}" != "TRUE" ]]; then
+    echo "rest_request: REST_SQL_URL ${url} uses http://, which sends the token unencrypted: set REST_ALLOW_HTTP=TRUE in apply.env to allow it" >&2
+    return 1
+  fi
+  case "${proxy}" in
+    *\"*|*\\*|*"${nl}"*) echo "rest_request: refusing REST_PROXY: it holds \" \\ or a newline" >&2; return 1 ;;
+  esac
   [[ "${payload}" != "-" ]] && data=(--data-binary "@${payload}")
   {
+    [[ -n "${proxy}" ]] && printf 'proxy = "%s"\n' "${proxy}"
     [[ -n "${REST_BEARER:-}" ]] && printf 'header = "Authorization: Bearer %s"\n' "${REST_BEARER}"
     [[ "${token}" != "-" ]] && printf 'header = "x-dbflow-token: %s"\n' "${token}"
     for header in "$@"; do printf 'header = "%s"\n' "${header}"; done
     true
   } | curl -sS --config - -o "${answer}" -w '%{http_code}' -X "${method}" \
-        ${data[@]+"${data[@]}"} "$(rest_env REST_SQL_URL)/${endpoint}"
+        ${data[@]+"${data[@]}"} "${url}/${endpoint}"
 }
 
 # rest_expect_status <label> <expected> <command> [<arg>...] : runs a request
