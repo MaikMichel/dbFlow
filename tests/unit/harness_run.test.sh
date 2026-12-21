@@ -171,7 +171,9 @@ trap 'rm -rf "${STUB_ROOT}"' EXIT
 # a fake compose: containers in $STUB_STATE/existing, running ones in
 # $STUB_STATE/running, every call logged to $STUB_STATE/calls. COMPOSE_FLAVOUR
 # v1 rejects `ps --status` like docker-compose 1.x does. `exec` (a test case)
-# exits with $STUB_CASE_RC, default 0 (pass).
+# exits with $STUB_CASE_RC, default 0 (pass); with STUB_CASE_SIGNAL it first
+# sends that signal to run.sh, as a CI timeout or cancel does. `up` of a
+# service in $STUB_UP_FAIL fails. `logs` prints "stub compose logs".
 mkdir -p "${STUB_ROOT}/bin"
 cat > "${STUB_ROOT}/bin/fake-compose" <<'STUB'
 #!/usr/bin/env bash
@@ -199,6 +201,7 @@ case "${cmd}" in
   up)
     for svc in "$@"; do
       [[ "${svc}" == -* ]] && continue
+      [[ " ${STUB_UP_FAIL:-} " == *" ${svc} "* ]] && { echo "up: ${svc} failed" >&2; exit 1; }
       grep -qx "${svc}" "${state}/existing" || echo "${svc}" >> "${state}/existing"
       grep -qx "${svc}" "${state}/running" || echo "${svc}" >> "${state}/running"
     done
@@ -211,7 +214,11 @@ case "${cmd}" in
       grep -vx "${svc}" "${state}/existing" > "${state}/tmp"; mv "${state}/tmp" "${state}/existing"
     done
     ;;
-  exec) exit "${STUB_CASE_RC:-0}" ;;
+  exec)
+    [[ -n "${STUB_CASE_SIGNAL:-}" ]] && kill -s "${STUB_CASE_SIGNAL}" "${PPID}"
+    exit "${STUB_CASE_RC:-0}"
+    ;;
+  logs) echo "stub compose logs" ;;
 esac
 exit 0
 STUB
@@ -337,6 +344,24 @@ assert_eq "a failed case: the run exits 1" "1" "${rc}"
 
 stub_run v2 "" ""
 assert_eq "a passed case: the run exits 0" "0" "${rc}"
+
+#########################################
+# a stack that does not come up still leaves a failure folder (CI uploads it)
+#########################################
+
+for flavour in v1 v2; do
+  STUB_SELECTION=single-sqlnet-sql,single-sqlnet-sqlplus
+  rm -rf "${STUB_ROOT}/out"
+  stub_run "${flavour}" "" "" STUB_UP_FAIL=db
+  assert_eq "${flavour}: the stack fails to start: the run exits 1" "1" "${rc}"
+  for name in single-sqlnet-sql single-sqlnet-sqlplus; do
+    assert_eq "${flavour}: the stack fails to start: ${name} gets compose.log" "stub compose logs" \
+      "$(cat "${STUB_ROOT}/out/${name}/compose.log" 2>/dev/null)"
+  done
+  assert_eq "${flavour}: the compose logs are taken (once per case) before the stack is removed" "logs logs down" \
+    "$(grep -Eo '^compose (logs|down)' <<< "${calls}" | sed 's/compose //' | tr '\n' ' ' | sed 's/ $//')"
+  unset STUB_SELECTION
+done
 
 #########################################
 echo

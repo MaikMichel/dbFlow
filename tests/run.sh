@@ -181,6 +181,17 @@ stop_stack() {
   fi
 }
 
+# failure_folder <case> [<note>] : writes the compose logs (and the note, as
+# run.txt) to <HARNESS_OUT>/<case> and prints the folder's contents. Called
+# before stop_stack removes the containers, so CI can upload the logs.
+failure_folder() {
+  local name=$1 note=${2:-}
+  mkdir -p "${HARNESS_OUT}/${name}"
+  [[ -z "${note}" ]] || echo "${note}" > "${HARNESS_OUT}/${name}/run.txt"
+  compose logs --no-color --timestamps > "${HARNESS_OUT}/${name}/compose.log" 2>&1
+  echo "failure folder: ${HARNESS_OUT}/${name} ($(ls -m "${HARNESS_OUT}/${name}"))"
+}
+
 # run_case <case> : runs its steps in the runner; on failure the runner has
 # copied the work folder (or, if case.sh ended before it set one up,
 # case-exit.txt) to <HARNESS_OUT>/<case>, the compose logs go next to it, and
@@ -192,9 +203,7 @@ run_case() {
   compose exec -T runner bash /dbflow/tests/lib/case.sh "${name}" < /dev/null
   rc=$?
   if [[ ${rc} -ne 0 && ${rc} -ne 77 ]]; then
-    mkdir -p "${HARNESS_OUT}/${name}"
-    compose logs --no-color --timestamps > "${HARNESS_OUT}/${name}/compose.log" 2>&1
-    echo "failure folder: ${HARNESS_OUT}/${name} ($(ls -m "${HARNESS_OUT}/${name}"))"
+    failure_folder "${name}"
     [[ ${rc} -eq 1 ]] || rc=1
   fi
   return "${rc}"
@@ -229,12 +238,20 @@ main() {
   HOST_GID="$(id -g)"
   export IMAGE_PREFIX HARNESS_OUT HOST_UID HOST_GID
 
+  local name
   find_compose || return 1
   trap stop_stack EXIT
   # shellcheck disable=SC2086 # selection is a list of case names
-  start_stack ${selection} || return 1
+  if ! start_stack ${selection}; then
+    # no case ran: each selected case gets a failure folder with the logs
+    for name in ${selection}; do
+      rm -rf "${HARNESS_OUT:?}/${name}"
+      failure_folder "${name}" "the stack did not start, the case did not run"
+    done
+    return 1
+  fi
 
-  local name rc results="" failed=0 passed=0
+  local rc results="" failed=0 passed=0
   for name in ${selection}; do
     log "Test case ${name}"
     run_case "${name}"
