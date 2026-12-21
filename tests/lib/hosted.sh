@@ -1,11 +1,93 @@
 #!/usr/bin/env bash
 # Helpers of the hosted run (#67; GLOSSARY.md: Hosted run),
-# tests/manual/hosted-rest.sh: the instance host, the dbFlow and APEX
+# tests/manual/hosted-rest.sh: the case file, the run's folder and the client
+# token in it, the instance host, the dbFlow and APEX
 # versions, checks.sql made runnable through REST, and the summary that goes
 # into the release checklist (the Sign-off on the release PR, #76).
 #
 # Sourced by tests/manual/hosted-rest.sh and tests/unit/harness_hosted.test.sh.
 # Works with bash 3.2 too: the hosted run starts on the maintainer's machine.
+
+# The case file of the hosted run (tests/manual/hosted.env.example) is read,
+# never sourced, so no shell code in it runs (docs/adr/0008). Its lines are
+# blank, comments, or [export ]KEY=value with an optional trailing comment,
+# the value unquoted (no whitespace and none of " ' $ ` \ ; & | < > ( )),
+# 'single quoted' or "double quoted" (none of $ ` \): a plain value, as
+# nothing is expanded.
+HOSTED_CASE_UNQUOTED='[^[:space:]"'"'"'$`\;&|<>()]*'
+HOSTED_CASE_SINGLE="'[^']*'"
+HOSTED_CASE_DOUBLE='"[^"$`\]*"'
+HOSTED_CASE_LINE_RE='^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=('"${HOSTED_CASE_UNQUOTED}|${HOSTED_CASE_SINGLE}|${HOSTED_CASE_DOUBLE}"')([[:space:]]+#.*)?[[:space:]]*$'
+HOSTED_CASE_BLANK_RE='^[[:space:]]*(#.*)?$'
+
+# hosted_case_check <file> : 0 when every line of the case file is allowed;
+# else prints "<file>:<nr>: <line>" for each other line to stderr, returns 1
+hosted_case_check() {
+  local file=$1 line nr=0 bad=0
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    nr=$((nr + 1))
+    [[ "${line}" =~ ${HOSTED_CASE_BLANK_RE} || "${line}" =~ ${HOSTED_CASE_LINE_RE} ]] && continue
+    echo "${file}:${nr}: ${line}" >&2
+    bad=1
+  done < "${file}"
+  return "${bad}"
+}
+
+# hosted_case_value <file> <key> : the value of KEY in a case file that passed
+# hosted_case_check, its quotes removed; the last assignment wins, as when
+# sourced. Nothing if KEY is not set.
+hosted_case_value() {
+  local file=$1 key=$2 line value=""
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    [[ "${line}" =~ ${HOSTED_CASE_LINE_RE} && "${BASH_REMATCH[2]}" == "${key}" ]] || continue
+    value=${BASH_REMATCH[3]}
+    case "${value}" in
+      \"*\"|\'*\') value=${value:1:${#value}-2} ;;
+    esac
+  done < "${file}"
+  printf '%s' "${value}"
+}
+
+# hosted_work_check <dir> : 0 when <dir> may be the run's folder: it does not
+# exist yet or is an empty folder (the run never deletes anything), and it is
+# not inside a git repository, as it will hold the client token. Else says
+# why on stderr and returns 1.
+hosted_work_check() {
+  local dir=$1 parent
+  if [[ -e "${dir}" && ! -d "${dir}" ]]; then
+    echo "HOSTED_WORK ${dir} is no folder" >&2
+    return 1
+  fi
+  if [[ -d "${dir}" && -n "$(ls -A "${dir}")" ]]; then
+    echo "HOSTED_WORK ${dir} is not empty: the run only uses a new or an empty folder, and never deletes one" >&2
+    return 1
+  fi
+  parent=${dir}
+  while [[ ! -d "${parent}" ]]; do parent="$(dirname "${parent}")"; done
+  if [[ "$(git -C "${parent}" rev-parse --is-inside-work-tree 2> /dev/null)" == "true" \
+     || "$(git -C "${parent}" rev-parse --is-inside-git-dir 2> /dev/null)" == "true" ]]; then
+    echo "HOSTED_WORK ${dir} is inside a git repository: the run's folder holds the client token, keep it out of git" >&2
+    return 1
+  fi
+}
+
+# hosted_remove_token <file>... : removes every assignment of
+# REST_CLIENT_TOKEN from these env files (apply.env), in place, so they keep
+# their mode; skips a file that does not exist
+hosted_remove_token() {
+  local file content
+  for file in "$@"; do
+    [[ -f "${file}" ]] || continue
+    content="$(grep -Ev '^[[:space:]]*(export[[:space:]]+)?REST_CLIENT_TOKEN=' "${file}")"
+    printf '%s\n' "${content}" > "${file}"
+  done
+}
+
+# hosted_files_holding <text> <dir> : the files below <dir> that hold <text>,
+# sorted, one per line
+hosted_files_holding() {
+  grep -rlF -e "$1" -- "$2" 2> /dev/null | LC_ALL=C sort
+}
 
 # hosted_host <url> : the host (with port, if any) of a URL
 hosted_host() {

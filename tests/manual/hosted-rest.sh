@@ -8,16 +8,17 @@
 #
 # The case file is yours (tests/manual/hosted.env.example shows its keys);
 # keep it out of git: tests/manual/*.env is ignored, and it never goes into
-# tests/cases/. It CLEARS THE SCHEMA (apply.sh --init with
+# tests/cases/. It is read, never sourced: comments and KEY=value lines with
+# plain values only (no $, no command substitution). It CLEARS THE SCHEMA (apply.sh --init with
 # CLEAR_SCHEMA_ON_INIT=YES), so the run refuses to start without
 # --i-own-this-workspace.
 #
 # In this order:
 #   1. scripts/setup/rest_compile/test_endpoints.sh
 #   2. the underscore canary (rest_canary, tests/lib/rest.sh)
-#   3. a user-agent probe: GET compile with an honest dbFlow/<version> user
-#      agent and with the browser headers apply.sh sends, reporting whether
-#      each passes the WAF (HTTP 200)
+#   3. a user-agent probe: the canary's file-name request (POST compile)
+#      with an honest dbFlow/<version> user agent and with the browser
+#      headers apply.sh sends, reporting whether each passes the WAF (HTTP 200)
 #   4. steps 1-5 of SINGLE x REST x token-only on fixture v1/v2 (step 1
 #      generates the project only, rest_compile is installed already; step 2
 #      clears the schema first), each fixture version's checks.sql run
@@ -30,7 +31,10 @@
 #
 # Needs bash (3.2 too), git, curl, jq, unzip and the dbFlow checkout this
 # script is in. The run's folder (project, instance, step logs, answers,
-# summary.md) is kept: HOSTED_WORK, default a new temporary folder.
+# summary.md) is kept: HOSTED_WORK, a folder that does not exist yet or is
+# empty and is outside any git repository, default a new temporary folder.
+# The run never deletes a folder. On exit it removes the client token from
+# the apply.env files it wrote and names any file there that still holds it.
 #
 # Exits 0 when every judged check passed, 1 when one failed, 2 on a usage
 # error (also without --i-own-this-workspace, before any request).
@@ -39,7 +43,9 @@ set -o nounset -o pipefail
 
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DBFLOW_DIR="$(cd "${TESTS_DIR}/.." && pwd)"
+# the keys of the case file, each read into H_<KEY>: required, then optional
 HOSTED_KEYS="REST_SQL_URL REST_CLIENT_TOKEN WORKSPACE SCHEMA APP_ID"
+HOSTED_OPTIONAL_KEYS="PROJECT REST_ALLOW_HTTP REST_PROXY"
 
 usage() {
   cat <<'EOF'
@@ -97,32 +103,24 @@ source "${TESTS_DIR}/lib/steps.sh"
 # shellcheck source=../lib/hosted.sh
 source "${TESTS_DIR}/lib/hosted.sh"
 
-# the case file may quote its values (docs/adr/0008); REST_CLIENT_TOKEN may
-# come from the environment instead, so it need not be written down
-hosted_value() {
-  env_file_value "${case_file}" "$1"
-}
-H_URL="$(hosted_value REST_SQL_URL)"
-H_URL="${H_URL%/}"
-H_TOKEN="${REST_CLIENT_TOKEN:-$(hosted_value REST_CLIENT_TOKEN)}"
-H_WORKSPACE="$(hosted_value WORKSPACE)"
-H_SCHEMA="$(hosted_value SCHEMA)"
-H_APP_ID="$(hosted_value APP_ID)"
-H_PROJECT="$(hosted_value PROJECT)"
+# the case file is read, never sourced (docs/adr/0008, hosted_case_check);
+# REST_CLIENT_TOKEN may come from the environment instead, so it need not be
+# written down
+if ! hosted_case_check "${case_file}"; then
+  echo "hosted-rest.sh: ${case_file} may only hold comments and KEY=value lines with plain values (see tests/manual/hosted.env.example)" >&2
+  exit 2
+fi
+for key in ${HOSTED_KEYS} ${HOSTED_OPTIONAL_KEYS}; do
+  printf -v "H_${key}" '%s' "$(hosted_case_value "${case_file}" "${key}")"
+done
+H_REST_SQL_URL="${H_REST_SQL_URL%/}"
+H_REST_CLIENT_TOKEN="${REST_CLIENT_TOKEN:-${H_REST_CLIENT_TOKEN}}"
 H_PROJECT="${H_PROJECT:-hosted}"
-H_ALLOW_HTTP="$(hosted_value REST_ALLOW_HTTP)"
-H_PROXY="$(hosted_value REST_PROXY)"
 
 missing=""
 for key in ${HOSTED_KEYS}; do
-  case "${key}" in
-    REST_SQL_URL) value=${H_URL} ;;
-    REST_CLIENT_TOKEN) value=${H_TOKEN} ;;
-    WORKSPACE) value=${H_WORKSPACE} ;;
-    SCHEMA) value=${H_SCHEMA} ;;
-    APP_ID) value=${H_APP_ID} ;;
-  esac
-  [[ -n "${value}" ]] || missing="${missing} ${key}"
+  value="H_${key}"
+  [[ -n "${!value}" ]] || missing="${missing} ${key}"
 done
 if [[ -n "${missing}" ]]; then
   echo "hosted-rest.sh: ${case_file} does not set:${missing}" >&2
@@ -132,10 +130,30 @@ for cmd in git curl jq unzip; do
   command -v "${cmd}" > /dev/null 2>&1 || { echo "hosted-rest.sh: needs ${cmd}" >&2; exit 2; }
 done
 
-WORK="${HOSTED_WORK:-$(mktemp -d "${TMPDIR:-/tmp}/dbflow-hosted.XXXXXX")}"
-rm -rf "${WORK}"
+# the run's folder: HOSTED_WORK, a new or an empty folder outside git (it
+# holds the client token), or a new temporary one; the run never deletes it
+if [[ -n "${HOSTED_WORK:-}" ]]; then
+  hosted_work_check "${HOSTED_WORK}" || exit 2
+  WORK="${HOSTED_WORK}"
+else
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/dbflow-hosted.XXXXXX")" || exit 2
+fi
 mkdir -p "${WORK}/steps" || exit 2
 WORK="$(cd "${WORK}" && pwd)"
+
+# on exit, the client token is taken out of the apply.env files the run
+# wrote, and any file of the run's folder that still holds it is named
+forget_token() {
+  local files
+  hosted_remove_token "${WORK}/project/apply.env" "${WORK}/instance/apply.env"
+  files="$(hosted_files_holding "${H_REST_CLIENT_TOKEN}" "${WORK}")"
+  echo "the client token was removed from ${WORK}/project/apply.env and ${WORK}/instance/apply.env" >&2
+  if [[ -n "${files}" ]]; then
+    echo "these files of the run's folder still hold the client token, delete them or the folder when done:" >&2
+    echo "${files}" | sed 's/^/  /' >&2
+  fi
+}
+trap forget_token EXIT
 PROJECT_DIR="${WORK}/project"
 INSTANCE_DIR="${WORK}/instance"
 STEPS_DIR="${WORK}/steps"
@@ -173,12 +191,12 @@ record() {
 # 1. test_endpoints.sh
 
 run_test_endpoints() {
-  log "test_endpoints.sh against ${H_URL}"
+  log "test_endpoints.sh against ${H_REST_SQL_URL}"
   (
     cd "${WORK}" || exit 2
-    export REST_SQL_URL="${H_URL}" REST_CLIENT_TOKEN="${H_TOKEN}" REST_USES_OAUTH=FALSE
-    [[ -n "${H_ALLOW_HTTP}" ]] && export REST_ALLOW_HTTP="${H_ALLOW_HTTP}"
-    [[ -n "${H_PROXY}" ]] && export REST_PROXY="${H_PROXY}"
+    export REST_SQL_URL="${H_REST_SQL_URL}" REST_CLIENT_TOKEN="${H_REST_CLIENT_TOKEN}" REST_USES_OAUTH=FALSE
+    [[ -n "${H_REST_ALLOW_HTTP}" ]] && export REST_ALLOW_HTTP="${H_REST_ALLOW_HTTP}"
+    [[ -n "${H_REST_PROXY}" ]] && export REST_PROXY="${H_REST_PROXY}"
     bash "${DBFLOW_DIR}/scripts/setup/rest_compile/test_endpoints.sh" < /dev/null
   ) > "${STEPS_DIR}/0-test-endpoints.log" 2>&1
   local rc=$?
@@ -193,18 +211,22 @@ run_test_endpoints() {
 
 #########################################
 # 2. the canary, 3. the user-agent probe, and the APEX version: requests of
-# their own, against an apply.env with only REST_SQL_URL
+# their own, against an apply.env with only REST_SQL_URL, REST_ALLOW_HTTP and
+# REST_PROXY of the case file (rest_request honours both)
 
 probe_env() {
   INSTANCE_DIR="${WORK}/probe"
   mkdir -p "${INSTANCE_DIR}" || return 1
-  printf 'REST_SQL_URL="%s"\n' "${H_URL}" > "${INSTANCE_DIR}/apply.env"
+  : > "${INSTANCE_DIR}/apply.env" || return 1
+  env_file_set "${INSTANCE_DIR}/apply.env" REST_SQL_URL "${H_REST_SQL_URL}" || return 1
+  [[ -z "${H_REST_ALLOW_HTTP}" ]] || env_file_set "${INSTANCE_DIR}/apply.env" REST_ALLOW_HTTP "${H_REST_ALLOW_HTTP}" || return 1
+  [[ -z "${H_REST_PROXY}" ]] || env_file_set "${INSTANCE_DIR}/apply.env" REST_PROXY "${H_REST_PROXY}"
 }
 
 run_canary() {
   local out="${STEPS_DIR}/0-canary.log"
   log "the underscore canary"
-  rest_canary "${WORK}/answers" "${H_TOKEN}" > "${out}" 2>&1
+  rest_canary "${WORK}/answers" "${H_REST_CLIENT_TOKEN}" > "${out}" 2>&1
   local rc=$?
   grep -E '^(ok|FAIL)' "${out}"
   if [[ ${rc} -eq 0 ]]; then
@@ -214,11 +236,12 @@ run_canary() {
   fi
 }
 
-# ua_probe <label> <answer> <header>... : GET compile with these headers
+# ua_probe <label> <answer> <header>... : the canary's file-name request
+# (POST compile, rest_canary_request) with these headers added
 ua_probe() {
   local label=$1 answer=$2 status
   shift 2
-  status="$(rest_request "${H_TOKEN}" - "${answer}" GET compile "$@")"
+  status="$(rest_canary_request "${WORK}/answers" "${H_REST_CLIENT_TOKEN}" "${answer}" file-name "$@")"
   if [[ "${status}" == "200" && "$(rest_json_field "${answer}" success)" == "true" ]]; then
     echo "ok   - ${label}: HTTP ${status}, passed"
     record info pass "${label}: HTTP ${status}, passed"
@@ -246,7 +269,7 @@ apex_version() {
   local payload="${WORK}/answers/apex-version.sql"
   mkdir -p "${WORK}/answers"
   printf '%s\n' "${HOSTED_APEX_PROBE}" > "${payload}"
-  rest_request "${H_TOKEN}" "${payload}" "${WORK}/answers/apex-version.json" POST compile \
+  rest_request "${H_REST_CLIENT_TOKEN}" "${payload}" "${WORK}/answers/apex-version.json" POST compile \
     "Content-Type: text/plain" "file-name: dbflow_apex_version.sql" > /dev/null
   hosted_apex_version_of "${WORK}/answers/apex-version.json"
 }
@@ -264,7 +287,7 @@ step_generate() {
   git -C "${PROJECT_DIR}" checkout -q -b develop || return 1
   ln -s "${DBFLOW_DIR}" "${PROJECT_DIR}/.dbFlow" || return 1
 
-  echo "--- setup.sh -g ${H_PROJECT} -w (REST, token-only, ${H_URL})"
+  echo "--- setup.sh -g ${H_PROJECT} -w (REST, token-only, ${H_REST_SQL_URL})"
   (
     export wiz_project_mode=SINGLE wiz_conn_mode=REST \
            wiz_build_branch=build wiz_create_changelogs=N wiz_depot_path=_depot \
@@ -272,17 +295,17 @@ step_generate() {
            wiz_clear_schema_on_init=NO \
            wiz_db_app_user="${H_SCHEMA}" \
            wiz_rest_workspace="${H_WORKSPACE}" wiz_rest_app_schema="${H_SCHEMA}" \
-           wiz_rest_sql_url="${H_URL}" \
-           wiz_rest_oauth_token_url="${H_URL%/dbflow/deploy}/oauth/token" \
+           wiz_rest_sql_url="${H_REST_SQL_URL}" \
+           wiz_rest_oauth_token_url="${H_REST_SQL_URL%/dbflow/deploy}/oauth/token" \
            wiz_rest_oauth_basic_b64="" wiz_rest_uses_oauth=FALSE
     in_project bash .dbFlow/setup.sh -g "${H_PROJECT}" -w
   ) || return 1
 
   # SINGLE names the workspace after the project; the hosted one has its own name
   env_file_set "${PROJECT_DIR}/build.env" WORKSPACE "${H_WORKSPACE}" || return 1
-  env_file_set "${PROJECT_DIR}/apply.env" REST_CLIENT_TOKEN "${H_TOKEN}" || return 1
-  [[ -z "${H_ALLOW_HTTP}" ]] || env_file_set "${PROJECT_DIR}/apply.env" REST_ALLOW_HTTP "${H_ALLOW_HTTP}" || return 1
-  [[ -z "${H_PROXY}" ]] || env_file_set "${PROJECT_DIR}/apply.env" REST_PROXY "${H_PROXY}" || return 1
+  env_file_set "${PROJECT_DIR}/apply.env" REST_CLIENT_TOKEN "${H_REST_CLIENT_TOKEN}" || return 1
+  [[ -z "${H_REST_ALLOW_HTTP}" ]] || env_file_set "${PROJECT_DIR}/apply.env" REST_ALLOW_HTTP "${H_REST_ALLOW_HTTP}" || return 1
+  [[ -z "${H_REST_PROXY}" ]] || env_file_set "${PROJECT_DIR}/apply.env" REST_PROXY "${H_REST_PROXY}" || return 1
 
   # the instance gets the environment, the depot stays in the project
   cp "${PROJECT_DIR}/build.env" "${PROJECT_DIR}/apply.env" "${INSTANCE_DIR}/" || return 1
@@ -342,7 +365,7 @@ run_steps() {
 
 main() {
   local sha host apex rc
-  log "Hosted run against ${H_URL}, schema ${H_SCHEMA}, workspace ${H_WORKSPACE}, APP_ID ${H_APP_ID}; folder ${WORK}"
+  log "Hosted run against ${H_REST_SQL_URL}, schema ${H_SCHEMA}, workspace ${H_WORKSPACE}, APP_ID ${H_APP_ID}; folder ${WORK}"
 
   run_test_endpoints
   probe_env || exit 1
@@ -353,7 +376,7 @@ main() {
 
   sha="$(git -C "${DBFLOW_DIR}" rev-parse HEAD 2> /dev/null)"
   [[ -z "$(git -C "${DBFLOW_DIR}" status --porcelain 2> /dev/null)" ]] || sha="${sha} (with uncommitted changes)"
-  host="$(hosted_host "${H_URL}")"
+  host="$(hosted_host "${H_REST_SQL_URL}")"
   echo
   hosted_summary "${RESULTS}" "${sha:-unknown}" "${host}" "${apex}" "$(date -u +%Y-%m-%d)" \
     "$(hosted_dbflow_version "${DBFLOW_DIR}/CHANGELOG.md")" | tee "${WORK}/summary.md"

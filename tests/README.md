@@ -246,15 +246,19 @@ The case file (keys in `tests/manual/hosted.env.example`) names
 environment), `WORKSPACE`, `SCHEMA` and an `APP_ID` that is free on that
 instance; optional are `PROJECT`, `REST_ALLOW_HTTP` and `REST_PROXY`. It holds a
 secret: `tests/manual/*.env` is ignored by git, and it never goes into
-`tests/cases/`. **The run clears the schema**, so without
+`tests/cases/`. The run reads it without sourcing it, so no shell code in it
+runs: comments and `KEY=value` lines (`export`, quotes and a trailing
+comment allowed, ADR 0008) with plain values, no `$` and no command
+substitution; any other line stops the run with exit 2. **The run clears the schema**, so without
 `--i-own-this-workspace` it exits 2 before any request.
 
 In this order:
 
 1. `scripts/setup/rest_compile/test_endpoints.sh`
 2. the underscore canary (as in step 13 above)
-3. a user-agent probe: `GET compile` with an honest `User-Agent: dbFlow/<version>`
-   and with the browser headers `apply.sh` sends (`rest_curl` in `lib.sh`),
+3. a user-agent probe: the canary's `file-name` request (`POST compile`,
+   `rest_canary_request`) with an honest `User-Agent: dbFlow/<version>` and
+   with the browser headers `apply.sh` sends (`rest_curl` in `lib.sh`),
    reporting for each whether it passed the WAF (HTTP 200)
 4. steps 1-5 of SINGLE x REST x token-only on fixture v1/v2. Step 1 only
    generates the project (rest_compile, the schema and the workspace exist);
@@ -276,7 +280,14 @@ of the Docker harness (the AQ step and the ADR 0007 checks need SYSTEM, the
 utPLSQL suite and the upgrade need the DB side). It needs bash (3.2 too), git,
 curl, jq and unzip. Its folder (`HOSTED_WORK`, default a new temporary
 folder) keeps the project, the instance, the step logs, the answers and
-`summary.md`; the run exits 0 when every judged check passed, 1 otherwise.
+`summary.md`. `HOSTED_WORK` must not exist yet or be empty, and must be
+outside any git repository (exit 2 otherwise): the run never deletes a
+folder. On exit the run removes the client token from the `apply.env` files
+it wrote and names any file of its folder that still holds it. Every request
+of the run's own (canary, probe, APEX version, `checks.sql`) honours the
+case file's `REST_ALLOW_HTTP` (an `http://` URL is refused without it) and
+`REST_PROXY`, as `apply.sh` does. The run exits 0 when every judged check
+passed, 1 otherwise.
 
 ## Test images
 

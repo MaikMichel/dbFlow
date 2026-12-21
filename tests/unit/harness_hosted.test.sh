@@ -79,6 +79,111 @@ hosted --help
 assert_eq "--help exits 0" "0" "${rc}"
 assert_eq "and sends nothing" "" "${calls}"
 
+# the case file is read, never run (docs/adr/0008)
+cp "${WORK}/hosted.env" "${WORK}/code.env"
+echo "APP_ID=\$(touch '${WORK}/ran')" >> "${WORK}/code.env"
+hosted --i-own-this-workspace "${WORK}/code.env"
+assert_eq "a case file with shell code exits 2" "2" "${rc}"
+assert_eq "without running it" "NO" "$([[ -e "${WORK}/ran" ]] && echo YES || echo NO)"
+has "and names the line" "code.env:6:" "${out}"
+assert_eq "before any request" "" "${calls}"
+
+# the run's folder: only one the run makes, or an empty one, outside git.
+# Real git (the check needs it), a stub curl, so a refusal that fails sends nothing
+mkdir -p "${WORK}/bin-curl" "${WORK}/full"
+cp "${WORK}/bin/curl" "${WORK}/bin-curl/curl"
+echo keep > "${WORK}/full/mine.txt"
+out="$(PATH="${WORK}/bin-curl:${PATH}" HOSTED_WORK="${WORK}/full" bash "${HOSTED}" --i-own-this-workspace "${WORK}/hosted.env" 2>&1 < /dev/null)"
+assert_eq "a HOSTED_WORK that is not empty exits 2" "2" "$?"
+assert_eq "and stays as it is" "keep" "$(cat "${WORK}/full/mine.txt" 2> /dev/null)"
+has "and says why" "not empty" "${out}"
+
+out="$(PATH="${WORK}/bin-curl:${PATH}" HOSTED_WORK="${DBFLOW_DIR}/tests/out/hosted-unit-test" bash "${HOSTED}" --i-own-this-workspace "${WORK}/hosted.env" 2>&1 < /dev/null)"
+assert_eq "a HOSTED_WORK inside a git work tree (the dbFlow checkout) exits 2" "2" "$?"
+assert_eq "and is not created" "NO" "$([[ -e "${DBFLOW_DIR}/tests/out/hosted-unit-test" ]] && echo YES || echo NO)"
+has "and says why" "git" "${out}"
+
+# a whole run against the stub curl (every request answered with nothing, so
+# it fails): the client token is taken out of the apply.env files it wrote
+rm -f "${WORK}/calls"
+out="$(PATH="${WORK}/bin-curl:${PATH}" HOSTED_WORK="${WORK}/run-full" bash "${HOSTED}" --i-own-this-workspace "${WORK}/hosted.env" 2>&1 < /dev/null)"
+assert_eq "a run whose requests all fail exits 1" "1" "$?"
+assert_eq "it wrote apply.env for the project and the instance" "YES" \
+  "$([[ -f "${WORK}/run-full/project/apply.env" && -f "${WORK}/run-full/instance/apply.env" ]] && echo YES || echo NO)"
+assert_eq "on exit the client token is no longer in them" "" \
+  "$(grep -l 0123456789abcdef "${WORK}/run-full/project/apply.env" "${WORK}/run-full/instance/apply.env")"
+has "and the run says so" "the client token was removed from " "${out}"
+has "naming the files" "run-full/project/apply.env and " "${out}"
+assert_eq "the probes' apply.env is written with env_file_set" 'REST_SQL_URL="https://apex.example.com/ords/my_schema/dbflow/deploy"' \
+  "$(cat "${WORK}/run-full/probe/apply.env")"
+assert_eq "the user-agent probe sends the canary's POST compile, twice" "2" \
+  "$(grep -E -- '/answers/ua-[a-z]+\.json .*-X POST --data-binary @[^ ]*/answers/canary\.sql [^ ]*/compile$' "${WORK}/calls" | wc -l | tr -d ' ')"
+
+#########################################
+# hosted_case_check <file> / hosted_case_value <file> <key>
+#########################################
+
+cat > "${WORK}/case_ok.env" <<'CASE'
+# a comment
+  # an indented one
+
+REST_SQL_URL=https://apex.example.com/ords/a/dbflow/deploy
+export WORKSPACE="my ws"   # a trailing comment
+  SCHEMA='my_schema'
+APP_ID=1
+APP_ID=171717
+PROJECT="a#b"
+CASE
+assert_eq "comments, blank lines and plain, quoted or exported assignments pass" "0" \
+  "$(hosted_case_check "${WORK}/case_ok.env" > /dev/null 2>&1; echo $?)"
+assert_eq "an unquoted value" "https://apex.example.com/ords/a/dbflow/deploy" "$(hosted_case_value "${WORK}/case_ok.env" REST_SQL_URL)"
+assert_eq "a double-quoted one with export and a trailing comment" "my ws" "$(hosted_case_value "${WORK}/case_ok.env" WORKSPACE)"
+assert_eq "a single-quoted, indented one" "my_schema" "$(hosted_case_value "${WORK}/case_ok.env" SCHEMA)"
+assert_eq "the last assignment wins, as when sourced" "171717" "$(hosted_case_value "${WORK}/case_ok.env" APP_ID)"
+assert_eq "a # inside quotes is part of the value" "a#b" "$(hosted_case_value "${WORK}/case_ok.env" PROJECT)"
+assert_eq "a key that is not set is empty" "" "$(hosted_case_value "${WORK}/case_ok.env" REST_PROXY)"
+
+for line in 'APP_ID=$(id)' 'APP_ID=`id`' 'APP_ID="$(id)"' 'APP_ID=${HOME}' 'APP_ID="$HOME"' 'APP_ID=1; id' \
+            'APP_ID=1 && id' 'id' 'if true; then APP_ID=1; fi' 'APP_ID="a' 'APP_ID=a b' 'APP_ID=( 1 2 )' 'APP_ID=1 > x'; do
+  printf '%s\n' "${line}" > "${WORK}/case_bad.env"
+  msg="$(hosted_case_check "${WORK}/case_bad.env" 2>&1)"
+  assert_eq "refused: ${line}" "1" "$(hosted_case_check "${WORK}/case_bad.env" > /dev/null 2>&1; echo $?)"
+done
+has "a refusal names the file, line number and line" "case_bad.env:1: APP_ID=1 > x" "${msg}"
+
+#########################################
+# hosted_work_check <dir>
+#########################################
+
+assert_eq "a folder that does not exist yet, outside git, is accepted" "0" \
+  "$(hosted_work_check "${WORK}/new/run" > /dev/null 2>&1; echo $?)"
+mkdir -p "${WORK}/empty"
+assert_eq "an empty folder is accepted" "0" "$(hosted_work_check "${WORK}/empty" > /dev/null 2>&1; echo $?)"
+assert_eq "a folder that is not empty is refused" "1" "$(hosted_work_check "${WORK}/full" > /dev/null 2>&1; echo $?)"
+assert_eq "a file is refused" "1" "$(hosted_work_check "${WORK}/full/mine.txt" > /dev/null 2>&1; echo $?)"
+assert_eq "a folder inside a git work tree is refused" "1" \
+  "$(hosted_work_check "${DBFLOW_DIR}/tests/out/x/y" > /dev/null 2>&1; echo $?)"
+git init -q "${WORK}/repo"
+assert_eq "also in the git folder itself" "1" "$(hosted_work_check "${WORK}/repo/.git/x" > /dev/null 2>&1; echo $?)"
+
+#########################################
+# hosted_remove_token <file>... / hosted_files_holding <text> <dir>
+#########################################
+
+mkdir -p "${WORK}/tok/project" "${WORK}/tok/instance"
+printf 'REST_SQL_URL="https://x"\nREST_CLIENT_TOKEN="0123456789abcdef"\n  export REST_CLIENT_TOKEN=0123456789abcdef\nREST_PROXY=\n' > "${WORK}/tok/project/apply.env"
+chmod 600 "${WORK}/tok/project/apply.env"
+cp -p "${WORK}/tok/project/apply.env" "${WORK}/tok/instance/apply.env"
+echo "a log with 0123456789abcdef in it" > "${WORK}/tok/step.log"
+hosted_remove_token "${WORK}/tok/project/apply.env" "${WORK}/tok/instance/apply.env" "${WORK}/tok/none.env"
+assert_eq "the token lines are gone from apply.env" 'REST_SQL_URL="https://x"
+REST_PROXY=' "$(cat "${WORK}/tok/project/apply.env")"
+assert_eq "from the instance's too" "0" "$(grep -c 0123456789abcdef "${WORK}/tok/instance/apply.env")"
+assert_eq "the file keeps its mode" "600" "$(stat -c '%a' "${WORK}/tok/project/apply.env" 2> /dev/null || stat -f '%Lp' "${WORK}/tok/project/apply.env")"
+assert_eq "no file is left for one that was not there" "NO" "$([[ -e "${WORK}/tok/none.env" ]] && echo YES || echo NO)"
+assert_eq "the files still holding it are named" "${WORK}/tok/step.log" "$(hosted_files_holding 0123456789abcdef "${WORK}/tok")"
+assert_eq "a text starting with - is no option of grep" "" "$(hosted_files_holding -v "${WORK}/tok/project")"
+
 #########################################
 # hosted_host <url> / hosted_dbflow_version <changelog>
 #########################################
