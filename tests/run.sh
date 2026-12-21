@@ -78,9 +78,21 @@ select_cases() {
 #########################################
 # Docker
 
+# always with the profile cdn, so down also removes the nginx of a token-only
+# case; up starts only the services it is given
 compose() {
   "${COMPOSE[@]}" --project-name "${HARNESS_PROJECT}" --env-file "${TESTS_DIR}/versions.env" \
-    --file "${TESTS_DIR}/compose.yml" "$@"
+    --file "${TESTS_DIR}/compose.yml" --profile cdn "$@"
+}
+
+# needs_cdn <case>... : 0 if one of the cases is a token-only REST case, which
+# talks to ORDS through the nginx of the profile cdn (tests/nginx, #67)
+needs_cdn() {
+  local name
+  for name in "$@"; do
+    [[ "$(case_value "${CASES_DIR}/${name}.env" REST_AUTH)" == "token" ]] && return 0
+  done
+  return 1
 }
 
 find_compose() {
@@ -102,7 +114,8 @@ service_running() {
   [[ -n "${container}" && "$(docker inspect -f '{{.State.Running}}' "${container}" 2>/dev/null)" == "true" ]]
 }
 
-# starts db, runner and ords unless they run already; waits for the DB.
+# start_stack <case>... : starts db, runner and ords unless they run already,
+# and nginx for a token-only case; waits for the DB.
 # The run owns (and stop_stack removes) the stack only when db was not running.
 start_stack() {
   local health="" svc missing=""
@@ -141,6 +154,9 @@ start_stack() {
 
   # ORDS starts once the DB is open, so its pool comes up at the first try
   compose up -d ords || return 1
+  if needs_cdn "$@"; then
+    compose up -d nginx || return 1
+  fi
 }
 
 stop_stack() {
@@ -204,7 +220,8 @@ main() {
 
   find_compose || return 1
   trap stop_stack EXIT
-  start_stack || return 1
+  # shellcheck disable=SC2086 # selection is a list of case names
+  start_stack ${selection} || return 1
 
   local name rc results="" failed=0 passed=0
   for name in ${selection}; do

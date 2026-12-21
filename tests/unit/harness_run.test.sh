@@ -179,7 +179,7 @@ state="${STUB_STATE}"
 echo "compose $*" >> "${state}/calls"
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --project-name|--env-file|--file) shift 2 ;;
+    --project-name|--env-file|--file|--profile) shift 2 ;;
     *) break ;;
   esac
 done
@@ -248,7 +248,8 @@ stub_run() {
     HARNESS_OUT="${STUB_ROOT}/out" HARNESS_KEEP= DB_TIMEOUT=5 "$@" \
     bash "${RUN}" "${STUB_SELECTION:-single-sqlnet-sql}" > "${STUB_ROOT}/run.log" 2>&1
   rc=$?
-  calls="$(sed 's/ --project-name [^ ]* --env-file [^ ]* --file [^ ]*//' "${STUB_STATE}/calls")"
+  raw_calls="$(cat "${STUB_STATE}/calls")"
+  calls="$(sed 's/ --project-name [^ ]* --env-file [^ ]* --file [^ ]*\( --profile [^ ]*\)*//' "${STUB_STATE}/calls")"
 }
 
 # assert_call <name> <yes|no> <pattern> : whether a compose call matches
@@ -277,6 +278,27 @@ for flavour in v1 v2; do
   stub_run "${flavour}" "db runner ords" ""
   assert_call "${flavour}: a stopped db is started" yes '^compose up -d db'
   assert_call "${flavour}: a stack whose db was stopped is removed" yes '^compose down --volumes'
+done
+
+#########################################
+# the nginx of the compose profile cdn (#67): only for a token-only REST case
+#########################################
+
+for flavour in v1 v2; do
+  STUB_SELECTION=single-rest-token
+  stub_run "${flavour}" "" ""
+  assert_eq "${flavour}: a token-only case passes" "0" "${rc}"
+  assert_eq "${flavour}: a token-only case starts nginx, after ords" "ords nginx" \
+    "$(grep -E '^compose up -d (ords|nginx)$' <<< "${calls}" | sed 's/.* //' | tr '\n' ' ' | sed 's/ $//')"
+  STUB_SELECTION=single-rest-oauth,single-sqlnet-sql
+  stub_run "${flavour}" "" ""
+  assert_call "${flavour}: without a token-only case nginx is not started" no '^compose up -d .*nginx'
+  STUB_SELECTION=single-sqlnet-sql,single-rest-token
+  stub_run "${flavour}" "db runner ords nginx" "db runner ords"
+  assert_call "${flavour}: a token-only case anywhere in the selection starts a stopped nginx" yes '^compose up -d nginx'
+  unset STUB_SELECTION
+  assert_eq "${flavour}: every compose call has the profile cdn, so down removes nginx too" "" \
+    "$(grep -v -- ' --profile cdn ' <<< "${raw_calls}")"
 done
 
 #########################################
