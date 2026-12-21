@@ -18,34 +18,48 @@ rest_install_script() {
 }
 
 # rest_install_value <install-output> <key> : the value of the KEY="value"
-# (or KEY=value) line the installer prints for apply.env, the last one if it
-# prints several; nothing for a commented line, such as the
-# "# REST_CLIENT_TOKEN unchanged" of an upgrade
+# (or KEY=value) line the rest_compile installer prints for apply.env, the
+# last one if it prints several; nothing for a commented line, such as the
+# "# REST_CLIENT_TOKEN unchanged" of an upgrade. Parses only the installer's
+# output: read an env file with env_file_value.
 rest_install_value() {
   sed -n -e "s/^$2=\"\(.*\)\"[[:space:]]*\$/\1/p" -e "t" -e "s/^$2=\([^\"[:space:]]*\)[[:space:]]*\$/\1/p" "$1" \
     | tail -n 1
 }
 
+# env_file_value <file> <key> : the value of KEY in an env file such as
+# apply.env, with everything docs/adr/0008 allows (quotes, export, indentation,
+# a trailing comment). Uses setup.sh's previous_apply_value, which sources the
+# file in a subshell, so the value is what dbFlow itself makes of it.
+REST_SH_DBFLOW_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+eval "$(sed -n '/^function previous_apply_value()/,/^}/p' "${REST_SH_DBFLOW_DIR}/setup.sh")"
+env_file_value() {
+  previous_apply_value "$2" "$1"
+}
+
 # env_file_set <file> <key> <value> : sets KEY="value" in an env file such as
-# apply.env: replaces its assignment where it is, else appends it. Rewrites the
-# file in place, so it keeps its mode (apply.env: 600). Refuses a value with
-# a character that is special inside double quotes (", \, $, `).
+# apply.env: replaces its assignment where it is (also an indented one or
+# "export KEY=", docs/adr/0008), removes any further assignment of KEY, else
+# appends it. Rewrites the file in place, so it keeps its mode (apply.env:
+# 600). Refuses a value with a newline or a character that is special inside
+# double quotes (", \, $, `).
 env_file_set() {
   local file=$1 key=$2 value=$3 line found=NO content=""
+  local nl='
+'
   case "${value}" in
     *\"*|*\\*|*\$*|*\`*) echo "env_file_set: refusing the value of ${key}: it holds \" \\ \$ or \`" >&2; return 1 ;;
+    *"${nl}"*) echo "env_file_set: refusing the value of ${key}: it holds a newline" >&2; return 1 ;;
   esac
   while IFS= read -r line || [[ -n "${line}" ]]; do
-    if [[ "${line}" == "${key}="* ]]; then
+    if [[ "${line}" =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)= && "${BASH_REMATCH[2]}" == "${key}" ]]; then
       [[ ${found} == "YES" ]] && continue
       line="${key}=\"${value}\""
       found=YES
     fi
-    content="${content}${line}
-"
+    content="${content}${line}${nl}"
   done < "${file}"
-  [[ ${found} == "YES" ]] || content="${content}${key}=\"${value}\"
-"
+  [[ ${found} == "YES" ]] || content="${content}${key}=\"${value}\"${nl}"
   printf '%s' "${content}" > "${file}"
 }
 

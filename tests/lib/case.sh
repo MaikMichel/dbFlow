@@ -344,7 +344,7 @@ rest_install() {
 
 # rest_env <key> : a value of the instance's apply.env
 rest_env() {
-  rest_install_value "${INSTANCE_DIR}/apply.env" "$1"
+  env_file_value "${INSTANCE_DIR}/apply.env" "$1"
 }
 
 # rest_access_token : an OAuth access token for the REST_OAUTH_BASIC_B64 of

@@ -111,6 +111,50 @@ assert_eq "sourcing the file gives the values back" "YWJjOmRlZg+/== 3d4e5f" \
 assert_eq "the file keeps its mode 600" "600" "$(file_mode "${WORK}/apply.env")"
 assert_rc "a value with a double quote is refused" 1 env_file_set "${WORK}/apply.env" REST_CLIENT_TOKEN 'a"b'
 
+# ADR 0008 allows an assignment indented or with export: it is replaced too,
+# no stale duplicate left behind that would win when the file is sourced
+cat > "${WORK}/indented.env" <<'EOF'
+  REST_CLIENT_TOKEN="old-indented"
+export REST_OAUTH_BASIC_B64='old-exported'
+  export REST_USES_OAUTH=TRUE # set by the installer
+REST_CLIENT_TOKENS=keep
+REST_CLIENT_TOKEN=old-duplicate
+EOF
+env_file_set "${WORK}/indented.env" REST_CLIENT_TOKEN "new1"
+env_file_set "${WORK}/indented.env" REST_OAUTH_BASIC_B64 "new2"
+env_file_set "${WORK}/indented.env" REST_USES_OAUTH "FALSE"
+assert_eq "an indented or exported assignment is replaced where it is, a duplicate removed, a longer key kept" \
+  "REST_CLIENT_TOKEN=\"new1\"
+REST_OAUTH_BASIC_B64=\"new2\"
+REST_USES_OAUTH=\"FALSE\"
+REST_CLIENT_TOKENS=keep" "$(cat "${WORK}/indented.env")"
+
+cp "${WORK}/indented.env" "${WORK}/before_newline.env"
+assert_rc "a value with a newline is refused" 1 env_file_set "${WORK}/indented.env" REST_CLIENT_TOKEN "a
+b"
+assert_eq "and the file is left as it was" "$(cat "${WORK}/before_newline.env")" "$(cat "${WORK}/indented.env")"
+
+#########################################
+# env_file_value <file> <key>
+#########################################
+
+# apply.env as ADR 0008 allows it, not only as the installer prints it
+cat > "${WORK}/adr8.env" <<'EOF'
+# a comment
+  REST_CLIENT_TOKEN='single quoted'
+export REST_OAUTH_BASIC_B64="YWJj+/==" # the OAuth client
+    export REST_USES_OAUTH=TRUE   # trailing comment
+REST_SQL_URL=http://ords:8080/ords/x/dbflow/deploy
+EOF
+assert_eq "a single-quoted, indented value" "single quoted" "$(env_file_value "${WORK}/adr8.env" REST_CLIENT_TOKEN)"
+assert_eq "an exported value with a trailing comment" "YWJj+/==" "$(env_file_value "${WORK}/adr8.env" REST_OAUTH_BASIC_B64)"
+assert_eq "an indented, exported, unquoted value with a trailing comment" "TRUE" "$(env_file_value "${WORK}/adr8.env" REST_USES_OAUTH)"
+assert_eq "a plain value" "http://ords:8080/ords/x/dbflow/deploy" "$(env_file_value "${WORK}/adr8.env" REST_SQL_URL)"
+assert_eq "a key the file does not set is empty" "" "$(env_file_value "${WORK}/adr8.env" REST_PROXY)"
+REST_PROXY=from-the-caller
+assert_eq "a variable of the caller does not leak into the value" "" "$(env_file_value "${WORK}/adr8.env" REST_PROXY)"
+unset REST_PROXY
+
 #########################################
 # rest_expect_status <label> <expected> <command>...
 #########################################
