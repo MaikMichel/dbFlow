@@ -1,0 +1,174 @@
+# Runs the Docker test harness (tests/run.sh, tests/README.md) in CI, one job
+# per test case, on the pre-built paired test images (docs/adr/0006):
+#
+#   push to develop          the smoke run: the cases with SMOKE=YES
+#   pull request into master the full matrix (the release gate)
+#   nightly, 03:00 UTC       the full matrix on develop, skipped when develop
+#                            has not moved since the last green nightly
+#   workflow_dispatch        cases=smoke|all|<case>,<case>,... as for run.sh
+#
+# The aggregate job `harness` is the only check to be required on master. The
+# logic lives in tests/ci/ (matrix.sh, nightly.sh, verdict.sh), unit-tested by
+# tests/unit/harness_ci.test.sh. No secrets beyond the GITHUB_TOKEN.
+# A scheduled run starts on the default branch, so the nightly only runs once
+# this file is on master; it then checks out develop.
+name: harness
+
+on:
+  push:
+    branches:
+      - develop
+  pull_request:
+    branches:
+      - master
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: "smoke, all, or a comma-separated list of test cases (tests/cases/<case>.env)"
+        type: string
+        default: smoke
+
+permissions:
+  contents: read
+  # nightly.sh reads the workflow's earlier runs and their artifacts
+  actions: read
+
+# A newer push or PR commit cancels the run it replaces. A nightly or a run
+# started by hand gets a group of its own and is never cancelled.
+concurrency:
+  group: harness-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+
+# bash with errexit and pipefail, so a failing script before a tee fails its step
+defaults:
+  run:
+    shell: bash
+
+env:
+  # the public images of this repository, also in a fork (tests/run.sh's default)
+  IMAGE_PREFIX: ghcr.io/maikmichel/dbflow-test-
+
+jobs:
+  setup:
+    name: select the test cases
+    runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.nightly.outputs.run }}
+      cases: ${{ steps.matrix.outputs.cases }}
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
+
+      - name: Commit under test
+        id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
+
+      - name: Nightly only when develop moved since the last green nightly
+        id: nightly
+        env:
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ steps.sha.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "${EVENT}" == "schedule" ]]; then
+            tests/ci/nightly.sh "${SHA}" | tee -a "${GITHUB_OUTPUT}"
+          else
+            echo "run=true" | tee -a "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Test cases of this run
+        id: matrix
+        if: steps.nightly.outputs.run == 'true'
+        env:
+          EVENT: ${{ github.event_name }}
+          CASES_INPUT: ${{ inputs.cases }}
+        run: |
+          cases="$(tests/ci/matrix.sh "${EVENT}" "${CASES_INPUT}")"
+          echo "cases=${cases}" | tee -a "${GITHUB_OUTPUT}"
+
+  cases:
+    name: ${{ matrix.case }}
+    needs: setup
+    if: needs.setup.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        case: ${{ fromJSON(needs.setup.outputs.cases) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # the nightly tests the develop commit setup looked at
+          ref: ${{ github.event_name == 'schedule' && needs.setup.outputs.sha || '' }}
+
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/local/.ghcup /usr/share/swift
+          docker system prune --all --force
+          df -h /
+
+      - name: Pull the pinned images
+        run: |
+          tag="$(tests/images/build.sh --tag)"
+          for image in $(tests/images/build.sh --images); do
+            docker pull "${IMAGE_PREFIX}${image}:${tag}"
+          done
+          docker pull "nginx:$(sed -n 's/^NGINX_TAG=//p' tests/nginx/nginx.env)"
+
+      - name: tests/run.sh ${{ matrix.case }}
+        env:
+          CASE: ${{ matrix.case }}
+          HARNESS_OUT: ${{ runner.temp }}/harness-out
+        run: tests/run.sh "${CASE}"
+
+      # the generated project, the dbFlow logs, the step logs and compose.log
+      - name: Upload the failure folder
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harness-failure-${{ matrix.case }}
+          path: ${{ runner.temp }}/harness-out/${{ matrix.case }}
+          retention-days: 7
+          if-no-files-found: warn
+
+  harness:
+    name: harness
+    needs: [setup, cases]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tests/ci
+
+      - name: Every case passed, none skipped unexpectedly
+        env:
+          SETUP: ${{ needs.setup.result }}
+          RUN: ${{ needs.setup.outputs.run }}
+          CASES: ${{ needs.cases.result }}
+        run: tests/ci/verdict.sh "${SETUP}" "${RUN}" "${CASES}" | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      # the marker the next nightly compares develop with (tests/ci/nightly.sh)
+      - name: Marker of a green nightly
+        id: marker
+        if: github.event_name == 'schedule'
+        env:
+          SHA: ${{ needs.setup.outputs.sha }}
+        run: |
+          echo "${SHA}" > "${RUNNER_TEMP}/nightly-sha.txt"
+          echo "name=$(tests/ci/nightly.sh --marker "${SHA}")" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload the marker
+        if: github.event_name == 'schedule'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.marker.outputs.name }}
+          path: ${{ runner.temp }}/nightly-sha.txt
+          retention-days: 90
