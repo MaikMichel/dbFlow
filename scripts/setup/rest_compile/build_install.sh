@@ -2,19 +2,16 @@
 
 set -euo pipefail
 
-START_DIR="$(pwd)"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 function build_one() {
   local def_file="$1"
   local out_file="$2"
 
-  local def_display="${def_file}"
-  if [[ "${def_file}" == "${START_DIR}/"* ]]; then
-    def_display="${def_file#${START_DIR}/}"
-  elif [[ "${def_file}" == "${START_DIR}" ]]; then
-    def_display="."
-  fi
+  # reproducible output (#75): the header names only the def file and holds
+  # no timestamp, so the drift check can compare it with the committed file
+  local def_display
+  def_display="$(basename "${def_file}")"
 
   if [[ ! -f "${def_file}" ]]; then
     echo "ERROR: Definition file not found: ${def_file}" >&2
@@ -26,7 +23,6 @@ function build_one() {
   {
     echo "-- Auto-generated install script"
     echo "-- Source definition: ${def_display}"
-    echo "-- Generated at: $(date '+%Y-%m-%d %H:%M:%S %z')"
     echo
     echo "set define off"
     echo

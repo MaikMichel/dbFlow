@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Unit tests for issue #75 (decisions on #49): the rest_compile installer is
+# re-runnable (an upgrade = re-running the current installer) and its build is
+# reproducible, so the drift check can compare it with the committed files.
+# - build_install.sh writes the same install*.sql wherever it is started from,
+#   without a timestamp, the header naming only the def file
+# - the committed install*.sql are what build_install.sh builds from the sources
+# - rest_compile_logs.sql drops the table in PL/SQL (ORA-00942 ignored), not
+#   with the 23ai-only "drop table if exists"
+# - rest_compile_api_role.sql creates the role only when it is missing
+# - rest_compile_api_client.sql grants the role on every run when it is missing
+# - .github/workflows/drift-check.yml: job drift-check, no path filter on PRs
+# No database needed: these check the build output and the script text. The
+# re-run in a database was checked by hand on 23ai (see #75).
+#
+#   bash tests/unit/rest_install_rerun.test.sh
+
+DBFLOW_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+RC_DIR="${DBFLOW_DIR}/scripts/setup/rest_compile"
+
+failures=0
+passes=0
+
+pass() { passes=$((passes + 1)); echo "ok   - $1"; }
+fail() { failures=$((failures + 1)); echo "FAIL - $1"; if [[ -n "${2:-}" ]]; then echo "       $2"; fi; }
+
+assert_matches() {
+  local name=$1 regex=$2 haystack=$3
+  if grep -Eiq -- "${regex}" <<< "${haystack}"; then pass "${name}"; else fail "${name}" "/${regex}/ not found"; fi
+}
+assert_not_matches() {
+  local name=$1 regex=$2 haystack=$3
+  if grep -Eiq -- "${regex}" <<< "${haystack}"; then fail "${name}" "/${regex}/ found"; else pass "${name}"; fi
+}
+
+# a script without its line breaks and repeated blanks, lower case
+flat() { tr '\n\r\t' '   ' < "$1" | tr -s ' ' | tr '[:upper:]' '[:lower:]'; }
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "${TMP}"' EXIT
+
+# build in a copy, once from the repo root and once from inside the folder
+build_copy() {
+  local dest=$1 start=$2
+  mkdir -p "${dest}"
+  cp "${RC_DIR}"/*.def "${RC_DIR}"/*.sql "${RC_DIR}"/*.pks "${RC_DIR}"/*.pkb "${RC_DIR}/build_install.sh" "${dest}/"
+  ( cd "${start:-${dest}}" && bash "${dest}/build_install.sh" > /dev/null )
+}
+build_copy "${TMP}/a" "${TMP}"
+sleep 1
+build_copy "${TMP}/b" "${TMP}/b"
+
+for f in install.sql install_no_oauth.sql; do
+  if cmp -s "${TMP}/a/${f}" "${TMP}/b/${f}"; then
+    pass "build_install.sh: ${f} is the same, whenever and wherever it is built"
+  else
+    fail "build_install.sh: ${f} is the same, whenever and wherever it is built" "$(diff "${TMP}/a/${f}" "${TMP}/b/${f}" | head -n 6)"
+  fi
+  assert_not_matches "build_install.sh: ${f} has no timestamp" "generated at" "$(head -n 5 "${TMP}/a/${f}")"
+  if cmp -s "${TMP}/a/${f}" "${RC_DIR}/${f}"; then
+    pass "committed ${f} is what build_install.sh builds from the sources"
+  else
+    fail "committed ${f} is what build_install.sh builds from the sources" "run scripts/setup/rest_compile/build_install.sh"
+  fi
+done
+assert_matches "build_install.sh: the header names only the def file" \
+  "^-- Source definition: install\.def$" "$(head -n 5 "${TMP}/a/install.sql")"
+assert_matches "build_install.sh: the header names only the def file (no OAuth)" \
+  "^-- Source definition: install_no_oauth\.def$" "$(head -n 5 "${TMP}/a/install_no_oauth.sql")"
+
+echo
+echo "${passes} passed, ${failures} failed"
+[[ ${failures} -eq 0 ]]

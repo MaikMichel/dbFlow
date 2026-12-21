@@ -1,6 +1,5 @@
 -- Auto-generated install script
 -- Source definition: install_no_oauth.def
--- Generated at: 2026-12-21 09:47:44 +0100
 
 set define off
 
