@@ -344,8 +344,6 @@ main() {
   local sha host apex rc
   log "Hosted run against ${H_URL}, schema ${H_SCHEMA}, workspace ${H_WORKSPACE}, APP_ID ${H_APP_ID}; folder ${WORK}"
 
-  # one IFS for the whole script: the step titles hold spaces
-  local IFS=$' \t\n'
   run_test_endpoints
   probe_env || exit 1
   run_canary
