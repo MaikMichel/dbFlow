@@ -1,0 +1,76 @@
+# Checks that the committed rest_compile installers (install.sql,
+# install_no_oauth.sql) are what build_install.sh builds from the sources
+# (#75): it rebuilds them and fails on any difference.
+#
+#   push to develop/master   only when scripts/setup/rest_compile/** changed
+#   pull request into master always: drift-check is a required check on
+#                            master (#77), and a required check that never
+#                            runs would block the merge
+#   other pull requests      always started, but the check only runs when
+#                            the PR touches scripts/setup/rest_compile/
+#                            (the path filter of on: cannot depend on the
+#                            base branch); else the job passes at once
+#
+# Fix a red run with scripts/setup/rest_compile/build_install.sh and commit
+# the rebuilt install*.sql.
+name: drift-check
+
+on:
+  push:
+    branches:
+      - develop
+      - master
+    paths:
+      - "scripts/setup/rest_compile/**"
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drift-check-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  drift-check:
+    # the exact name of the required check on master (#77)
+    name: drift-check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # the PR's base commit too, for the changed files below
+          fetch-depth: 0
+
+      - name: Does the run concern rest_compile
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ "${EVENT}" != "pull_request" || "${BASE_REF}" == "master" ]]; then
+            echo "check=true" | tee -a "${GITHUB_OUTPUT}"
+          elif git diff --quiet "${BASE_SHA}...HEAD" -- scripts/setup/rest_compile/; then
+            echo "the PR does not touch scripts/setup/rest_compile/: nothing to check"
+            echo "check=false" | tee -a "${GITHUB_OUTPUT}"
+          else
+            echo "check=true" | tee -a "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Rebuild the installers
+        if: steps.scope.outputs.check == 'true'
+        run: scripts/setup/rest_compile/build_install.sh
+
+      - name: The committed installers match the build
+        if: steps.scope.outputs.check == 'true'
+        run: |
+          git diff --exit-code scripts/setup/rest_compile/install*.sql || {
+            echo "::error::install*.sql differ from build_install.sh's output: run scripts/setup/rest_compile/build_install.sh and commit the result"
+            exit 1
+          }

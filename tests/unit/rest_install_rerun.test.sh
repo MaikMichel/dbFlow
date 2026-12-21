@@ -96,6 +96,36 @@ else
   fail "rest_compile_api_client.sql: one grant_client_role, not a second one for new clients" "found ${grants}"
 fi
 
+# the drift check (#75, amended by #77: a required check on master)
+WF="${DBFLOW_DIR}/.github/workflows/drift-check.yml"
+if [[ -f "${WF}" ]]; then
+  wf="$(cat "${WF}")"
+  # the on: block, up to the next top-level key
+  wf_on="$(awk '/^on:/{f=1;next} f&&/^[a-z]/{exit} f' "${WF}")"
+  wf_pr="$(awk '/^  pull_request:/{f=1;next} f&&/^  [a-z]/{exit} f' <<< "${wf_on}")"
+  wf_push="$(awk '/^  push:/{f=1;next} f&&/^  [a-z]/{exit} f' <<< "${wf_on}")"
+  pass "drift-check.yml exists"
+  assert_matches "drift-check.yml: the job is named drift-check, exactly" \
+    "^  drift-check:$" "${wf}"
+  assert_matches "drift-check.yml: its check name is drift-check" \
+    "^    name: drift-check$" "${wf}"
+  assert_matches "drift-check.yml: runs on push to develop" "- develop" "${wf_push}"
+  assert_matches "drift-check.yml: runs on push to master" "- master" "${wf_push}"
+  assert_matches "drift-check.yml: push is path-filtered to scripts/setup/rest_compile/**" \
+    "paths:.*scripts/setup/rest_compile/\*\*" "$(tr '\n' ' ' <<< "${wf_push}")"
+  assert_matches "drift-check.yml: runs on pull requests" "^  pull_request:" "${wf_on}"
+  assert_not_matches "drift-check.yml: no path filter on pull requests, so a PR into master always gets a result" \
+    "paths" "${wf_pr}"
+  assert_matches "drift-check.yml: PRs not into master only when they touch scripts/setup/rest_compile/" \
+    'BASE_REF: \$\{\{ github\.event\.pull_request\.base\.ref \}\}.*"\$\{BASE_REF\}" == "master"' "$(tr '\n' ' ' <<< "${wf}")"
+  assert_matches "drift-check.yml: runs build_install.sh" \
+    "scripts/setup/rest_compile/build_install\.sh" "${wf}"
+  assert_matches "drift-check.yml: fails on a difference of the installers" \
+    "git diff --exit-code scripts/setup/rest_compile/install\*\.sql" "${wf}"
+else
+  fail "drift-check.yml exists" "${WF} not found"
+fi
+
 echo
 echo "${passes} passed, ${failures} failed"
 [[ ${failures} -eq 0 ]]
