@@ -146,6 +146,8 @@ DB_APP_PWD="!$(echo secret | base64)"
 DB_TNS=db:1521/pdb
 CONN_MODE=${conn_mode}
 REST_SQL_URL=http://stub/ords/app/dbflow
+# the stub speaks http:// (#134)
+REST_ALLOW_HTTP=TRUE
 REST_USES_OAUTH=FALSE
 REST_APP_SCHEMA=APP_DEV
 REST_WORKSPACE=DEMO

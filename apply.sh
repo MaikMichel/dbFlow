@@ -1028,6 +1028,10 @@ function check_vars() {
     do_exit="YES"
   fi
 
+  if [[ "${CONN_MODE}" == "REST" ]] && ! check_rest_urls_allowed; then
+    do_exit="YES"
+  fi
+
   if [[ "${CONN_MODE}" == "REST" ]] && rest_uses_oauth && [[ -z ${REST_OAUTH_TOKEN_URL:-} ]]; then
     echo_error "REST_OAUTH_TOKEN_URL not defined (required when REST_USES_OAUTH=TRUE)"
     do_exit="YES"
