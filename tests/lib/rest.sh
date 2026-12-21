@@ -48,3 +48,52 @@ env_file_set() {
 "
   printf '%s' "${content}" > "${file}"
 }
+
+# rest_expect_status <label> <expected> <command> [<arg>...] : runs a request
+# that prints the HTTP status of the answer (curl -o <body> -w '%{http_code}')
+# and passes only if it exits 0 with exactly <expected>: any other answer,
+# and a server that cannot be reached, fails. Prints "ok   - <label>: HTTP <code>"
+# or "FAIL - <label>: HTTP <code>, expected <expected>"; returns 0 or 1.
+rest_expect_status() {
+  local label=$1 expected=$2 status rc
+  shift 2
+  status="$("$@")"
+  rc=$?
+  if [[ ${rc} -ne 0 ]]; then
+    echo "FAIL - ${label}: the request failed (exit ${rc}, HTTP ${status:-none}), expected ${expected}"
+    return 1
+  fi
+  if [[ "${status}" != "${expected}" ]]; then
+    echo "FAIL - ${label}: HTTP ${status:-none}, expected ${expected}"
+    return 1
+  fi
+  echo "ok   - ${label}: HTTP ${status}"
+}
+
+# rest_api_level <json-file> : the api_level of a GET compile answer, nothing
+# if it has none
+rest_api_level() {
+  tr -d '\n' < "$1" | sed -n 's/.*"api_level"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p'
+}
+
+# rest_pks_api_level <rest_compile.pks> : the c_api_level the package spec
+# declares, the level an installation of this dbFlow must report
+rest_pks_api_level() {
+  sed -n 's/^[[:space:]]*c_api_level[[:space:]].*:=[[:space:]]*\([0-9][0-9]*\)[[:space:]]*;.*/\1/p' "$1" | head -n 1
+}
+
+# utplsql_passed <log> : 0 if the utPLSQL run in <log> ran tests and none
+# failed or errored; prints the summary line, or that there is none
+utplsql_passed() {
+  local summary tests failed errored
+  summary="$(grep -E '^[0-9]+ tests?, [0-9]+ failed, [0-9]+ errored' "$1" | tail -n 1)"
+  if [[ -z "${summary}" ]]; then
+    echo "utPLSQL: no summary line in $1, the suite did not run"
+    return 1
+  fi
+  echo "utPLSQL: ${summary}"
+  tests="$(echo "${summary}" | sed 's/^\([0-9]*\) test.*/\1/')"
+  failed="$(echo "${summary}" | sed 's/.*, \([0-9]*\) failed.*/\1/')"
+  errored="$(echo "${summary}" | sed 's/.*, \([0-9]*\) errored.*/\1/')"
+  [[ ${tests} -gt 0 && ${failed} -eq 0 && ${errored} -eq 0 ]]
+}

@@ -112,6 +112,73 @@ assert_eq "the file keeps its mode 600" "600" "$(file_mode "${WORK}/apply.env")"
 assert_rc "a value with a double quote is refused" 1 env_file_set "${WORK}/apply.env" REST_CLIENT_TOKEN 'a"b'
 
 #########################################
+# rest_expect_status <label> <expected> <command>...
+#########################################
+
+# stand-ins for a request: print the HTTP status as curl -w '%{http_code}' does
+answers_401() { printf '401'; }
+answers_200() { printf '200'; }
+answers_400() { printf '400'; }
+unreachable() { printf '000'; return 7; }
+echo_args()   { printf '%s' "$*" > "${WORK}/args"; printf '401'; }
+
+assert_rc "the expected 401 passes" 0 rest_expect_status "wrong token" 401 answers_401
+assert_eq "and says so" "ok   - wrong token: HTTP 401" "$(cat "${WORK}/rc.out")"
+assert_rc "a 200 where a 401 is expected fails" 1 rest_expect_status "wrong token" 401 answers_200
+assert_eq "and names both statuses" "FAIL - wrong token: HTTP 200, expected 401" "$(head -n 1 "${WORK}/rc.out")"
+assert_rc "a 401 where a 400 is expected fails" 1 rest_expect_status "target mismatch" 400 answers_401
+assert_rc "the expected 400 passes" 0 rest_expect_status "target mismatch" 400 answers_400
+assert_rc "an unreachable server fails, also when 000 is expected" 1 rest_expect_status "unreachable" 000 unreachable
+rest_expect_status "args" 401 echo_args -H "x-dbflow-token: wrong" > /dev/null
+assert_eq "the command gets its arguments" "-H x-dbflow-token: wrong" "$(cat "${WORK}/args")"
+
+#########################################
+# rest_api_level <json-file> / rest_pks_api_level <rest_compile.pks>
+#########################################
+
+printf '{"success":true,"version":"4.0.0","api_level":4}' > "${WORK}/health.json"
+assert_eq "the api_level of GET compile" "4" "$(rest_api_level "${WORK}/health.json")"
+printf '{\n  "success" : true,\n  "api_level" : 12,\n  "version" : "5.1.0"\n}\n' > "${WORK}/pretty.json"
+assert_eq "a two-digit api_level in pretty-printed JSON" "12" "$(rest_api_level "${WORK}/pretty.json")"
+printf '{"success":false,"error":"Unauthorized","status":401}' > "${WORK}/401.json"
+assert_eq "an answer without api_level has none" "" "$(rest_api_level "${WORK}/401.json")"
+
+cat > "${WORK}/rest_compile.pks" <<'EOF'
+    -- c_version is informational: the dbFlow release that last changed
+    c_version   constant varchar2(20) := '4.0.0';
+    c_api_level constant pls_integer  := 5;
+EOF
+assert_eq "the api_level the submodule's rest_compile.pks declares" "5" "$(rest_pks_api_level "${WORK}/rest_compile.pks")"
+
+#########################################
+# utplsql_passed <log>
+#########################################
+
+cat > "${WORK}/ut_green.log" <<'EOF'
+impapp without a target imports into the module's own workspace and schema [.001 sec]
+keep multiline comment slash in place [.001 sec]
+Finished in 2.395781 seconds
+92 tests, 0 failed, 0 errored, 0 disabled, 0 warning(s)
+EOF
+assert_rc "a suite without failures and errors passes" 0 utplsql_passed "${WORK}/ut_green.log"
+
+sed 's/^92 tests, 0 failed/92 tests, 1 failed/' "${WORK}/ut_green.log" > "${WORK}/ut_failed.log"
+assert_rc "a failed test fails" 1 utplsql_passed "${WORK}/ut_failed.log"
+assert_eq "and the summary is printed" "utPLSQL: 92 tests, 1 failed, 0 errored, 0 disabled, 0 warning(s)" "$(cat "${WORK}/rc.out")"
+
+sed 's/0 errored/2 errored/' "${WORK}/ut_green.log" > "${WORK}/ut_errored.log"
+assert_rc "an errored test fails" 1 utplsql_passed "${WORK}/ut_errored.log"
+
+printf '0 tests, 0 failed, 0 errored, 0 disabled, 0 warning(s)\n' > "${WORK}/ut_empty.log"
+assert_rc "a run of no tests fails" 1 utplsql_passed "${WORK}/ut_empty.log"
+
+printf 'ORA-20204: Suite package rest_compile_test does not exist\n' > "${WORK}/ut_missing.log"
+assert_rc "a run without a summary (suite missing) fails" 1 utplsql_passed "${WORK}/ut_missing.log"
+
+printf '1 test, 0 failed, 0 errored, 0 disabled, 0 warning(s)\n' > "${WORK}/ut_one.log"
+assert_rc "a run of one test (singular) passes" 0 utplsql_passed "${WORK}/ut_one.log"
+
+#########################################
 
 echo
 echo "${passes} passed, ${failures} failed"
