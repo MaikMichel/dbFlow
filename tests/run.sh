@@ -13,6 +13,9 @@
 # serves every case of a run. Exits 0 when no case failed and at least one
 # passed, 1 when one failed, 2 on a usage error, and 77 when every selected
 # case was skipped, so a run that tested nothing does not pass in CI.
+# A failed case, a stack that did not start and a run stopped by SIGINT or
+# SIGTERM (CI's step timeout, a cancel) each leave failure folders with the
+# compose logs, written before the stack is removed.
 #
 # Environment:
 #   IMAGE_PREFIX     image name prefix, default ghcr.io/maikmichel/dbflow-test-;
@@ -209,6 +212,19 @@ run_case() {
   return "${rc}"
 }
 
+# stopped <signal> <exit code> : the run was stopped (in CI: the step's
+# timeout or a cancel) while starting the stack or running a case. The cases
+# in RUNNING get their failure folder before the EXIT trap removes the stack.
+stopped() {
+  local name
+  trap - INT TERM
+  echo "run.sh: stopped by SIG$1" >&2
+  for name in ${RUNNING:-}; do
+    failure_folder "${name}" "the run was stopped by SIG$1 (in CI: the step timeout or a cancel) while this case ran"
+  done
+  exit "$2"
+}
+
 main() {
   local list_only=NO selection
   case "${1:-}" in
@@ -241,6 +257,9 @@ main() {
   local name
   find_compose || return 1
   trap stop_stack EXIT
+  trap 'stopped INT 130' INT
+  trap 'stopped TERM 143' TERM
+  RUNNING=${selection}
   # shellcheck disable=SC2086 # selection is a list of case names
   if ! start_stack ${selection}; then
     # no case ran: each selected case gets a failure folder with the logs
@@ -248,14 +267,17 @@ main() {
       rm -rf "${HARNESS_OUT:?}/${name}"
       failure_folder "${name}" "the stack did not start, the case did not run"
     done
+    RUNNING=""
     return 1
   fi
 
   local rc results="" failed=0 passed=0
   for name in ${selection}; do
     log "Test case ${name}"
+    RUNNING=${name}
     run_case "${name}"
     rc=$?
+    RUNNING=""
     case ${rc} in
       0)  results="${results}PASS ${name}\n"; passed=1 ;;
       77) results="${results}SKIP ${name}\n" ;;

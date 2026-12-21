@@ -364,6 +364,27 @@ for flavour in v1 v2; do
 done
 
 #########################################
+# a run stopped by a signal (CI step timeout, cancel) still leaves the
+# failure folder of the case it was running
+#########################################
+
+for signal in TERM INT; do
+  STUB_SELECTION=single-sqlnet-sql,single-sqlnet-sqlplus
+  rm -rf "${STUB_ROOT}/out"
+  stub_run v2 "" "" STUB_CASE_SIGNAL="${signal}" STUB_CASE_RC=130
+  assert_ne "SIG${signal}: the run does not pass" "0" "${rc}"
+  assert_eq "SIG${signal}: the running case gets compose.log" "stub compose logs" \
+    "$(cat "${STUB_ROOT}/out/single-sqlnet-sql/compose.log" 2>/dev/null)"
+  grep -q "SIG${signal}" "${STUB_ROOT}/out/single-sqlnet-sql/run.txt" 2>/dev/null \
+    && pass "SIG${signal}: run.txt says the run was stopped" \
+    || fail "SIG${signal}: run.txt says the run was stopped" "$(cat "${STUB_ROOT}/out/single-sqlnet-sql/run.txt" 2>&1)"
+  assert_eq "SIG${signal}: the next case does not start" "1" "$(grep -c '^compose exec' <<< "${calls}")"
+  assert_eq "SIG${signal}: logs before the stack is removed" "logs down" \
+    "$(grep -Eo '^compose (logs|down)' <<< "${calls}" | sed 's/compose //' | tr '\n' ' ' | sed 's/ $//')"
+  unset STUB_SELECTION
+done
+
+#########################################
 echo
 echo "${passes} passed, ${failures} failed"
 [[ ${failures} -eq 0 ]]
