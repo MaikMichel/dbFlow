@@ -46,6 +46,16 @@ assert_rc "an unknown auth mode is refused" 1 rest_install_script basic
 assert_rc "an empty auth mode is refused" 1 rest_install_script ""
 
 #########################################
+# rest_base_url <auth> <ords-url> <cdn-url> (#67)
+#########################################
+
+assert_eq "the token-only case talks to ORDS through the cdn proxy" "http://nginx/ords" \
+  "$(rest_base_url token http://ords:8080/ords http://nginx/ords)"
+assert_eq "the OAuth case talks to ORDS directly" "http://ords:8080/ords" \
+  "$(rest_base_url oauth http://ords:8080/ords http://nginx/ords)"
+assert_rc "an unknown auth mode is refused" 1 rest_base_url basic http://ords:8080/ords http://nginx/ords
+
+#########################################
 # rest_install_value <install-output> <key>
 #########################################
 
@@ -244,6 +254,88 @@ assert_rc "a run without a summary (suite missing) fails" 1 utplsql_passed "${WO
 
 printf '1 test, 0 failed, 0 errored, 0 disabled, 0 warning(s)\n' > "${WORK}/ut_one.log"
 assert_rc "a run of one test (singular) passes" 0 utplsql_passed "${WORK}/ut_one.log"
+
+#########################################
+# rest_canary_verdict <status> <answer> <status> <answer> <file-name> (#67)
+#########################################
+
+# answers of POST compile as rest_compile gives them: file_name is the
+# request's file-name header, or its legacy file_name, or null
+printf '{"success":true,"file_name":null,"is_zip":false,"info":{}}' > "${WORK}/canary-null.json"
+printf '{"success":true,"file_name":"harness_canary.sql","is_zip":false}' > "${WORK}/canary-named.json"
+printf '{"success":false,"error":true,"code":-20001,"message":"x"}' > "${WORK}/canary-error.json"
+
+assert_rc "the underscore header dropped and the hyphen header arrived: the canary passes" 0 \
+  rest_canary_verdict 200 "${WORK}/canary-null.json" 200 "${WORK}/canary-named.json" harness_canary.sql
+assert_eq "and says both" "ok   - the legacy file_name header did not arrive (file_name null)
+ok   - the file-name header arrived (file_name harness_canary.sql)" "$(cat "${WORK}/rc.out")"
+assert_rc "the underscore header arrived (a pass-through that keeps underscores): the canary fails" 1 \
+  rest_canary_verdict 200 "${WORK}/canary-named.json" 200 "${WORK}/canary-named.json" harness_canary.sql
+assert_eq "and says the proxy kept it" \
+  "FAIL - the legacy file_name header arrived (file_name harness_canary.sql): the proxy keeps headers with underscores" \
+  "$(head -n 1 "${WORK}/rc.out")"
+assert_rc "the hyphen header dropped as well: the canary fails" 1 \
+  rest_canary_verdict 200 "${WORK}/canary-null.json" 200 "${WORK}/canary-null.json" harness_canary.sql
+assert_rc "a rejected request is no proof of a dropped header" 1 \
+  rest_canary_verdict 401 "${WORK}/canary-null.json" 200 "${WORK}/canary-named.json" harness_canary.sql
+assert_rc "an answer without success:true is no proof either" 1 \
+  rest_canary_verdict 200 "${WORK}/canary-error.json" 200 "${WORK}/canary-named.json" harness_canary.sql
+assert_rc "a missing answer fails" 1 \
+  rest_canary_verdict 200 "${WORK}/none.json" 200 "${WORK}/canary-named.json" harness_canary.sql
+
+#########################################
+# rest_canary <answers-dir> <client-token> (#67), against a stub curl
+#########################################
+
+# a stand-in for curl behind a proxy: answers POST compile like rest_compile,
+# echoing the file name it got. With STUB_PROXY=cdn the proxy drops headers
+# with an underscore (nginx underscores_in_headers off), with passthrough it
+# keeps them. Each call's config (stdin) goes to $WORK/stub/curl.<n>.
+mkdir -p "${WORK}/stub/bin"
+cat > "${WORK}/stub/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+n=$(( $(ls "${STUB_DIR}" | grep -c '^curl\.') + 1 ))
+config="$(cat)"
+printf '%s\n' "${config}" > "${STUB_DIR}/curl.${n}"
+printf '%s\n' "$*" >> "${STUB_DIR}/curl.${n}"
+out=""
+while [[ $# -gt 0 ]]; do [[ "$1" == "-o" ]] && out=$2; shift; done
+name="$(printf '%s\n' "${config}" | sed -n 's/^header = "file-name: \(.*\)"$/\1/p')"
+if [[ -z "${name}" && "${STUB_PROXY}" == "passthrough" ]]; then
+  name="$(printf '%s\n' "${config}" | sed -n 's/^header = "file_name: \(.*\)"$/\1/p')"
+fi
+if [[ -n "${name}" ]]; then name="\"${name}\""; else name=null; fi
+printf '{"success":true,"file_name":%s,"is_zip":false}' "${name}" > "${out}"
+printf '200'
+STUB
+chmod +x "${WORK}/stub/bin/curl"
+mkdir -p "${WORK}/canary-instance"
+printf 'REST_SQL_URL="http://nginx:8080/ords/t_x/dbflow/deploy"\n' > "${WORK}/canary-instance/apply.env"
+
+# run_canary <proxy> : rest_canary through the stub; sets $canary_rc and $canary_out
+run_canary() {
+  rm -rf "${WORK}/stub/calls" "${WORK}/canary-answers"
+  mkdir -p "${WORK}/stub/calls"
+  canary_out="$(PATH="${WORK}/stub/bin:${PATH}" STUB_DIR="${WORK}/stub/calls" STUB_PROXY=$1 \
+    INSTANCE_DIR="${WORK}/canary-instance" rest_canary "${WORK}/canary-answers" "tok123" 2>&1)"
+  canary_rc=$?
+}
+
+run_canary cdn
+assert_eq "behind a proxy that drops underscore headers the canary passes" 0 "${canary_rc}"
+assert_eq "it sends two requests" 2 "$(ls "${WORK}/stub/calls" | wc -l | tr -d ' ')"
+assert_eq "the first carries only the legacy file_name header" \
+  "header = \"file_name: harness_canary.sql\"" "$(grep -i 'file.name' "${WORK}/stub/calls/curl.1")"
+assert_eq "the second carries only the file-name header" \
+  "header = \"file-name: harness_canary.sql\"" "$(grep -i 'file.name' "${WORK}/stub/calls/curl.2")"
+assert_eq "both carry the client token" "2" "$(cat "${WORK}/stub/calls"/curl.* | grep -c '^header = "x-dbflow-token: tok123"$')"
+assert_eq "both are POST compile to REST_SQL_URL" "2" \
+  "$(cat "${WORK}/stub/calls"/curl.* | grep -c -- '-X POST .*http://nginx:8080/ords/t_x/dbflow/deploy/compile$')"
+
+run_canary passthrough
+assert_eq "behind a plain pass-through that keeps underscores the canary fails" 1 "${canary_rc}"
+assert_eq "and says why" "YES" \
+  "$([[ "${canary_out}" == *"FAIL - the legacy file_name header arrived (file_name harness_canary.sql)"* ]] && echo YES || echo "${canary_out}")"
 
 #########################################
 # the step numbers of tests/lib/case.sh

@@ -17,6 +17,18 @@ rest_install_script() {
   esac
 }
 
+# rest_base_url <auth> <ords-url> <cdn-url> : the ORDS base URL a REST case's
+# client talks to: token-only mode goes through the cdn proxy (nginx, compose
+# profile cdn, #67), as on a hosted instance behind a CDN; OAuth mode straight
+# to ORDS. Returns 1 for an unknown auth.
+rest_base_url() {
+  case "$1" in
+    token) echo "$3" ;;
+    oauth) echo "$2" ;;
+    *) echo "unknown REST_AUTH '$1' (oauth or token)" >&2; return 1 ;;
+  esac
+}
+
 # rest_install_value <install-output> <key> : the value of the KEY="value"
 # (or KEY=value) line the rest_compile installer prints for apply.env, the
 # last one if it prints several; nothing for a commented line, such as the
@@ -61,6 +73,32 @@ env_file_set() {
   done < "${file}"
   [[ ${found} == "YES" ]] || content="${content}${key}=\"${value}\"${nl}"
   printf '%s' "${content}" > "${file}"
+}
+
+# rest_env <key> : a value of the instance's apply.env (INSTANCE_DIR of the
+# caller: case.sh or the hosted run)
+rest_env() {
+  env_file_value "${INSTANCE_DIR}/apply.env" "$1"
+}
+
+# rest_request <client-token> <payload> <answer> <method> <endpoint> [<header>...] :
+# one request to <REST_SQL_URL>/<endpoint>, with the access token of
+# REST_BEARER (OAuth mode) and <client-token> in x-dbflow-token ("-" sends no
+# token), <payload> as body ("-" sends none); the secret headers go to curl on
+# stdin, as apply.sh sends them. The answer goes to <answer>, the HTTP status
+# to stdout.
+rest_request() {
+  local token=$1 payload=$2 answer=$3 method=$4 endpoint=$5 header
+  shift 5
+  local data=()
+  [[ "${payload}" != "-" ]] && data=(--data-binary "@${payload}")
+  {
+    [[ -n "${REST_BEARER:-}" ]] && printf 'header = "Authorization: Bearer %s"\n' "${REST_BEARER}"
+    [[ "${token}" != "-" ]] && printf 'header = "x-dbflow-token: %s"\n' "${token}"
+    for header in "$@"; do printf 'header = "%s"\n' "${header}"; done
+    true
+  } | curl -sS --config - -o "${answer}" -w '%{http_code}' -X "${method}" \
+        ${data[@]+"${data[@]}"} "$(rest_env REST_SQL_URL)/${endpoint}"
 }
 
 # rest_expect_status <label> <expected> <command> [<arg>...] : runs a request
@@ -126,4 +164,74 @@ utplsql_passed() {
   failed="$(echo "${summary}" | sed 's/.*, \([0-9]*\) failed.*/\1/')"
   errored="$(echo "${summary}" | sed 's/.*, \([0-9]*\) errored.*/\1/')"
   [[ ${tests} -gt 0 && ${failed} -eq 0 && ${errored} -eq 0 ]]
+}
+
+# rest_json_field <json-file> <key> : the value of a top-level string, number,
+# boolean or null field of a rest_compile answer ("null" for null), nothing if
+# the answer has no such field or there is no answer. No jq needed, so it
+# works on a stock macOS too (the hosted run).
+rest_json_field() {
+  tr -d '\n' < "$1" 2> /dev/null \
+    | sed -n -e "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" -e "t" \
+             -e "s/.*\"$2\"[[:space:]]*:[[:space:]]*\([-0-9.a-z][-0-9.a-z]*\).*/\1/p"
+}
+
+# The underscore canary (#67): a CDN such as Akamai drops request headers with
+# an underscore, nginx too with underscores_in_headers off. The canary sends
+# POST compile twice, once with only the legacy file_name header and once with
+# only file-name, and rest_compile echoes the name it got in file_name.
+REST_CANARY_FILE="harness_canary.sql"
+
+# rest_canary_verdict <status> <answer> <status> <answer> <file-name> : the
+# canary passes when both requests got HTTP 200 with success:true, the one
+# with the legacy file_name header echoes file_name null (the header did not
+# arrive) and the one with file-name echoes <file-name>. Prints an ok or FAIL
+# line per request; returns 0 or 1.
+rest_canary_verdict() {
+  local u_status=$1 u_answer=$2 h_status=$3 h_answer=$4 name=$5 echoed failed=0
+  if [[ "${u_status}" != "200" || "$(rest_json_field "${u_answer}" success)" != "true" ]]; then
+    echo "FAIL - POST compile with the legacy file_name header: HTTP ${u_status:-none}, expected 200 with success:true: $(cat "${u_answer}" 2> /dev/null || echo "no answer")"
+    failed=1
+  else
+    echoed="$(rest_json_field "${u_answer}" file_name)"
+    if [[ "${echoed}" == "null" || -z "${echoed}" ]]; then
+      echo "ok   - the legacy file_name header did not arrive (file_name null)"
+    else
+      echo "FAIL - the legacy file_name header arrived (file_name ${echoed}): the proxy keeps headers with underscores"
+      failed=1
+    fi
+  fi
+  if [[ "${h_status}" != "200" || "$(rest_json_field "${h_answer}" success)" != "true" ]]; then
+    echo "FAIL - POST compile with the file-name header: HTTP ${h_status:-none}, expected 200 with success:true: $(cat "${h_answer}" 2> /dev/null || echo "no answer")"
+    failed=1
+  else
+    echoed="$(rest_json_field "${h_answer}" file_name)"
+    if [[ "${echoed}" == "${name}" ]]; then
+      echo "ok   - the file-name header arrived (file_name ${echoed})"
+    else
+      echo "FAIL - the file-name header did not arrive (file_name ${echoed:-none}, expected ${name})"
+      failed=1
+    fi
+  fi
+  return "${failed}"
+}
+
+# rest_canary <answers-dir> <client-token> : the underscore canary against the
+# REST_SQL_URL of the instance's apply.env (with REST_BEARER in OAuth mode).
+# Each request runs a harmless "begin null; end;"; the answers go to
+# <answers-dir>/canary-{underscore,hyphen}.json. Prints and returns what
+# rest_canary_verdict decides.
+rest_canary() {
+  local dir=$1 token=$2 payload u_status h_status
+  mkdir -p "${dir}" || return 1
+  payload="${dir}/canary.sql"
+  printf 'begin null; end;\n/\n' > "${payload}"
+  echo "--- POST compile with only the legacy header file_name: ${REST_CANARY_FILE}"
+  u_status="$(rest_request "${token}" "${payload}" "${dir}/canary-underscore.json" POST compile \
+    "Content-Type: text/plain" "file_name: ${REST_CANARY_FILE}")"
+  echo "--- POST compile with only the header file-name: ${REST_CANARY_FILE}"
+  h_status="$(rest_request "${token}" "${payload}" "${dir}/canary-hyphen.json" POST compile \
+    "Content-Type: text/plain" "file-name: ${REST_CANARY_FILE}")"
+  rest_canary_verdict "${u_status}" "${dir}/canary-underscore.json" \
+    "${h_status}" "${dir}/canary-hyphen.json" "${REST_CANARY_FILE}"
 }

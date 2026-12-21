@@ -29,6 +29,10 @@
 #  10. schema clearing that fails (#68): with an AQ queue table in the app
 #      schema, apply.sh --init with CLEAR_SCHEMA_ON_INIT=YES must stop in
 #      schema clearing with ORA-24005; the queue table is dropped afterwards
+#  13. (token-only, #67) the underscore canary: the case talks to ORDS through
+#      the nginx of the compose profile cdn (rest_ords_base), and a request with
+#      only the legacy file_name header must arrive without it, one with
+#      file-name with it
 # The SINGLE x SQLNET cases deploy as <PROJECT>_depl, so their schema folder
 # <PROJECT> is a label and steps 1-5 check that (docs/adr/0007, #68), and add
 # (tests/lib/single.sh):
@@ -73,6 +77,9 @@ APP_PWD="dbFlow_App_70"
 DB_TNS="db:1521/FREEPDB1"
 # ORDS of the compose project; plain http, so the REST cases set REST_ALLOW_HTTP=TRUE
 ORDS_URL="http://ords:8080/ords"
+# the same ORDS through the nginx of the compose profile cdn (tests/nginx, #67),
+# which drops request headers with an underscore like a CDN does
+CDN_URL="http://nginx/ords"
 
 # shellcheck source=common.sh
 source "${TESTS_DIR}/lib/common.sh"
@@ -285,11 +292,11 @@ SQL
 #########################################
 # REST (#71)
 
-# the ORDS base URL the REST case's client talks to; both auth modes go
-# straight to ORDS for now. #67 routes the token-only case through the nginx
-# service of the compose profile cdn: change the token case's base here.
+# the ORDS base URL the REST case's client talks to: the token-only case
+# through the nginx of the compose profile cdn, the OAuth case straight to
+# ORDS (rest_base_url)
 rest_ords_base() {
-  echo "${ORDS_URL}"
+  rest_base_url "${CASE_REST_AUTH}" "${ORDS_URL}" "${CDN_URL}"
 }
 
 # the case's ORDS alias: ords_enable_app_schema maps the app schema to its
@@ -356,11 +363,6 @@ rest_install() {
   env_file_set "${PROJECT_DIR}/apply.env" REST_ALLOW_HTTP TRUE
 }
 
-# rest_env <key> : a value of the instance's apply.env
-rest_env() {
-  env_file_value "${INSTANCE_DIR}/apply.env" "$1"
-}
-
 # rest_access_token : an OAuth access token for the REST_OAUTH_BASIC_B64 of
 # the instance's apply.env (client credentials); nothing in token-only mode
 rest_access_token() {
@@ -368,26 +370,6 @@ rest_access_token() {
   printf 'header = "Authorization: Basic %s"\n' "$(rest_env REST_OAUTH_BASIC_B64)" \
     | curl -sS --config - -X POST --data "grant_type=client_credentials" "$(rest_env REST_OAUTH_TOKEN_URL)" \
     | jq -r '.access_token // empty'
-}
-
-# rest_request <client-token> <payload> <answer> <method> <endpoint> [<header>...] :
-# one request to <REST_SQL_URL>/<endpoint>, with the access token of
-# REST_BEARER (OAuth mode) and <client-token> in x-dbflow-token ("-" sends no
-# token), <payload> as body ("-" sends none); the secret headers go to curl on
-# stdin, as apply.sh sends them. The answer goes to <answer>, the HTTP status
-# to stdout.
-rest_request() {
-  local token=$1 payload=$2 answer=$3 method=$4 endpoint=$5 header
-  shift 5
-  local data=()
-  [[ "${payload}" != "-" ]] && data=(--data-binary "@${payload}")
-  {
-    [[ -n "${REST_BEARER:-}" ]] && printf 'header = "Authorization: Bearer %s"\n' "${REST_BEARER}"
-    [[ "${token}" != "-" ]] && printf 'header = "x-dbflow-token: %s"\n' "${token}"
-    for header in "$@"; do printf 'header = "%s"\n' "${header}"; done
-    true
-  } | curl -sS --config - -o "${answer}" -w '%{http_code}' -X "${method}" \
-        ${data[@]+"${data[@]}"} "$(rest_env REST_SQL_URL)/${endpoint}"
 }
 
 # rest_bearer : sets REST_BEARER in OAuth mode, fails without an access token
@@ -777,6 +759,16 @@ SQL
   return 1
 }
 
+# REST token-only: the underscore canary (#67). The case talks to ORDS
+# through the nginx of the compose profile cdn; a request with only the legacy
+# file_name header must arrive without it (rest_compile echoes file_name
+# null), one with file-name with it. This proves the proxy really drops
+# underscore headers as a CDN does, so steps 2-10 ran behind such a proxy.
+step_rest_canary() {
+  echo "--- the canary through $(rest_env REST_SQL_URL)"
+  rest_canary "${STEPS_DIR}/13-answers" "$(rest_env REST_CLIENT_TOKEN)"
+}
+
 # SINGLE x SQLNET: a leftover proxy setup (docs/adr/0007, #68). A user named
 # like the schema folder with a proxy grant to DB_APP_USER must stop apply.sh
 # (an init with clearing, which would change every object) and exec-sql.sh (a
@@ -884,6 +876,10 @@ main() {
       "${STEPS_DIR}/9-rest-upgrade.log" step_rest_upgrade || rc=1
     assert_next 10 "REST: apply --init with CLEAR_SCHEMA_ON_INIT=YES must fail in schema clearing with ORA-24005 (AQ queue table)" \
       "fail:^schema clearing failed with ORA-24005$" "${STEPS_DIR}/10-rest-drop-all.log" step_rest_drop_all || rc=1
+    if [[ ${CASE_REST_AUTH} == "token" ]]; then
+      assert_next 13 "REST token-only: through the cdn proxy the file_name header is dropped, file-name arrives (canary)" ok \
+        "${STEPS_DIR}/13-rest-canary.log" step_rest_canary || rc=1
+    fi
   fi
   if [[ ${CASE_MODE} == "SINGLE" && ${CASE_CONN} == "SQLNET" ]]; then
     assert_next 11 "SINGLE: a leftover proxy setup stops apply.sh and exec-sql.sh with exit 2 before any step" ok \
