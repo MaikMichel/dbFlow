@@ -60,7 +60,7 @@ alone takes about 2.5 GB. The DB needs about a minute to become healthy.
 | `cases/<case>.env` | one file per test case, plain `KEY=value` lines: `PROJECT`, `PROJECT_MODE`, `CONN_MODE`, `SQLCLI` (REST: `REST_AUTH`, for #71), `DB_APP_USER`, `WORKSPACE`, `APP_ID` (the id of the fixture's app, which the renderer writes into the export; unique on the DB and outside 3000-8999, which APEX reserves; `APP_ID_MAP` is not used), `SMOKE`, `RELEASE`. The schema folders follow from `PROJECT_MODE` (`lib/fixture.sh`) |
 | `run.sh` | starts the containers, runs the selected cases one after the other, prints a summary |
 | `lib/case.sh` | the steps of one case, run in the runner |
-| `lib/common.sh` | `case_value` and `log`, shared by `run.sh` and `lib/case.sh` |
+| `lib/common.sh` | `case_value`, `log` and `file_mode`, shared by `run.sh`, `lib/case.sh` and the unit tests |
 | `lib/assert.sh` | the pass rule |
 | `lib/fixture.sh` | the fixture renderer: maps the tokens of a fixture version to the case's mode layout and makes it the project's `db/`, `apex/`, `rest/` (the fixture convention is in its header); `fixture_gentest` adds the path coverage of `gentest.sh` (below) |
 | `lib/deploy_log.sh` | checks on an apply log: the file that raised an error, and the facts of a `patch_log.expect` |

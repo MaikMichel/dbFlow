@@ -2,15 +2,19 @@
 # Unit tests for the hardening of dbFlow's REST client (issue #134, part of
 # #127):
 # - secret headers (Authorization, x-dbflow-token) reach curl on stdin
-#   (--config -), never as arguments, so the process list never shows them
+#   (--config -), never as arguments, so the process list never shows them;
+#   a secret header with a line break is refused
 # - http:// REST URLs are refused unless REST_ALLOW_HTTP=TRUE
-# - no message prints a password
-# - setup.sh ignores _logs/debug_* in git and writes apply.env with mode 600
+# - no message prints a password, the wizard does not show the stored
+#   REST_OAUTH_BASIC_B64
+# - setup.sh ignores <LOG_PATH>/debug_* in git and writes apply.env with mode 600
 # No database needed: apply.sh runs against a stub curl in a throwaway project.
 #
 #   bash tests/unit/rest_client_hardening.test.sh
 
 DBFLOW_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=../lib/common.sh
+source "${DBFLOW_DIR}/tests/lib/common.sh"
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT
 
@@ -165,6 +169,31 @@ for uses_oauth in TRUE FALSE; do
   fi
 done
 
+# rest_curl <args>... : rest_curl of lib.sh against the stub curl; sets $out
+# and $rc, the logs are in ${WORK}/{args,stdin,calls}.log
+rest_curl_stub() {
+  : > "${WORK}/args.log"; : > "${WORK}/stdin.log"; : > "${WORK}/calls.log"
+  out="$(env PATH="${STUB_BIN}:${PATH}" ARGS_LOG="${WORK}/args.log" STDIN_LOG="${WORK}/stdin.log" \
+    CALL_LOG="${WORK}/calls.log" bash -c "source '${DBFLOW_DIR}/lib.sh'; rest_curl \"\$@\"" _ "$@" 2>&1 </dev/null)"
+  rc=$?
+}
+
+# a quoted secret header reaches curl as it is
+rest_curl_stub --silent --header "x-dbflow-token: a\"b\\c" https://stub/ords/app/dbflow/deploy
+assert_eq "rest_curl: a secret header with \" and \\ is sent" "0" "${rc}"
+assert_contains "rest_curl: \" and \\ of a secret header are escaped in the curl config" \
+  'header = "x-dbflow-token: a\"b\\c"' "$(cat "${WORK}/stdin.log")"
+
+# a line break in a secret header would start a second curl config line
+for brk in LF CR; do
+  if [[ ${brk} == LF ]]; then nl=$'\n'; else nl=$'\r'; fi
+  rest_curl_stub --silent --header "x-dbflow-token: ${SECRET_CLIENT_TOKEN}${nl}url = \"https://other\"" https://stub/ords/app/dbflow/deploy
+  assert_ne "rest_curl: a secret header with a ${brk} is refused (non-zero)" "0" "${rc}"
+  assert_eq "rest_curl: a secret header with a ${brk}: curl is never called" "" "$(cat "${WORK}/calls.log")"
+  assert_contains "rest_curl: a secret header with a ${brk}: the message names the line break" "line break" "${out}"
+  assert_not_contains "rest_curl: a secret header with a ${brk}: the message holds no secret" "${SECRET_CLIENT_TOKEN}" "${out}"
+done
+
 #########################################
 # http:// only with REST_ALLOW_HTTP=TRUE
 #########################################
@@ -217,11 +246,6 @@ assert_contains "http:// with REST_ALLOW_HTTP=TRUE from the environment: the fil
 # setup.sh: .gitignore and apply.env
 #########################################
 
-# the permission bits of a file, e.g. 600 (BSD and GNU stat)
-mode_of() {
-  stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1"
-}
-
 COMMON=( wiz_project_mode=S wiz_build_branch=develop wiz_create_changelogs=N wiz_depot_path=_depot
          wiz_stage=develop wiz_sqlcli=sqlplus wiz_logpath=_logs wiz_clear_schema_on_init=NO )
 REST=( wiz_conn_mode=REST wiz_rest_sql_url=https://example.com/ords/ws/dbflow/deploy
@@ -248,7 +272,7 @@ for conn in REST SQLNET; do
   # a umask that would leave apply.env readable for everyone
   (umask 022; run_setup "${project}" "${COMMON[@]}" "${conn_vars[@]}" -- -g foo -w; exit ${rc})
   assert_eq "${conn}: setup.sh -g exits 0" "0" "$?"
-  assert_eq "${conn}: setup.sh -g writes apply.env with mode 600" "600" "$(mode_of "${project}/apply.env")"
+  assert_eq "${conn}: setup.sh -g writes apply.env with mode 600" "600" "$(file_mode "${project}/apply.env")"
   assert_eq "${conn}: the generated .gitignore ignores the debug artefacts" "_logs/debug_*" \
     "$(grep -xF '_logs/debug_*' "${project}/.gitignore")"
 
@@ -256,7 +280,7 @@ for conn in REST SQLNET; do
   chmod 644 "${project}/apply.env"
   (umask 022; run_setup "${project}" "${COMMON[@]}" "${conn_vars[@]}" -- -a -w; exit ${rc})
   assert_eq "${conn}: setup.sh -a exits 0" "0" "$?"
-  assert_eq "${conn}: setup.sh -a rewrites an apply.env of mode 644 with mode 600" "600" "$(mode_of "${project}/apply.env")"
+  assert_eq "${conn}: setup.sh -a rewrites an apply.env of mode 644 with mode 600" "600" "$(file_mode "${project}/apply.env")"
 done
 
 # a second -g does not add the line twice
@@ -265,6 +289,13 @@ ln -s "${DBFLOW_DIR}" "${project}/.dbFlow"
 run_setup "${project}" "${COMMON[@]}" "${REST[@]}" -- -g foo -w
 run_setup "${project}" "${COMMON[@]}" "${REST[@]}" -- -g foo -w -e
 assert_eq "setup.sh -g twice: _logs/debug_* is in .gitignore once" "1" "$(grep -cxF '_logs/debug_*' "${project}/.gitignore")"
+
+# a log path given as ./_logs/ is ignored as _logs/debug_*
+project="$(mktemp -d "${WORK}/project.XXXXXX")"
+ln -s "${DBFLOW_DIR}" "${project}/.dbFlow"
+run_setup "${project}" "${COMMON[@]}" "${REST[@]}" wiz_logpath=./_logs/ -- -g foo -w
+assert_eq "log path ./_logs/: the generated .gitignore ignores _logs/debug_*" "_logs/debug_*" \
+  "$(grep -F 'debug_*' "${project}/.gitignore")"
 
 #########################################
 # no password in messages
@@ -298,6 +329,25 @@ for uses_oauth in TRUE FALSE; do
   assert_not_contains "REST_USES_OAUTH=${uses_oauth}, unreachable server: no client token in the output" "${SECRET_CLIENT_TOKEN}" "${out}"
   assert_not_contains "REST_USES_OAUTH=${uses_oauth}, unreachable server: no REST_OAUTH_BASIC_B64 in the output" "${SECRET_B64}" "${out}"
 done
+
+# the wizard (setup.sh -a) on a terminal does not show the stored
+# REST_OAUTH_BASIC_B64 as the default of its question, Enter keeps it
+project="$(mktemp -d "${WORK}/project.XXXXXX")"
+ln -s "${DBFLOW_DIR}" "${project}/.dbFlow"
+run_setup "${project}" "${COMMON[@]}" "${REST[@]}" wiz_rest_oauth_basic_b64="${SECRET_B64}" -- -g foo -w
+wizard_script="${WORK}/wizard.sh"
+printf '%s\n' "cd '${project}' && env -i PATH='${PATH}' HOME='${HOME}' TERM=dumb bash .dbFlow/setup.sh -a" > "${wizard_script}"
+if [[ "$(uname)" == "Darwin" ]]; then
+  out="$({ yes '' | head -n 60; sleep 2; } | script -q /dev/null bash "${wizard_script}" 2>&1 | tr -d '\r')"
+else
+  out="$({ yes '' | head -n 60; sleep 2; } | script -qec "bash '${wizard_script}'" /dev/null 2>&1 | tr -d '\r')"
+fi
+assert_contains "wizard on a terminal: asks for REST_OAUTH_BASIC_B64" "Enter REST OAuth Basic B64 value" "${out}"
+assert_contains "wizard on a terminal: the question says Enter keeps the stored value" \
+  "Enter REST OAuth Basic B64 value [leave blank to keep the stored value]" "$(printf '%s' "${out}" | sed $'s/\033\\[[0-9;]*m//g')"
+assert_not_contains "wizard on a terminal: the question does not show REST_OAUTH_BASIC_B64" "${SECRET_B64}" "${out}"
+assert_eq "wizard on a terminal: Enter keeps REST_OAUTH_BASIC_B64" "REST_OAUTH_BASIC_B64=${SECRET_B64}" \
+  "$(grep '^REST_OAUTH_BASIC_B64=' "${project}/apply.env")"
 
 echo
 echo "${passes} passed, ${failures} failed"

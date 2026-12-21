@@ -807,8 +807,10 @@ function wizard() {
       wiz_rest_oauth_token_url=""
     fi
 
-    local local_rest_oauth_basic_b64=${REST_OAUTH_BASIC_B64-""}
-    read -r -p "$(printf "Enter REST OAuth Basic B64 value [${BGRAY}${local_rest_oauth_basic_b64}${NC}]: ")" wiz_rest_oauth_basic_b64
+    # a secret: the question never shows the stored value (#134)
+    local local_rest_oauth_basic_b64=${REST_OAUTH_BASIC_B64-""} local_rest_oauth_basic_b64_hint=""
+    [[ -n ${local_rest_oauth_basic_b64} ]] && local_rest_oauth_basic_b64_hint="leave blank to keep the stored value"
+    read -r -p "$(printf "Enter REST OAuth Basic B64 value [${BGRAY}${local_rest_oauth_basic_b64_hint}${NC}]: ")" wiz_rest_oauth_basic_b64
     wiz_rest_oauth_basic_b64=${wiz_rest_oauth_basic_b64:-"${local_rest_oauth_basic_b64}"}
 
     local local_rest_uses_oauth=${REST_USES_OAUTH:-"TRUE"}
@@ -1317,9 +1319,12 @@ function generate() {
   write_line_if_not_exists "# dbFlow target infos" .gitignore
   write_line_if_not_exists "apply.env" .gitignore
 
-  # debug artefacts (DBFLOW_DEBUG) may hold secrets
-  if [[ ${wiz_logpath} != "/"* ]] && [[ ${wiz_logpath} != ".."* ]]; then
-    write_line_if_not_exists "${wiz_logpath%/}/debug_*" .gitignore
+  # debug artefacts (DBFLOW_DEBUG) may hold secrets; .gitignore takes the
+  # log path relative to the project, without a leading ./
+  local ignored_logpath="${wiz_logpath}"
+  while [[ ${ignored_logpath} == "./"* ]]; do ignored_logpath="${ignored_logpath#./}"; done
+  if [[ ${ignored_logpath} != "/"* ]] && [[ ${ignored_logpath} != ".."* ]]; then
+    write_line_if_not_exists "${ignored_logpath%/}/debug_*" .gitignore
   fi
 
   echo "" >> .gitignore
