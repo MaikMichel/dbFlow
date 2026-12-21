@@ -17,6 +17,14 @@
 #      fail with ORA-00955, raised by tables/t_item.sql (docs/adr/0004)
 #   5. apply.sh --init with CLEAR_SCHEMA_ON_INIT=YES must succeed
 #   6. (RELEASE=YES only) release.sh develop -> master
+# The REST cases (CONN_MODE=REST, REST_AUTH oauth or token, #71) install
+# rest_compile in step 1 with the installer of their mode, deploy through REST
+# in steps 2-5, and add (tests/lib/rest.sh):
+#   6. a wrong or a missing client token gets 401, an impapp with another
+#      target-workspace or target-schema gets 400
+#   7. the utPLSQL suite rest_compile_test passes
+#   8. an upgrade (the installer re-run) keeps the client token and the OAuth
+#      client, and GET compile reports the api_level of rest_compile.pks
 # Before it is committed, each fixture snapshot gets gentest.sh's path coverage
 # (--init --hooks for v1, --patch --hooks for v2, tests/lib/fixture.sh), whose
 # global post hook fails a deployment that does not call every generated file
@@ -51,6 +59,8 @@ STEPS_DIR="${WORK}/steps"
 # fixed test password of every case's DB_APP_USER, not secret (like versions.env)
 APP_PWD="dbFlow_App_70"
 DB_TNS="db:1521/FREEPDB1"
+# ORDS of the compose project; plain http, so the REST cases set REST_ALLOW_HTTP=TRUE
+ORDS_URL="http://ords:8080/ords"
 
 # shellcheck source=common.sh
 source "${TESTS_DIR}/lib/common.sh"
@@ -60,6 +70,8 @@ source "${TESTS_DIR}/lib/assert.sh"
 source "${TESTS_DIR}/lib/fixture.sh"
 # shellcheck source=deploy_log.sh
 source "${TESTS_DIR}/lib/deploy_log.sh"
+# shellcheck source=rest.sh
+source "${TESTS_DIR}/lib/rest.sh"
 
 # WORK holds this run's case once main has set it up, before that a stale one
 WORK_READY=NO
@@ -257,6 +269,122 @@ SQL
 }
 
 #########################################
+# REST (#71)
+
+# the ORDS base URL the REST case's client talks to; both auth modes go
+# straight to ORDS for now. #67 routes the token-only case through the nginx
+# service of the compose profile cdn: change the token case's base here.
+rest_ords_base() {
+  echo "${ORDS_URL}"
+}
+
+# the case's ORDS alias: ords_enable_app_schema maps the app schema to its
+# lowercased name (GLOSSARY.md: ORDS alias)
+rest_alias() {
+  echo "${CASE_APP}" | tr '[:upper:]' '[:lower:]'
+}
+
+# kill_app_sessions : ends the sessions of the app schema, so a rerun on the
+# same DB can drop it
+kill_app_sessions() {
+  echo "--- ending the sessions of ${CASE_APP}"
+  sql_as_system <<SQL
+whenever sqlerror exit failure
+set serveroutput on
+begin
+  for s in (select sid, serial# serial from v\$session where username = upper('${CASE_APP}')) loop
+    execute immediate 'alter system kill session ''' || s.sid || ',' || s.serial || ''' immediate';
+    dbms_output.put_line('killed session ' || s.sid || ',' || s.serial);
+  end loop;
+end;
+/
+exit
+SQL
+}
+
+# rest_run_installer <log> : the installer of the case's mode, from the
+# project's db/_setup/rest_compile/ (the copy setup.sh made, as a user uploads
+# it), run in the app schema; its output (the apply.env lines) goes to <log>
+# and the step's output
+rest_run_installer() {
+  local script dir="${PROJECT_DIR}/db/_setup/rest_compile"
+  script="$(rest_install_script "${CASE_REST_AUTH}")" || return 1
+  [[ -f "${dir}/${script}" ]] || { echo "setup.sh did not copy ${script} to db/_setup/rest_compile/"; return 1; }
+  echo "--- ${script} as ${CASE_APP}"
+  (cd "${dir}" && sqlplus -s -L "$(app_connect)" > "$1" 2>&1 <<SQL
+whenever sqlerror exit failure
+set serveroutput on size unlimited
+set linesize 4000
+@${script}
+exit
+SQL
+  )
+  local rc=$?
+  cat "$1"
+  return "${rc}"
+}
+
+# rest_install : installs rest_compile (GLOSSARY.md: Client token) and writes
+# what it prints, the client token and in OAuth mode the OAuth client's
+# REST_OAUTH_BASIC_B64, into the project's apply.env, with REST_ALLOW_HTTP=TRUE
+# for the plain http of the compose project's ORDS
+rest_install() {
+  local out="${STEPS_DIR}/rest-install.out" token basic
+  rest_run_installer "${out}" || return 1
+  token="$(rest_install_value "${out}" REST_CLIENT_TOKEN)"
+  [[ -n "${token}" ]] || { echo "the installer printed no REST_CLIENT_TOKEN, but this is a first install"; return 1; }
+  env_file_set "${PROJECT_DIR}/apply.env" REST_CLIENT_TOKEN "${token}" || return 1
+  if [[ ${CASE_REST_AUTH} == "oauth" ]]; then
+    basic="$(rest_install_value "${out}" REST_OAUTH_BASIC_B64)"
+    [[ -n "${basic}" ]] || { echo "the OAuth installer printed no REST_OAUTH_BASIC_B64"; return 1; }
+    env_file_set "${PROJECT_DIR}/apply.env" REST_OAUTH_BASIC_B64 "${basic}" || return 1
+  fi
+  env_file_set "${PROJECT_DIR}/apply.env" REST_ALLOW_HTTP TRUE
+}
+
+# rest_env <key> : a value of the instance's apply.env
+rest_env() {
+  rest_install_value "${INSTANCE_DIR}/apply.env" "$1"
+}
+
+# rest_access_token : an OAuth access token for the REST_OAUTH_BASIC_B64 of
+# the instance's apply.env (client credentials); nothing in token-only mode
+rest_access_token() {
+  [[ ${CASE_REST_AUTH} == "oauth" ]] || return 0
+  printf 'header = "Authorization: Basic %s"\n' "$(rest_env REST_OAUTH_BASIC_B64)" \
+    | curl -sS --config - -X POST --data "grant_type=client_credentials" "$(rest_env REST_OAUTH_TOKEN_URL)" \
+    | jq -r '.access_token // empty'
+}
+
+# rest_request <client-token> <payload> <answer> <method> <endpoint> [<header>...] :
+# one request to <REST_SQL_URL>/<endpoint>, with the access token of
+# REST_BEARER (OAuth mode) and <client-token> in x-dbflow-token ("-" sends no
+# token), <payload> as body ("-" sends none); the secret headers go to curl on
+# stdin, as apply.sh sends them. The answer goes to <answer>, the HTTP status
+# to stdout.
+rest_request() {
+  local token=$1 payload=$2 answer=$3 method=$4 endpoint=$5 header
+  shift 5
+  local data=()
+  [[ "${payload}" != "-" ]] && data=(--data-binary "@${payload}")
+  {
+    [[ -n "${REST_BEARER:-}" ]] && printf 'header = "Authorization: Bearer %s"\n' "${REST_BEARER}"
+    [[ "${token}" != "-" ]] && printf 'header = "x-dbflow-token: %s"\n' "${token}"
+    for header in "$@"; do printf 'header = "%s"\n' "${header}"; done
+    true
+  } | curl -sS --config - -o "${answer}" -w '%{http_code}' -X "${method}" \
+        ${data[@]+"${data[@]}"} "$(rest_env REST_SQL_URL)/${endpoint}"
+}
+
+# rest_bearer : sets REST_BEARER in OAuth mode, fails without an access token
+rest_bearer() {
+  REST_BEARER=""
+  [[ ${CASE_REST_AUTH} == "oauth" ]] || return 0
+  REST_BEARER="$(rest_access_token)"
+  [[ -n "${REST_BEARER}" ]] || { echo "no OAuth access token for the REST_OAUTH_BASIC_B64 of apply.env"; return 1; }
+}
+
+#########################################
 # steps
 
 step_generate() {
@@ -277,6 +405,17 @@ step_generate() {
            wiz_rest_workspace="${CASE_WORKSPACE}" \
            wiz_db_tns="${DB_TNS}" wiz_db_admin_user=sys wiz_db_admin_pwd="${DB_SYS_PWD}" \
            wiz_db_app_user="${CASE_APP_USER}" wiz_db_app_pwd="${APP_PWD}"
+    if [[ ${CASE_CONN} == "REST" ]]; then
+      # the OAuth client's REST_OAUTH_BASIC_B64 and the client token come
+      # from the rest_compile install below
+      local url_stem
+      url_stem="$(rest_ords_base)/$(rest_alias)"
+      export wiz_rest_app_schema="${CASE_APP}" \
+             wiz_rest_sql_url="${url_stem}/dbflow/deploy" \
+             wiz_rest_oauth_token_url="${url_stem}/oauth/token" \
+             wiz_rest_oauth_basic_b64="" \
+             wiz_rest_uses_oauth="$([[ ${CASE_REST_AUTH} == "oauth" ]] && echo TRUE || echo FALSE)"
+    fi
     in_project bash .dbFlow/setup.sh -g "${CASE_PROJECT}" -w
   ) || return 1
 
@@ -289,11 +428,29 @@ step_generate() {
   if already_installed; then
     echo "--- schemas or workspace of ${CASE_PROJECT} exist (rerun on the same DB): --install --force"
     force=(--force)
+    # ORDS keeps pooled sessions in the schema of an earlier REST run, and a
+    # connected user cannot be dropped (ORA-01940)
+    [[ ${CASE_CONN} == "REST" ]] && { kill_app_sessions || return 1; }
   fi
   echo "--- setup.sh --install ${force[*]}"
-  in_project bash .dbFlow/setup.sh --install "${force[@]}" || return 1
+  if [[ ${CASE_CONN} == "REST" ]]; then
+    # setup.sh --install is SQLNET only: here the DBA's part of a REST target
+    # (schema, workspace) comes from the project's own db/_setup, through
+    # SQL*Net with the environment overriding apply.env (docs/adr/0002)
+    echo "--- (REST project: as CONN_MODE=SQLNET from the environment)"
+    (
+      export CONN_MODE=SQLNET DB_TNS="${DB_TNS}" DB_ADMIN_USER=sys DB_ADMIN_PWD="${DB_SYS_PWD}" \
+             DB_APP_USER="${CASE_APP_USER}" DB_APP_PWD="${APP_PWD}"
+      in_project bash .dbFlow/setup.sh --install "${force[@]}"
+    ) || return 1
+  else
+    in_project bash .dbFlow/setup.sh --install "${force[@]}" || return 1
+  fi
   check_workspace_installed || return 1
   ords_enable_app_schema || return 1
+  if [[ ${CASE_CONN} == "REST" ]]; then
+    rest_install || return 1
+  fi
 
   # the instance gets the environment, the depot stays in the project
   cp "${PROJECT_DIR}/build.env" "${PROJECT_DIR}/apply.env" "${INSTANCE_DIR}/" || return 1
@@ -368,13 +525,101 @@ step_release() {
   git -C "${PROJECT_DIR}" ls-remote --tags origin 2.0.0 | grep -q 2.0.0 || { echo "tag 2.0.0 not pushed"; return 1; }
 }
 
+# REST: the negative checks (#51). Each request but the first must be
+# rejected with exactly the expected status; the first, with the right
+# credentials, shows the others are not rejected for another reason.
+step_rest_negative() {
+  local token answers="${STEPS_DIR}/6-answers" payload failed=0
+  token="$(rest_env REST_CLIENT_TOKEN)"
+  mkdir -p "${answers}" || return 1
+  payload="${answers}/payload.sql"
+  printf 'begin null; end;\n/\n' > "${payload}"
+  rest_bearer || return 1
+
+  rest_expect_status "GET compile with the client token" 200 \
+    rest_request "${token}" - "${answers}/get-ok.json" GET compile || return 1
+  rest_expect_status "GET compile with a wrong client token" 401 \
+    rest_request "wrong-${token}" - "${answers}/get-wrong.json" GET compile || failed=1
+  rest_expect_status "GET compile without a client token" 401 \
+    rest_request - - "${answers}/get-missing.json" GET compile || failed=1
+  rest_expect_status "POST compile with a wrong client token" 401 \
+    rest_request "wrong-${token}" "${payload}" "${answers}/post-wrong.json" POST compile \
+      "Content-Type: text/plain" "file-name: harness_wrong_token.sql" || failed=1
+  rest_expect_status "POST compile without a client token" 401 \
+    rest_request - "${payload}" "${answers}/post-missing.json" POST compile \
+      "Content-Type: text/plain" "file-name: harness_missing_token.sql" || failed=1
+  rest_expect_status "impapp with another target-workspace" 400 \
+    rest_request "${token}" "${payload}" "${answers}/impapp-workspace.json" POST impapp \
+      "Content-Type: text/plain" "target-app-id: ${CASE_APP_ID}" "target-workspace: not_${CASE_WORKSPACE}" || failed=1
+  rest_expect_status "impapp with another target-schema" 400 \
+    rest_request "${token}" "${payload}" "${answers}/impapp-schema.json" POST impapp \
+      "Content-Type: text/plain" "target-app-id: ${CASE_APP_ID}" "target-schema: not_${CASE_APP}" || failed=1
+  return "${failed}"
+}
+
+# REST: the utPLSQL suite rest_compile_test, installed in the app schema only
+# for this step (never by the installer) and dropped afterwards. Its output
+# goes to 7-utplsql.out, not into the step log: the suite's test names quote
+# errors (ORA-24344) that the pass rule would match. The suite's own summary
+# decides.
+step_rest_utplsql() {
+  local out="${STEPS_DIR}/7-utplsql.out" rc
+  echo "--- rest_compile_test as ${CASE_APP}, output in ${out#"${WORK}/"}"
+  sqlplus -s -L "$(app_connect)" > "${out}" 2>&1 <<SQL
+whenever sqlerror exit failure
+set serveroutput on size unlimited linesize 4000 pagesize 0 feedback off
+@/dbflow/scripts/setup/rest_compile/rest_compile_test.pks
+@/dbflow/scripts/setup/rest_compile/rest_compile_test.pkb
+whenever sqlerror continue
+exec ut.run('rest_compile_test', a_color_console => false)
+drop package rest_compile_test;
+exit
+SQL
+  rc=$?
+  if ! utplsql_passed "${out}"; then
+    grep -v -E '\[[0-9.]+ sec\]$' "${out}" | tail -n 60
+    return 1
+  fi
+  [[ ${rc} -eq 0 ]] || { echo "sqlplus exited ${rc}"; tail -n 20 "${out}"; return 1; }
+}
+
+# REST: an upgrade (GLOSSARY.md: Upgrade) re-runs the installer over the
+# installation; it keeps the client token and the OAuth client, so the
+# credentials in apply.env still work, and GET compile reports the api_level
+# of the submodule's rest_compile.pks
+step_rest_upgrade() {
+  local out="${STEPS_DIR}/8-upgrade.out" token expected level answer="${STEPS_DIR}/8-health.json"
+  rest_run_installer "${out}" || return 1
+  if [[ -n "$(rest_install_value "${out}" REST_CLIENT_TOKEN)" ]]; then
+    echo "the upgrade printed a new REST_CLIENT_TOKEN, it must keep the token"
+    return 1
+  fi
+  grep -q '^# REST_CLIENT_TOKEN unchanged' "${out}" || { echo "the upgrade did not say the client token is unchanged"; return 1; }
+  if [[ ${CASE_REST_AUTH} == "oauth" && "$(rest_install_value "${out}" REST_OAUTH_BASIC_B64)" != "$(rest_env REST_OAUTH_BASIC_B64)" ]]; then
+    echo "the upgrade printed another REST_OAUTH_BASIC_B64: the OAuth client was not kept"
+    return 1
+  fi
+
+  echo "--- the credentials of apply.env after the upgrade"
+  token="$(rest_env REST_CLIENT_TOKEN)"
+  rest_bearer || return 1
+  rest_expect_status "GET compile with the old credentials" 200 \
+    rest_request "${token}" - "${answer}" GET compile || return 1
+  expected="$(rest_pks_api_level /dbflow/scripts/setup/rest_compile/rest_compile.pks)"
+  level="$(rest_api_level "${answer}")"
+  if [[ -z "${expected}" || "${level}" != "${expected}" ]]; then
+    echo "GET compile reports api_level ${level:-none}, rest_compile.pks declares ${expected:-none}: $(cat "${answer}")"
+    return 1
+  fi
+  echo "ok   - GET compile reports api_level ${level}"
+}
+
 #########################################
 
 main() {
   log "Test case ${CASE}: ${CASE_MODE} x ${CASE_CONN} x ${CASE_SQLCLI}, project ${CASE_PROJECT}, workspace ${CASE_WORKSPACE}"
-  if [[ ${CASE_CONN} == "REST" ]]; then
-    echo "SKIP - ${CASE}: the REST install and the REST steps (${CASE_REST_AUTH} auth) come with #71"
-    return 77
+  if [[ ${CASE_CONN} == "REST" ]] && ! rest_install_script "${CASE_REST_AUTH}" > /dev/null; then
+    exit 1
   fi
 
   rm -rf "${WORK}"
@@ -392,6 +637,14 @@ main() {
     "fail:^ORA-00955 raised by db/[^/]+/tables/t_item\.sql$" \
     "${STEPS_DIR}/4-init-without-clearing.log" step_init_without_clearing || rc=1
   assert_next 5 "apply --init with CLEAR_SCHEMA_ON_INIT=YES" ok "${STEPS_DIR}/5-init-with-clearing.log" step_init_with_clearing || rc=1
+  if [[ ${CASE_CONN} == "REST" ]]; then
+    # the failing drop_all step of the REST cases (#68) goes here, after step 5
+    assert_next 6 "REST: wrong or missing client token gets 401, impapp target mismatch gets 400" ok \
+      "${STEPS_DIR}/6-rest-negative.log" step_rest_negative || rc=1
+    assert_next 7 "REST: utPLSQL suite rest_compile_test" ok "${STEPS_DIR}/7-rest-utplsql.log" step_rest_utplsql || rc=1
+    assert_next 8 "REST: upgrade keeps the client token and the OAuth client, GET compile reports the api_level" ok \
+      "${STEPS_DIR}/8-rest-upgrade.log" step_rest_upgrade || rc=1
+  fi
   if [[ ${CASE_RELEASE} == "YES" ]]; then
     assert_next 6 "release.sh develop -> master" ok "${STEPS_DIR}/6-release.log" step_release || rc=1
   fi
