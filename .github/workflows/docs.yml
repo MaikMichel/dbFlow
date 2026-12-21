@@ -1,0 +1,94 @@
+# Builds and publishes the mkdocs site (mkdocs.yml, docs/):
+#
+#   pull request into master  mkdocs build --strict; the job `docs` is a
+#                             required check on master, so a broken link or
+#                             nav entry blocks the merge
+#   release published         mkdocs gh-deploy --force from the release tag
+#   workflow_dispatch         mkdocs gh-deploy --force from the chosen ref
+#                             (master between releases)
+#
+# The gh-pages branch, which GitHub Pages serves, gets one commit per deploy,
+# naming the commit it was built from. The mkdocs-material version is the one
+# mkdocs.sh pins (MKDOCS_MATERIAL_VERSION). No secrets beyond the GITHUB_TOKEN.
+name: docs
+
+on:
+  pull_request:
+    branches:
+      - master
+  release:
+    types:
+      - published
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  docs:
+    name: docs
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the mkdocs-material version mkdocs.sh pins
+        run: |
+          version=$(sed -n 's/^MKDOCS_MATERIAL_VERSION=//p' mkdocs.sh)
+          if [[ -z "${version}" ]]; then
+            echo "::error file=mkdocs.sh::no MKDOCS_MATERIAL_VERSION= line in mkdocs.sh"
+            exit 1
+          fi
+          pip install "mkdocs-material==${version}"
+
+      - name: Build
+        run: mkdocs build --strict
+
+  deploy:
+    name: deploy
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      # pushes the gh-pages branch
+      contents: write
+    # Deploys queue behind each other, so the last one started is the one live.
+    concurrency:
+      group: docs-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || github.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the mkdocs-material version mkdocs.sh pins
+        run: |
+          version=$(sed -n 's/^MKDOCS_MATERIAL_VERSION=//p' mkdocs.sh)
+          if [[ -z "${version}" ]]; then
+            echo "::error file=mkdocs.sh::no MKDOCS_MATERIAL_VERSION= line in mkdocs.sh"
+            exit 1
+          fi
+          pip install "mkdocs-material==${version}"
+
+      - name: Deploy to gh-pages
+        env:
+          SOURCE: ${{ github.event_name == 'release' && github.event.release.tag_name || github.ref_name }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdocs gh-deploy --force --message "Deploy docs from ${SOURCE} ({sha}) with mkdocs {version}"
