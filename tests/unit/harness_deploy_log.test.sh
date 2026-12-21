@@ -125,6 +125,47 @@ out="$(deploy_log_check "${WORK}/none.log" "${WORK}/patch_log.expect" 2>&1)"
 assert_eq "a missing log is an error" "1" "$?"
 
 #########################################
+# deploy_log_clearing_error <log>
+#########################################
+
+# apply.sh's output of an init with CLEAR_SCHEMA_ON_INIT=YES that stops in
+# schema clearing (lib/drop_all.sql), here with the colours of a terminal
+esc="$(printf '\033')"
+cat > "${WORK}/clearing.log" <<EOF
+${esc}[0;37m2026-12-21 10:00:00${esc}[0m: INIT - Mode, Schemas will be cleared because CLEAR_SCHEMA_ON_INIT=YES
+${esc}[0;37m2026-12-21 10:00:00${esc}[0m: DROPPING ALL OBJECTS on schema t_rest_token
+dropping jobs
+.. 0 jobs(s) dropped
+dropping objects
+declare
+*
+ERROR at line 1:
+ORA-24005: Inappropriate utilities used to perform DDL on AQ table T_REST_TOKEN.HARNESS_QT
+ORA-06512: at line 47
+${esc}[0;31m2026-12-21 10:00:01${esc}[0m: ERROR when clearing schema t_rest_token, see the output above
+EOF
+assert_eq "the first error of the failed schema clearing" \
+  "ORA-24005" "$(deploy_log_clearing_error "${WORK}/clearing.log")"
+
+{ printf 'ORA-00955: name is already used\n'; cat "${WORK}/clearing.log"; } > "${WORK}/clearing_after.log"
+assert_eq "an error before the clearing does not count" \
+  "ORA-24005" "$(deploy_log_clearing_error "${WORK}/clearing_after.log")"
+
+grep -v 'ERROR when clearing schema' "${WORK}/clearing.log" > "${WORK}/clearing_ok.log"
+assert_eq "an error in a clearing that did not fail names none" \
+  "" "$(deploy_log_clearing_error "${WORK}/clearing_ok.log")"
+
+grep -v '^ORA-' "${WORK}/clearing.log" > "${WORK}/clearing_noora.log"
+assert_eq "a failed clearing without an ORA- line names none" \
+  "" "$(deploy_log_clearing_error "${WORK}/clearing_noora.log")"
+
+{ printf 'DROPPING ALL OBJECTS on schema x\nPROMPT done\n'; cat "${WORK}/clearing.log"; } > "${WORK}/clearing_two.log"
+assert_eq "with two schemas, the error of the failed one" \
+  "ORA-24005" "$(deploy_log_clearing_error "${WORK}/clearing_two.log")"
+
+assert_eq "a missing log names none" "" "$(deploy_log_clearing_error "${WORK}/none.log" 2> /dev/null)"
+
+#########################################
 echo
 echo "${passes} passed, ${failures} failed"
 [[ ${failures} -eq 0 ]]

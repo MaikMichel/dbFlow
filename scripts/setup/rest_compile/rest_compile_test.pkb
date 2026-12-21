@@ -3243,5 +3243,18 @@ end;
     ut.expect(l_response.get_string('message')).to_be_like('%x-dbflow-token%');
   end;
 
+  -- the harness's wrong token (#71) was the right one with a prefix: 70
+  -- characters raised ORA-06502 in set_request_token, answered with ORDS 555
+  procedure long_token_answers_unauthorized_json is
+    l_response json_object_t;
+  begin
+    rest_compile.set_request_token('wrong-' || rpad('a', 64, 'a') || rpad('b', 4000, 'b'), null);
+    ut.expect(rest_compile.check_client_token).to_be_false;
+
+    l_response := response_json;
+    ut.expect(l_response.get_number('status')).to_equal(401);
+    ut.expect(l_response.get_string('error')).to_equal('Unauthorized');
+  end;
+
 end;
 /

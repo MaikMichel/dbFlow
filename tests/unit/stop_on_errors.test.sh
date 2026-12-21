@@ -97,7 +97,7 @@ headers=()
 for a in "$@"; do
   [[ "${prev}" == "-X" ]] && method="${a}"
   [[ "${prev}" == "--header" ]] && headers+=("${a}")
-  [[ "${prev}" == "--header" && "${a}" == file_name:* ]] && file_name="${a#file_name:}"
+  [[ "${prev}" == "--header" && "${a}" == file-name:* ]] && file_name="${a#file-name:}"
   [[ "${prev}" == "--data-binary" ]] && payload="${a#@}"
   prev="${a}"
 done
@@ -146,6 +146,8 @@ DB_APP_PWD="!$(echo secret | base64)"
 DB_TNS=db:1521/pdb
 CONN_MODE=${conn_mode}
 REST_SQL_URL=http://stub/ords/app/dbflow
+# the stub speaks http:// (#134)
+REST_ALLOW_HTTP=TRUE
 REST_USES_OAUTH=FALSE
 REST_APP_SCHEMA=APP_DEV
 REST_WORKSPACE=DEMO
@@ -410,7 +412,7 @@ assert_eq "REST: success:true from /impapp goes on with the deployment" "0" "${r
 # #131: the server always imports into the module's own workspace and schema,
 # so apply.sh sends no target in either header form.
 impapp_headers="$(grep '^IMPAPP HEADER ' "${WORK}/stub.log" | tr '[:upper:]' '[:lower:]')"
-assert_contains "REST: the impapp request still carries the target app id" "target_app_id:" "${impapp_headers}"
+assert_contains "REST: the impapp request carries the target app id (hyphen form)" "target-app-id:" "${impapp_headers}"
 assert_not_contains "REST: the impapp request carries no target_workspace header" "target_workspace" "${impapp_headers}"
 assert_not_contains "REST: the impapp request carries no target-workspace header" "target-workspace" "${impapp_headers}"
 assert_not_contains "REST: the impapp request carries no target_schema header" "target_schema" "${impapp_headers}"

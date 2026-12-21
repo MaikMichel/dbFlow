@@ -36,7 +36,7 @@ The `statement_preview` of a log entry hides credentials: case ignored, the word
 
 ## Endpoints
 
-All endpoints live under the module base path `/dbflow/deploy/` and are protected by the same OAuth privilege:
+All endpoints live under the module base path `/dbflow/deploy/`. Every endpoint checks the client token (see [Client token](#client-token)); with OAuth (`install.sql`) all of them are also protected by the same OAuth privilege:
 
 | Method | Path | Purpose | Response |
 |--------|------|---------|----------|
@@ -111,7 +111,9 @@ To switch an OAuth install to token only, run `disable_oauth_protection.sql`: it
 
 The client token (`REST_CLIENT_TOKEN`) is the secret the install script prints; it is mandatory in both modes. Environment variables override `apply.env`. How the token is created, kept and rotated: see [Client token](#client-token).
 
-**Header names.** The client token goes in `x-dbflow-token`. Parameters go in the hyphen form of their header (see [Request headers](#request-headers)). `enable-warnings` (`compileschema`) carries only a `dbms_warning` setting value without quotes, such as `ENABLE:ALL,DISABLE:(5050,6009)`, never a whole `alter session` statement. The value must be, as a whole, a comma-separated list of `(ENABLE|DISABLE|ERROR):(ALL|SEVERE|PERFORMANCE|INFORMATIONAL|<number>|(<number>,...))` entries (case ignored). Any other value, and a value of that form that `dbms_warning` refuses (such as an unknown warning number), gets HTTP 400 with a JSON message naming the expected format, and nothing is compiled. An empty or missing header leaves the warning setting as it is. The server applies the value with `dbms_warning` for this compile only and restores the session's previous setting afterwards, on errors too. The PL/SQL objects it compiles (the invalid ones, all of them with `compile-all`) get this warning setting and keep their other compiler settings, such as `PLSQL_CCFLAGS`.
+**Transport.** Clients send the credentials only over `https://`. `apply.sh` refuses a `REST_SQL_URL`, and with OAuth a `REST_OAUTH_TOKEN_URL`, that starts with `http://` (case ignored, `localhost` too) and stops before the first request, unless `REST_ALLOW_HTTP=TRUE`. It hands the `Authorization` and `x-dbflow-token` headers to `curl` on its standard input (`--config -`), never on its command line, so they do not show up in the process list. `test_endpoints.sh` does the same with the headers, but does not check the URL scheme.
+
+**Header names.** The client token goes in `x-dbflow-token`. Parameters go in the hyphen form of their header (see [Request headers](#request-headers)); `apply.sh` sends `file-name` (`compile`) and `target-app-id` (`impapp`). `enable-warnings` (`compileschema`) carries only a `dbms_warning` setting value without quotes, such as `ENABLE:ALL,DISABLE:(5050,6009)`, never a whole `alter session` statement. The value must be, as a whole, a comma-separated list of `(ENABLE|DISABLE|ERROR):(ALL|SEVERE|PERFORMANCE|INFORMATIONAL|<number>|(<number>,...))` entries (case ignored) without blanks inside; blanks before and after it are ignored. Any other value, and a value of that form that `dbms_warning` refuses (such as an unknown warning number), gets HTTP 400 with a JSON message naming the expected format, and nothing is compiled. An empty or missing header leaves the warning setting as it is. The server applies the value with `dbms_warning` for this compile only and restores the session's previous setting afterwards, on errors too. The PL/SQL objects it compiles (the invalid ones, all of them with `compile-all`) get this warning setting and keep their other compiler settings, such as `PLSQL_CCFLAGS`.
 
 **Import target.** `impapp` always imports into the module's own workspace and schema: the schema that owns `rest_compile` and the APEX workspace it belongs to. Clients do not send `target_workspace` / `target-workspace` or `target_schema` / `target-schema`; `apply.sh` sends neither. A request that still sends one is accepted when the value matches (case ignored), so older clients that send the right target keep working. A value that differs is answered with HTTP 400, `success:false` and a `message` naming the expected workspace or schema, and nothing is imported. Only when the schema belongs to several workspaces does `target-workspace` choose one of them; without it the request is answered with 400. `apply.sh` never sends it, so dbFlow imports no apps through a schema that belongs to several workspaces: install rest_compile into a schema that belongs to exactly one, rather than letting the server guess the workspace.
 
@@ -150,6 +152,58 @@ Every request must send the client token in the `x-dbflow-token` header, with OA
 - After a rotation, the first request in a pooled ORDS session may fail with ORA-04068 (existing state of packages has been discarded). The client does not retry on its own: run the deployment or call again once.
 - When `rest_compile_config` is missing or invalid (dropped, or an installation stopped before the token was created), every request is rejected. Run `exec rest_compile.rotate_client_token` to create a new token.
 - Clients read the token from `REST_CLIENT_TOKEN`: dbFlow (`apply.sh`, `test_endpoints.sh`) from `apply.env` or the environment, where an environment variable wins. Keep `apply.env` private (`chmod 600 apply.env`), or provide the token as an environment variable in CI. Other clients, such as dbFlux, send the same token in the same header.
+
+## Secure operation
+
+Whoever holds the credentials of an installation can run any SQL and PL/SQL in its schema over the network, with that schema's privileges. Run it like any other deployment access to production:
+
+**A dedicated deployment schema with minimal privileges.** rest_compile runs every statement with the privileges of the schema that owns it (definer's rights), and `impapp` imports only into that schema and its APEX workspace. Install it only into the application schema you deploy to, and give that schema only what the application needs: no DBA role, no `... ANY ...` system privileges, no grants on other schemas' objects it does not use. Use a schema that belongs to exactly one APEX workspace (see [Import target](#client-contract)). Do not install rest_compile into a schema that holds data or privileges for more than this application.
+
+**Prefer OAuth.** With `install.sql` every request needs an OAuth access token (client credentials flow; the token expires) and the client token, and ORDS rejects a request without a valid access token before rest_compile runs. With `install_no_oauth.sql` the client token is the only protection. Use token only mode only where an OAuth client cannot be used.
+
+**One OAuth client per pipeline.** The install script creates one OAuth client, `DBFLOW_REST_COMPILE_API_CLIENT`. Give every pipeline (and everyone who deploys by hand) a client of its own: the request log then names who called (`rcl_client`), and deleting one client cuts off one pipeline without touching the others. Create one in the target schema, with a name of your choice:
+
+```sql
+begin
+  oauth.create_client(
+    p_name            => 'DBFLOW_PIPELINE_PROD',
+    p_grant_type      => 'client_credentials',
+    p_description     => 'dbFlow pipeline prod',
+    p_support_email   => 'deploy@example.com',
+    p_privilege_names => 'DBFLOW_REST_COMPILE_API_PRIV');
+  oauth.grant_client_role(
+    p_client_name => 'DBFLOW_PIPELINE_PROD',
+    p_role_name   => 'DBFLOW_REST_COMPILE_API_ROLE');
+  commit;
+end;
+/
+select client_id, client_secret from user_ords_clients where name = 'DBFLOW_PIPELINE_PROD';
+```
+
+That pipeline's `REST_OAUTH_BASIC_B64` is `<client_id>:<client_secret>` in base64 on one line (`printf '%s' '<client_id>:<client_secret>' | base64 | tr -d '\n'`). Revoke it with `exec oauth.delete_client(p_name => 'DBFLOW_PIPELINE_PROD')` followed by `commit`. The client token is one per installation and shared by all clients; see [Client token](#client-token) to rotate it. `disable_oauth_protection.sql` deletes only `DBFLOW_REST_COMPILE_API_CLIENT`: delete the clients you created yourself.
+
+**Take the module offline when you are not deploying.** The endpoints answer only while the ORDS module `com.dbflow.deploy` is published. Where deployments are rare, unpublish it after a deployment and publish it again right before the next one, in the target schema:
+
+```sql
+begin
+  ords.publish_module(p_module_name => 'com.dbflow.deploy', p_status => 'NOT_PUBLISHED');  -- 'PUBLISHED' to take it online again
+  commit;
+end;
+/
+```
+
+`apply.sh` does not do this for you. When a target is no longer deployed through REST at all, delete the module (`exec ords.delete_module(p_module_name => 'com.dbflow.deploy')`, then `commit`) and run `disable_oauth_protection.sql` to delete the OAuth client, the privilege and the role. Re-running the install script brings it back, with the same client token and a new OAuth client (see [Versioning and upgrades](#versioning-and-upgrades) for what it resets).
+
+**Debug artefacts may contain secrets.** With `DBFLOW_DEBUG` set (`1`, `TRUE` or `YES`), `apply.sh` keeps a copy of everything it sends in `<LOG_PATH>/debug_<version>/`: the expanded SQL files with their defines substituted, the ZIP payloads and the APEX import files. They contain whatever the deployed scripts contain, such as passwords in a `create user` or values of defines. `DEBUG` (in `build.env` or the environment) traces every command with its values, the client token and the access token included. Use both only for troubleshooting, not in a pipeline whose output others can read, and delete the debug folder afterwards. Projects generated by dbFlow 4.0.0 or later list `<LOG_PATH>/debug_*` in `.gitignore` when `LOG_PATH` lies inside the project; for older projects add that line yourself.
+
+**`http://` only with `REST_ALLOW_HTTP`.** Over `http://` the client token and the OAuth credentials travel unencrypted, so `apply.sh` refuses `http://` URLs unless `REST_ALLOW_HTTP=TRUE` (see [Client contract](#client-contract), Transport). Set it only for a local test instance without TLS, never for a target reached over a network you do not control. Keep `apply.env` private (`setup.sh` writes it with mode 600; for an older file run `chmod 600 apply.env`), or provide the secrets as environment variables in CI.
+
+**What the log records.** `rest_compile_logs` gets one row for every request to an endpoint that changes the database (`compile`, `compileschema`, `impapp`, `rmstaticfile`), also when it is rejected: time, endpoint, file name, payload size and SHA-256, result, HTTP status, OAuth client name and remote address (see [Request log](#request-log)). It never stores the script content, the payload or any credential. Keep in mind:
+
+- the read-only endpoints (`GET compile` and the exports) are not logged;
+- `rcl_remote_ip` is the address ORDS sees: behind a reverse proxy or load balancer it is that of the proxy, so use the proxy's access log to find the caller;
+- in token only mode `rcl_client` is empty, so the log cannot tell callers apart;
+- the table lives in the deployment schema, so a deployment can change it too, and re-running the install script recreates it empty: copy rows you need to keep (e.g. for an audit) to a place outside the schema, and clean up old rows yourself.
 
 ## Testing the installation
 

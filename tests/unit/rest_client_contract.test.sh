@@ -148,6 +148,8 @@ CONN_MODE=REST
 REST_SQL_URL=http://stub/ords/app/dbflow/deploy
 REST_USES_OAUTH=${uses_oauth}
 REST_OAUTH_TOKEN_URL=http://stub/ords/app/oauth/token
+# the stub speaks http:// (#134)
+REST_ALLOW_HTTP=TRUE
 REST_OAUTH_BASIC_B64=YWJjOmRlZg==
 REST_CLIENT_TOKEN=secret
 REST_APP_SCHEMA=APP_DEV

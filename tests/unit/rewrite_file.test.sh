@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Unit tests for rewriting files in place (issue #98, follow-up to #93):
 # `rewrite_file <file> <sed-expr>` in lib.sh replaces the file only when sed
-# succeeds; on failure the file stays as it is, no <file>.tmp is left behind
+# succeeds and keeps its mode (#134); on failure the file stays as it is, no <file>.tmp is left behind
 # and it returns non-zero, so callers under errexit stop. setup.sh rejects
 # project, workspace and schema names (also the ./apex folder add_workspace
 # takes the schema from) that are not a letter followed by letters, digits
@@ -11,6 +11,8 @@
 #   bash tests/unit/rewrite_file.test.sh
 
 DBFLOW_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=../lib/common.sh
+source "${DBFLOW_DIR}/tests/lib/common.sh"
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT
 
@@ -75,6 +77,15 @@ assert_eq "combined: rewrite_file returns 0" "0" "$?"
 assert_eq "combined: both placeholders are replaced" "ws1 uses bar
 bar in ws1" "$(cat "${dir}/file.txt")"
 assert_no_tmp "combined: no file.txt.tmp is left behind" "${dir}"
+
+# the rewritten file keeps its mode: apply.env (mode 600, #134) gets its
+# passwords written back encoded with rewrite_file
+dir="$(make_dir "DB_APP_PWD=secret")"
+chmod 600 "${dir}/file.txt"
+(umask 022; in_lib "${dir}" 'rewrite_file file.txt "s/secret/encoded/"' >/dev/null)
+assert_eq "mode 600: rewrite_file keeps the file's mode" "600" \
+  "$(file_mode "${dir}/file.txt")"
+assert_eq "mode 600: the file holds the rewritten content" "DB_APP_PWD=encoded" "$(cat "${dir}/file.txt")"
 
 #########################################
 # rewrite_file: failure

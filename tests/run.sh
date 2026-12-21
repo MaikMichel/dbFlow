@@ -13,6 +13,9 @@
 # serves every case of a run. Exits 0 when no case failed and at least one
 # passed, 1 when one failed, 2 on a usage error, and 77 when every selected
 # case was skipped, so a run that tested nothing does not pass in CI.
+# A failed case, a stack that did not start and a run stopped by SIGINT or
+# SIGTERM (CI's step timeout, a cancel) each leave failure folders with the
+# compose logs, written before the stack is removed.
 #
 # Environment:
 #   IMAGE_PREFIX     image name prefix, default ghcr.io/maikmichel/dbflow-test-;
@@ -25,7 +28,6 @@
 
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CASES_DIR="${TESTS_DIR}/cases"
-DEFAULT_IMAGE_PREFIX="ghcr.io/maikmichel/dbflow-test-"
 
 # shellcheck source=lib/common.sh
 source "${TESTS_DIR}/lib/common.sh"
@@ -78,9 +80,24 @@ select_cases() {
 #########################################
 # Docker
 
+# always with the profile cdn, so down also removes the nginx of a token-only
+# case; up starts only the services it is given. The nginx image's tag comes
+# from tests/nginx/nginx.env, not versions.env (which belongs to the test
+# images), through the environment: docker-compose 1.x takes one --env-file.
 compose() {
+  NGINX_TAG="$(case_value "${TESTS_DIR}/nginx/nginx.env" NGINX_TAG)" \
   "${COMPOSE[@]}" --project-name "${HARNESS_PROJECT}" --env-file "${TESTS_DIR}/versions.env" \
-    --file "${TESTS_DIR}/compose.yml" "$@"
+    --file "${TESTS_DIR}/compose.yml" --profile cdn "$@"
+}
+
+# needs_cdn <case>... : 0 if one of the cases is a token-only REST case, which
+# talks to ORDS through the nginx of the profile cdn (tests/nginx, #67)
+needs_cdn() {
+  local name
+  for name in "$@"; do
+    [[ "$(case_value "${CASES_DIR}/${name}.env" REST_AUTH)" == "token" ]] && return 0
+  done
+  return 1
 }
 
 find_compose() {
@@ -102,8 +119,11 @@ service_running() {
   [[ -n "${container}" && "$(docker inspect -f '{{.State.Running}}' "${container}" 2>/dev/null)" == "true" ]]
 }
 
-# starts db, runner and ords unless they run already; waits for the DB.
+# start_stack <case>... : starts db, runner and ords unless they run already,
+# and nginx for a token-only case; waits for the DB.
 # The run owns (and stop_stack removes) the stack only when db was not running.
+# In a stack it does not own, it owns the nginx it started (STARTED_NGINX):
+# stop_stack removes that one and keeps the rest.
 start_stack() {
   local health="" svc missing=""
   for svc in db runner; do
@@ -141,6 +161,11 @@ start_stack() {
 
   # ORDS starts once the DB is open, so its pool comes up at the first try
   compose up -d ords || return 1
+  STARTED_NGINX=NO
+  if needs_cdn "$@" && ! service_running nginx; then
+    STARTED_NGINX=YES
+    compose up -d nginx || return 1
+  fi
 }
 
 stop_stack() {
@@ -150,8 +175,23 @@ stop_stack() {
     log "Removing the containers of ${HARNESS_PROJECT}"
     compose down --volumes --timeout 30 > /dev/null 2>&1
   else
+    if [[ "${STARTED_NGINX:-NO}" == "YES" ]]; then
+      log "Removing the nginx this run started"
+      compose rm -s -f nginx > /dev/null 2>&1
+    fi
     log "Leaving the containers of ${HARNESS_PROJECT} running, they ran before this run"
   fi
+}
+
+# failure_folder <case> [<note>] : writes the compose logs (and the note, as
+# run.txt) to <HARNESS_OUT>/<case> and prints the folder's contents. Called
+# before stop_stack removes the containers, so CI can upload the logs.
+failure_folder() {
+  local name=$1 note=${2:-}
+  mkdir -p "${HARNESS_OUT}/${name}"
+  [[ -z "${note}" ]] || echo "${note}" > "${HARNESS_OUT}/${name}/run.txt"
+  compose logs --no-color --timestamps > "${HARNESS_OUT}/${name}/compose.log" 2>&1
+  echo "failure folder: ${HARNESS_OUT}/${name} ($(ls -m "${HARNESS_OUT}/${name}"))"
 }
 
 # run_case <case> : runs its steps in the runner; on failure the runner has
@@ -165,12 +205,23 @@ run_case() {
   compose exec -T runner bash /dbflow/tests/lib/case.sh "${name}" < /dev/null
   rc=$?
   if [[ ${rc} -ne 0 && ${rc} -ne 77 ]]; then
-    mkdir -p "${HARNESS_OUT}/${name}"
-    compose logs --no-color --timestamps > "${HARNESS_OUT}/${name}/compose.log" 2>&1
-    echo "failure folder: ${HARNESS_OUT}/${name} ($(ls -m "${HARNESS_OUT}/${name}"))"
+    failure_folder "${name}"
     [[ ${rc} -eq 1 ]] || rc=1
   fi
   return "${rc}"
+}
+
+# stopped <signal> <exit code> : the run was stopped (in CI: the step's
+# timeout or a cancel) while starting the stack or running a case. The cases
+# in RUNNING get their failure folder before the EXIT trap removes the stack.
+stopped() {
+  local name
+  trap - INT TERM
+  echo "run.sh: stopped by SIG$1" >&2
+  for name in ${RUNNING:-}; do
+    failure_folder "${name}" "the run was stopped by SIG$1 (in CI: the step timeout or a cancel) while this case ran"
+  done
+  exit "$2"
 }
 
 main() {
@@ -202,15 +253,30 @@ main() {
   HOST_GID="$(id -g)"
   export IMAGE_PREFIX HARNESS_OUT HOST_UID HOST_GID
 
+  local name
   find_compose || return 1
   trap stop_stack EXIT
-  start_stack || return 1
+  trap 'stopped INT 130' INT
+  trap 'stopped TERM 143' TERM
+  RUNNING=${selection}
+  # shellcheck disable=SC2086 # selection is a list of case names
+  if ! start_stack ${selection}; then
+    # no case ran: each selected case gets a failure folder with the logs
+    for name in ${selection}; do
+      rm -rf "${HARNESS_OUT:?}/${name}"
+      failure_folder "${name}" "the stack did not start, the case did not run"
+    done
+    RUNNING=""
+    return 1
+  fi
 
-  local name rc results="" failed=0 passed=0
+  local rc results="" failed=0 passed=0
   for name in ${selection}; do
     log "Test case ${name}"
+    RUNNING=${name}
     run_case "${name}"
     rc=$?
+    RUNNING=""
     case ${rc} in
       0)  results="${results}PASS ${name}\n"; passed=1 ;;
       77) results="${results}SKIP ${name}\n" ;;

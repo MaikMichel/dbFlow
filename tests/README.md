@@ -21,6 +21,7 @@ bash tests/unit/harness_assert.test.sh
 bash tests/unit/harness_run.test.sh
 bash tests/unit/harness_fixture.test.sh
 bash tests/unit/harness_deploy_log.test.sh
+bash tests/unit/harness_single.test.sh
 bash tests/unit/flex_schemas.test.sh
 bash tests/unit/app_id_map_default.test.sh
 bash tests/unit/gentest.test.sh
@@ -28,6 +29,12 @@ bash tests/unit/rest_client_contract.test.sh
 bash tests/unit/rest_oauth_scripts.test.sh
 bash tests/unit/env_file_check.test.sh
 bash tests/unit/rest_url_wizard.test.sh
+bash tests/unit/rest_client_hardening.test.sh
+bash tests/unit/harness_rest.test.sh
+bash tests/unit/harness_cdn.test.sh
+bash tests/unit/harness_hosted.test.sh
+bash tests/unit/rest_driver_prompts.test.sh
+bash tests/unit/harness_ci.test.sh
 ```
 
 ## Docker test harness
@@ -55,14 +62,20 @@ alone takes about 2.5 GB. The DB needs about a minute to become healthy.
 
 | File | Purpose |
 |---|---|
-| `compose.yml` | services `db`, `ords`, `runner` from the pinned image set; the nginx service (profile `cdn`) comes with #67 |
-| `cases/<case>.env` | one file per test case, plain `KEY=value` lines: `PROJECT`, `PROJECT_MODE`, `CONN_MODE`, `SQLCLI` (REST: `REST_AUTH`, for #71), `DB_APP_USER`, `WORKSPACE`, `APP_ID` (the id of the fixture's app, which the renderer writes into the export; unique on the DB and outside 3000-8999, which APEX reserves; `APP_ID_MAP` is not used), `SMOKE`, `RELEASE`. The schema folders follow from `PROJECT_MODE` (`lib/fixture.sh`) |
+| `compose.yml` | services `db`, `ords`, `runner` from the pinned image set, and `nginx` (profile `cdn`, image pinned by `NGINX_TAG` in `nginx/nginx.env`), which `run.sh` starts only when a token-only case is selected |
+| `nginx/nginx.conf` | the cdn proxy: plain HTTP `proxy_pass` to ORDS with `underscores_in_headers off` and `ignore_invalid_headers on` (both nginx defaults, set explicitly), no TLS and no buffer or size tuning |
+| `cases/<case>.env` | one file per test case, plain `KEY=value` lines: `PROJECT`, `PROJECT_MODE`, `CONN_MODE`, `SQLCLI` (REST: `REST_AUTH`, `oauth` for OAuth mode or `token` for token-only mode), `DB_APP_USER`, `WORKSPACE`, `APP_ID` (the id of the fixture's app, which the renderer writes into the export; unique on the DB and outside 3000-8999, which APEX reserves; `APP_ID_MAP` is not used), `SMOKE`, `RELEASE`. The schema folders follow from `PROJECT_MODE` (`lib/fixture.sh`) |
 | `run.sh` | starts the containers, runs the selected cases one after the other, prints a summary |
 | `lib/case.sh` | the steps of one case, run in the runner |
-| `lib/common.sh` | `case_value` and `log`, shared by `run.sh` and `lib/case.sh` |
+| `lib/common.sh` | `case_value`, `log` and `file_mode`, shared by `run.sh`, `lib/case.sh` and the unit tests |
 | `lib/assert.sh` | the pass rule |
 | `lib/fixture.sh` | the fixture renderer: maps the tokens of a fixture version to the case's mode layout and makes it the project's `db/`, `apex/`, `rest/` (the fixture convention is in its header); `fixture_gentest` adds the path coverage of `gentest.sh` (below) |
-| `lib/deploy_log.sh` | checks on an apply log: the file that raised an error, and the facts of a `patch_log.expect` |
+| `lib/rest.sh` | the REST cases' helpers: the installer of the case's mode, the ORDS base URL of its mode (`rest_base_url`), the values it prints for `apply.env`, the requests, the HTTP status, `api_level` and utPLSQL summary checks, and the underscore canary (`rest_canary`) |
+| `lib/steps.sh` | steps 2-5, shared by `lib/case.sh` and the hosted run; the caller brings its own `run_checks` |
+| `lib/deploy_log.sh` | checks on an apply log: the file that raised an error, the error of a failed schema clearing, and the facts of a `patch_log.expect` |
+| `lib/single.sh` | the SINGLE x SQLNET cases' helper: whether `apply.sh` or `exec-sql.sh` stopped on a leftover proxy setup before any step |
+| `ci/matrix.sh`, `ci/nightly.sh`, `ci/verdict.sh`, `ci/images.sh` | the logic of `.github/workflows/harness.yml` (CI below) |
+| `manual/hosted-rest.sh`, `lib/hosted.sh` | the hosted run (below) and its helpers |
 | `fixtures/v1`, `fixtures/v2` | the fixture versions (GLOSSARY.md: Fixture), each with its `checks.sql`; v2 also with the `patch_log.expect` of the patch v1 -> v2 |
 
 **Path coverage (`gentest.sh`)**: before each fixture snapshot is committed,
@@ -95,7 +108,19 @@ Steps of every test case:
    their case files must expect it. The step checks `build.env`'s
    `WORKSPACE`, that `apply.env` has no `APP_ID_MAP` and that the install
    created the workspace. It REST-enables the app schema, as a project with
-   REST modules does in `db/_setup`
+   REST modules does in `db/_setup`.
+   **REST cases:** `setup.sh --install` is SQLNET only, so the schema and the
+   workspace come from the project's own `db/_setup` with `CONN_MODE=SQLNET`
+   and the connection given through the environment (ADR 0002). Then the
+   installer of the case's mode (`install.sql` for OAuth mode,
+   `install_no_oauth.sql` for token-only mode) runs non-interactively in the app
+   schema from the project's `db/_setup/rest_compile/` copy, and the client
+   token it prints (and in OAuth mode the OAuth client's `REST_OAUTH_BASIC_B64`)
+   goes into `apply.env`, with `REST_ALLOW_HTTP=TRUE` for the plain http of
+   `http://ords:8080/ords`. Steps 2-5 then deploy through REST. The OAuth case
+   talks to ORDS directly, the token-only case through the cdn proxy
+   (`http://nginx/ords`, `rest_ords_base` in `lib/case.sh`), which drops
+   request headers with an underscore as a CDN such as Akamai does
 2. fixture v1: `build.sh --init` and `apply.sh --init` on the empty schemas, without schema clearing
 3. fixture v2: `build.sh --patch` and `apply.sh --patch`; the patch's apply log must show
    the facts of `fixtures/v2/patch_log.expect`: `tables/t_item.sql` skipped,
@@ -105,17 +130,83 @@ Steps of every test case:
 5. `apply.sh --init` with `CLEAR_SCHEMA_ON_INIT=YES` must succeed
 6. only with `RELEASE=YES` (single-sqlnet-sqlplus): `release.sh --source develop --target master`
 
+The REST cases go on with the steps below. A step number means the same step in
+every case, so they start after `release.sh`'s 6:
+
+7. the negative checks: `GET compile` with a wrong client token, with the
+   right one plus more characters and without one, and `POST compile` with a
+   wrong one and without one, must each get HTTP 401; `impapp` with another
+   `target-workspace` or `target-schema` must get HTTP 400 with the rejection
+   of that target (`target_workspace ... is not allowed`, `target_schema ...
+   is not allowed`), so a 400 for another reason fails. In OAuth mode every
+   request carries a valid access token, so the 401 comes from rest_compile. A
+   first `GET compile` with the right credentials must get 200. Any other
+   status fails the step
+8. the utPLSQL suite `rest_compile_test`, installed in the app schema for
+   this step only (the installer never installs it) and dropped afterwards.
+   Its output goes to `steps/8-utplsql.out`, not into the step log, as the
+   suite's test names quote errors such as ORA-24344; the step passes when the
+   suite's summary has tests and none failed or errored
+9. an upgrade (GLOSSARY.md: Upgrade): the installer runs again over the
+   installation. It must print no new client token, and in OAuth mode the same
+   `REST_OAUTH_BASIC_B64`; with the credentials in `apply.env` (the old client
+   token, in OAuth mode a new access token of the old OAuth client) `GET
+   compile` must get 200 and report the `api_level` of the submodule's
+   `rest_compile.pks`
+10. schema clearing that fails (#68): the app schema gets `EXECUTE ON
+    DBMS_AQADM` (from SYSTEM) and creates an AQ queue table `HARNESS_QT`,
+    which is not part of the fixture. `apply.sh --init` with
+    `CLEAR_SCHEMA_ON_INIT=YES` **must fail**, and the first error after
+    `DROPPING ALL OBJECTS` in its output must be ORA-24005 from
+    `lib/drop_all.sql`. Then the queue table is dropped (`dbms_aqadm`, also
+    when the apply did not fail) and the grant revoked; the step fails if
+    anything of the queue table is left. The clearing has dropped part of the
+    schema by then; `rest_compile` stays. If clearing learns to handle queue
+    tables (#74), the trigger becomes a flashback archive without FLASHBACK
+    ARCHIVE ADMINISTER (ORA-20000)
+
+The token-only case adds:
+
+13. the underscore canary (#67): `POST compile` through the cdn proxy once
+    with only the legacy header `file_name: harness_canary.sql` and once with
+    only `file-name: harness_canary.sql`. Both must get HTTP 200 with
+    `success:true`; the first must echo `file_name` null (the proxy dropped the
+    header), the second the name. This proves steps 2-10 run behind a proxy
+    that really drops underscore headers: with a plain pass-through that keeps
+    them (`underscores_in_headers on`, or ORDS directly) the step fails. It
+    runs right after step 1 (which installs rest_compile), before steps 2-10,
+    and is never skipped, so a failing step 2-10 cannot hide it; when it
+    fails, steps 2-10 are skipped
+
+The SINGLE x SQLNET cases deploy as `<project>_depl`, while their schema
+folder is `<project>`: steps 1-5 deploy into a **label folder** (ADR 0007).
+They go on with the other two paths of ADR 0007:
+
+11. a leftover proxy setup: a user `<PROJECT>` (from SYSTEM, `no
+    authentication`) with `grant connect through <project>_depl`.
+    `apply.sh --init` with `CLEAR_SCHEMA_ON_INIT=YES` and `exec-sql.sh
+    <project> "create table HARNESS_PROXY_CANARY ..."` must each exit 2 with
+    the preflight's message for that user, and their output must show no step
+    (no file run, no schema clearing, no schema install). The objects of
+    `DB_APP_USER` (count and newest DDL) must be unchanged and the canary
+    table must not exist (it is dropped if it does). The user is dropped
+    afterwards, also one an earlier run left behind
+12. a schema password is ignored: with `DBFLOW_<project>_PWD=wrong`
+    exported, `apply.sh --init` with `CLEAR_SCHEMA_ON_INIT=YES` must succeed
+    and `checks.sql` of v2 pass, and `exec-sql.sh <project>` must connect as
+    `<PROJECT>_DEPL`
+
 `apply.sh` runs in a separate instance folder, as in a real setup. A step
-passes when it exits 0 (step 4: non-zero with ORA-00955), when neither its
+passes when it exits 0 (step 4: non-zero with ORA-00955, step 10: non-zero
+with ORA-24005 from schema clearing), when neither its
 output nor a `*.log` written during the step matches
 `ORA-[0-9]|PLS-[0-9]|SP2-[0-9]` (no allowlist, not even for ORA-24344; step 4
-is checked only against what it expects), and when the fixture version's
+and step 10 are checked only against what they expect), and when the fixture version's
 `checks.sql` passes after the deployment. `checks.sql` runs as the app schema,
 connected the way dbFlow connects (ADR 0007: SINGLE as `DB_APP_USER`, MULTI and
 FLEX with `DB_APP_USER` as proxy), so it needs no special privileges; it sees the
 data and logic parts through the fixture's grants to the app schema. After a failed step the later steps
-of the case do not run and are reported as `SKIP`. The REST cases are listed but
-skipped (`SKIP`) until the REST install and steps come with #71. A run whose
+of the case do not run and are reported as `SKIP`, except the canary (step 13). A run whose
 selected cases were all skipped exits 77, not 0, so it does not pass in CI; a
 run with a skipped and a passed case (such as `--smoke`) exits 0.
 
@@ -126,16 +217,141 @@ apply logs in `_log/`), the output of every step in `steps/`, and
 also on an `exit` or an unbound variable in a step; if `case.sh` ends before
 it sets up the case's folder, the folder holds `case-exit.txt` and
 `compose.log`. `run.sh` prints what the folder holds and exits 1.
+When the stack does not start (an image that can't be pulled, a DB that does
+not become healthy), each selected case gets a folder with `compose.log` and
+`run.txt` saying so. A run stopped by SIGINT or SIGTERM (Ctrl-C, CI's step
+timeout or a cancel) writes the same for the case it was running. The logs
+are taken before the containers are removed.
 
 Environment: `IMAGE_PREFIX`, `HARNESS_OUT`, `HARNESS_PROJECT` (compose
 project name, default `dbflow-harness`), `HARNESS_KEEP=YES` (leave the
 containers running; the next run reuses them, and a case whose schemas exist
-already is installed with `setup.sh --install --force`), `DB_TIMEOUT`.
+already is installed with `setup.sh --install --force`; a REST case first ends the app schema's sessions, which ORDS keeps pooled), `DB_TIMEOUT`.
+A run removes the containers only when it started the DB; it leaves a stack
+that ran before it running, except for an nginx it started there itself for a
+token-only case, which it removes again.
 
 The passwords the harness uses (`DB_SYS_PWD` from `versions.env`, and the
 `DB_APP_USER` password in `lib/case.sh`) are fixed test values, **not
 secret**; see [Passwords](#passwords) and the [Licence notice](#licence-notice)
 below, which covers the harness too.
+
+## CI: `harness.yml`
+
+`.github/workflows/harness.yml` runs the Docker harness on GitHub, one job per
+test case:
+
+| Trigger | Cases |
+|---|---|
+| push to `develop` | the **smoke run** (`SMOKE=YES`) |
+| pull request into `master` | the **full matrix** (the release gate) |
+| nightly, 03:00 UTC | the full matrix on `develop`, skipped when `develop` has not moved since the last green nightly |
+| `workflow_dispatch` | input `cases`: `smoke` (default), `all` or `<case>,<case>,...`, the values of `run.sh` |
+
+- A setup job picks the cases (`tests/ci/matrix.sh <event> [<cases>]`, which
+  asks `run.sh --list`, so CI and a local run select the same cases) and
+  builds the matrix from them; an unknown case or an empty selection fails it.
+- Setup then waits until the pinned images are published
+  (`tests/ci/images.sh wait`): a push to `develop` that bumps
+  `TEST_IMAGES_TAG` starts `harness.yml` and `test-images.yml` at once, and
+  the new tag only exists once `test-images.yml` has published it (ADR 0006).
+  It asks the registry once a minute, at most 150 times; a tag still missing
+  then fails setup with an error naming it.
+- Each case job frees disk (dotnet, Android, GHC, ...), pulls the pinned
+  images (`tests/ci/images.sh pull`: `TEST_IMAGES_TAG` of `versions.env`,
+  `NGINX_TAG` of `nginx/nginx.env`) and runs `tests/run.sh <case>`, whose
+  step times out after 30 minutes. A case whose steps were all skipped fails
+  its job (exit 77). On failure, a timeout included, it uploads the case's
+  failure folder (above) as the artifact `harness-failure-<case>`, kept for
+  7 days. The timeout is on the step, not the job: a timed-out job counts as
+  cancelled and would skip the upload.
+- CI uses the upstream images (`ghcr.io/maikmichel/dbflow-test-*`,
+  `DEFAULT_IMAGE_PREFIX` in `lib/common.sh`, as `run.sh`), also in a fork,
+  which publishes no images of its own.
+- The aggregate job **`harness`** depends on the setup and every case job and
+  is red when setup failed or any case job failed, was cancelled or was
+  skipped although the run was to test (`tests/ci/verdict.sh`). It runs
+  always, also for a failed setup or a cancelled run, because a skipped
+  required check would count as passing. It is the only
+  check to be required on `master`; the branch protection is set up with the
+  release mechanics.
+- A newer push or PR commit cancels the run it replaces; a nightly or a run
+  started by hand is never cancelled.
+- **Nightly:** a scheduled run starts on the default branch, so it only runs
+  once `harness.yml` is on `master`; it checks out `develop`. Its run on
+  `master` does not tell which `develop` commit it tested, so a green nightly
+  uploads a marker artifact `harness-nightly-<develop SHA>` (kept 90 days, an
+  expired one still counts). The next nightly (`tests/ci/nightly.sh`) takes the
+  newest marker of the last 10 green scheduled runs and skips when it names
+  `develop`'s current commit; with no marker, or when GitHub can't be asked,
+  it runs. A skipped nightly is green and carries the marker forward.
+  Failures are reported through GitHub's usual e-mail.
+- No secrets: the images are public, and the `GITHUB_TOKEN` needs only
+  `contents: read`, and in the setup job `actions: read` (for the nightly's
+  lookup).
+
+The helpers in `tests/ci/` are plain bash (3.2 too) and unit-tested by
+`tests/unit/harness_ci.test.sh` (with a stubbed `gh`).
+
+## Hosted run
+
+`tests/manual/hosted-rest.sh` (GLOSSARY.md: **Hosted run**) runs the REST
+test steps against a token-only rest_compile installation that dbFlow does
+not control, such as oracleapex.com, with nothing but the privileges of its
+workspace schema. It is a manual release step, never part of the full matrix.
+
+```bash
+cp tests/manual/hosted.env.example tests/manual/oracleapex.env   # fill it in
+tests/manual/hosted-rest.sh --i-own-this-workspace tests/manual/oracleapex.env
+```
+
+The case file (keys in `tests/manual/hosted.env.example`) names
+`REST_SQL_URL`, the client token (or `REST_CLIENT_TOKEN` from the
+environment), `WORKSPACE`, `SCHEMA` and an `APP_ID` that is free on that
+instance; optional are `PROJECT`, `REST_ALLOW_HTTP` and `REST_PROXY`. It holds a
+secret: `tests/manual/*.env` is ignored by git, and it never goes into
+`tests/cases/`. The run reads it without sourcing it, so no shell code in it
+runs: comments and `KEY=value` lines (`export`, quotes and a trailing
+comment allowed, ADR 0008) with plain values, no `$` and no command
+substitution; any other line stops the run with exit 2. **The run clears the schema**, so without
+`--i-own-this-workspace` it exits 2 before any request.
+
+In this order:
+
+1. `scripts/setup/rest_compile/test_endpoints.sh`
+2. the underscore canary (as in step 13 above)
+3. a user-agent probe: the canary's `file-name` request (`POST compile`,
+   `rest_canary_request`) with an honest `User-Agent: dbFlow/<version>` and
+   with the browser headers `apply.sh` sends (`rest_curl` in `lib.sh`),
+   reporting for each whether it passed the WAF (HTTP 200)
+4. steps 1-5 of SINGLE x REST x token-only on fixture v1/v2. Step 1 only
+   generates the project (rest_compile, the schema and the workspace exist);
+   step 2 clears the schema first (`CLEAR_SCHEMA_ON_INIT=YES`), as it holds
+   rest_compile and maybe an earlier run. After each deployment that must
+   succeed, the fixture version's `checks.sql` runs through REST (`POST
+   compile`, its `&1`-`&5` filled in and its `exit` left out,
+   `hosted_checks_script`) and must answer `success:true`
+5. a summary to paste into the release checklist: the commit SHA of the dbFlow
+   checkout (marked when it has uncommitted changes), the instance host, the
+   APEX version (asked with a block that raises it, so the request log shows
+   one failed compile), the date and the dbFlow version, then PASS/FAIL per
+   check. Only `test_endpoints.sh` and steps 1-5 with `checks.sql` decide
+   the result; the canary and the user-agent probe are reported as
+   informational, not judged (#76)
+
+It needs nothing beyond the schema's own privileges, so it skips steps 7-13
+of the Docker harness (the AQ step and the ADR 0007 checks need SYSTEM, the
+utPLSQL suite and the upgrade need the DB side). It needs bash (3.2 too), git,
+curl, jq and unzip. Its folder (`HOSTED_WORK`, default a new temporary
+folder) keeps the project, the instance, the step logs, the answers and
+`summary.md`. `HOSTED_WORK` must not exist yet or be empty, and must be
+outside any git repository (exit 2 otherwise): the run never deletes a
+folder. On exit the run removes the client token from the `apply.env` files
+it wrote and names any file of its folder that still holds it. Every request
+of the run's own (canary, probe, APEX version, `checks.sql`) honours the
+case file's `REST_ALLOW_HTTP` (an `http://` URL is refused without it) and
+`REST_PROXY`, as `apply.sh` does. The run exits 0 when every judged check
+passed, 1 otherwise.
 
 ## Test images
 
@@ -151,7 +367,10 @@ The Docker test harness runs on a pre-built, paired set of images on GHCR
 The three are only used as a set, under the one tag `TEST_IMAGES_TAG`.
 
 - **`tests/versions.env`** pins every version, the shared tag and the test
-  passwords. Nothing else hard-codes a version.
+  passwords. Nothing else hard-codes a version. The nginx of the harness's
+  cdn proxy is no part of the images, so its tag (`NGINX_TAG`) is pinned in
+  `tests/nginx/nginx.env`, which `run.sh` hands to `compose.yml`: any change
+  of `versions.env` starts `test-images.yml`, which republishes the images.
 - **`tests/images/build.sh [all|db|ords|runner]`** builds the images locally
   from `versions.env` (`DRY_RUN=1` prints the commands only); `--push` pushes
   them.

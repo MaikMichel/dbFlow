@@ -135,7 +135,14 @@ for file in "${CASES_DIR}"/*.env; do
   if [[ ${mode} != "FLEX" ]]; then
     assert_eq "${name}: ${mode} has the workspace <PROJECT>" "${project}" "$(value "${name}" WORKSPACE)"
   fi
-  expected_name="$(echo "${mode}" | tr '[:upper:]' '[:lower:]')-$(echo "${conn}" | tr '[:upper:]' '[:lower:]')"
+  # SINGLE x SQLNET: a label folder (docs/adr/0007, #68), DB_APP_USER is not
+  # the project; SINGLE x REST: the app schema is the project
+  if [[ ${mode} == "SINGLE" && ${conn} == "SQLNET" ]]; then
+    assert_eq "${name}: SINGLE x SQLNET deploys as <PROJECT>_depl (label folder)" "${project}_depl" "$(value "${name}" DB_APP_USER)"
+  elif [[ ${mode} == "SINGLE" ]]; then
+    assert_eq "${name}: SINGLE x REST deploys as <PROJECT>" "${project}" "$(value "${name}" DB_APP_USER)"
+  fi
+  expected_name="$(echo "${mode}"| tr '[:upper:]' '[:lower:]')-$(echo "${conn}" | tr '[:upper:]' '[:lower:]')"
   if [[ ${conn} == "REST" ]]; then
     expected_name+="-$(value "${name}" REST_AUTH)"
   else
@@ -164,7 +171,9 @@ trap 'rm -rf "${STUB_ROOT}"' EXIT
 # a fake compose: containers in $STUB_STATE/existing, running ones in
 # $STUB_STATE/running, every call logged to $STUB_STATE/calls. COMPOSE_FLAVOUR
 # v1 rejects `ps --status` like docker-compose 1.x does. `exec` (a test case)
-# exits with $STUB_CASE_RC, default 0 (pass).
+# exits with $STUB_CASE_RC, default 0 (pass); with STUB_CASE_SIGNAL it first
+# sends that signal to run.sh, as a CI timeout or cancel does. `up` of a
+# service in $STUB_UP_FAIL fails. `logs` prints "stub compose logs".
 mkdir -p "${STUB_ROOT}/bin"
 cat > "${STUB_ROOT}/bin/fake-compose" <<'STUB'
 #!/usr/bin/env bash
@@ -172,7 +181,7 @@ state="${STUB_STATE}"
 echo "compose $*" >> "${state}/calls"
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --project-name|--env-file|--file) shift 2 ;;
+    --project-name|--env-file|--file|--profile) shift 2 ;;
     *) break ;;
   esac
 done
@@ -192,12 +201,24 @@ case "${cmd}" in
   up)
     for svc in "$@"; do
       [[ "${svc}" == -* ]] && continue
+      [[ " ${STUB_UP_FAIL:-} " == *" ${svc} "* ]] && { echo "up: ${svc} failed" >&2; exit 1; }
       grep -qx "${svc}" "${state}/existing" || echo "${svc}" >> "${state}/existing"
       grep -qx "${svc}" "${state}/running" || echo "${svc}" >> "${state}/running"
     done
     ;;
   down) : > "${state}/running"; : > "${state}/existing" ;;
-  exec) exit "${STUB_CASE_RC:-0}" ;;
+  rm)
+    for svc in "$@"; do
+      [[ "${svc}" == -* ]] && continue
+      grep -vx "${svc}" "${state}/running" > "${state}/tmp"; mv "${state}/tmp" "${state}/running"
+      grep -vx "${svc}" "${state}/existing" > "${state}/tmp"; mv "${state}/tmp" "${state}/existing"
+    done
+    ;;
+  exec)
+    [[ -n "${STUB_CASE_SIGNAL:-}" ]] && kill -s "${STUB_CASE_SIGNAL}" "${PPID}"
+    exit "${STUB_CASE_RC:-0}"
+    ;;
+  logs) echo "stub compose logs" ;;
 esac
 exit 0
 STUB
@@ -241,7 +262,8 @@ stub_run() {
     HARNESS_OUT="${STUB_ROOT}/out" HARNESS_KEEP= DB_TIMEOUT=5 "$@" \
     bash "${RUN}" "${STUB_SELECTION:-single-sqlnet-sql}" > "${STUB_ROOT}/run.log" 2>&1
   rc=$?
-  calls="$(sed 's/ --project-name [^ ]* --env-file [^ ]* --file [^ ]*//' "${STUB_STATE}/calls")"
+  raw_calls="$(cat "${STUB_STATE}/calls")"
+  calls="$(sed 's/ --project-name [^ ]* --env-file [^ ]* --file [^ ]*\( --profile [^ ]*\)*//' "${STUB_STATE}/calls")"
 }
 
 # assert_call <name> <yes|no> <pattern> : whether a compose call matches
@@ -273,6 +295,38 @@ for flavour in v1 v2; do
 done
 
 #########################################
+# the nginx of the compose profile cdn (#67): only for a token-only REST case
+#########################################
+
+for flavour in v1 v2; do
+  STUB_SELECTION=single-rest-token
+  stub_run "${flavour}" "" ""
+  assert_eq "${flavour}: a token-only case passes" "0" "${rc}"
+  assert_eq "${flavour}: a token-only case starts nginx, after ords" "ords nginx" \
+    "$(grep -E '^compose up -d (ords|nginx)$' <<< "${calls}" | sed 's/.* //' | tr '\n' ' ' | sed 's/ $//')"
+  STUB_SELECTION=single-rest-oauth,single-sqlnet-sql
+  stub_run "${flavour}" "" ""
+  assert_call "${flavour}: without a token-only case nginx is not started" no '^compose up -d .*nginx'
+  STUB_SELECTION=single-sqlnet-sql,single-rest-token
+  stub_run "${flavour}" "db runner ords nginx" "db runner ords"
+  assert_call "${flavour}: a token-only case anywhere in the selection starts a stopped nginx" yes '^compose up -d nginx'
+  assert_call "${flavour}: nginx started in a stack that ran before the run is removed again" yes '^compose rm -s -f nginx$'
+  assert_call "${flavour}: the rest of that stack is kept" no '^compose (down|rm)( .*)? (db|runner|ords)( |$)'
+  stub_run "${flavour}" "db runner ords nginx" "db runner ords nginx"
+  assert_call "${flavour}: a running nginx is not started again" no '^compose up -d .*nginx'
+  assert_call "${flavour}: and, as it ran before the run, kept" no '^compose (down|rm)'
+  stub_run "${flavour}" "db runner ords" "db runner ords" HARNESS_KEEP=YES
+  assert_call "${flavour}: HARNESS_KEEP=YES keeps the nginx the run started" no '^compose (down|rm)'
+  STUB_SELECTION=single-rest-token
+  stub_run "${flavour}" "" ""
+  assert_call "${flavour}: in a stack the run owns, down removes nginx with the rest" yes '^compose down --volumes'
+  assert_call "${flavour}: with no rm of its own" no '^compose rm'
+  unset STUB_SELECTION
+  assert_eq "${flavour}: every compose call has the profile cdn, so down removes nginx too" "" \
+    "$(grep -v -- ' --profile cdn ' <<< "${raw_calls}")"
+done
+
+#########################################
 # the exit code of a run: a run that tested nothing does not pass
 #########################################
 
@@ -290,6 +344,45 @@ assert_eq "a failed case: the run exits 1" "1" "${rc}"
 
 stub_run v2 "" ""
 assert_eq "a passed case: the run exits 0" "0" "${rc}"
+
+#########################################
+# a stack that does not come up still leaves a failure folder (CI uploads it)
+#########################################
+
+for flavour in v1 v2; do
+  STUB_SELECTION=single-sqlnet-sql,single-sqlnet-sqlplus
+  rm -rf "${STUB_ROOT}/out"
+  stub_run "${flavour}" "" "" STUB_UP_FAIL=db
+  assert_eq "${flavour}: the stack fails to start: the run exits 1" "1" "${rc}"
+  for name in single-sqlnet-sql single-sqlnet-sqlplus; do
+    assert_eq "${flavour}: the stack fails to start: ${name} gets compose.log" "stub compose logs" \
+      "$(cat "${STUB_ROOT}/out/${name}/compose.log" 2>/dev/null)"
+  done
+  assert_eq "${flavour}: the compose logs are taken (once per case) before the stack is removed" "logs logs down" \
+    "$(grep -Eo '^compose (logs|down)' <<< "${calls}" | sed 's/compose //' | tr '\n' ' ' | sed 's/ $//')"
+  unset STUB_SELECTION
+done
+
+#########################################
+# a run stopped by a signal (CI step timeout, cancel) still leaves the
+# failure folder of the case it was running
+#########################################
+
+for signal in TERM INT; do
+  STUB_SELECTION=single-sqlnet-sql,single-sqlnet-sqlplus
+  rm -rf "${STUB_ROOT}/out"
+  stub_run v2 "" "" STUB_CASE_SIGNAL="${signal}" STUB_CASE_RC=130
+  assert_ne "SIG${signal}: the run does not pass" "0" "${rc}"
+  assert_eq "SIG${signal}: the running case gets compose.log" "stub compose logs" \
+    "$(cat "${STUB_ROOT}/out/single-sqlnet-sql/compose.log" 2>/dev/null)"
+  grep -q "SIG${signal}" "${STUB_ROOT}/out/single-sqlnet-sql/run.txt" 2>/dev/null \
+    && pass "SIG${signal}: run.txt says the run was stopped" \
+    || fail "SIG${signal}: run.txt says the run was stopped" "$(cat "${STUB_ROOT}/out/single-sqlnet-sql/run.txt" 2>&1)"
+  assert_eq "SIG${signal}: the next case does not start" "1" "$(grep -c '^compose exec' <<< "${calls}")"
+  assert_eq "SIG${signal}: logs before the stack is removed" "logs down" \
+    "$(grep -Eo '^compose (logs|down)' <<< "${calls}" | sed 's/compose //' | tr '\n' ' ' | sed 's/ $//')"
+  unset STUB_SELECTION
+done
 
 #########################################
 echo

@@ -807,8 +807,10 @@ function wizard() {
       wiz_rest_oauth_token_url=""
     fi
 
-    local local_rest_oauth_basic_b64=${REST_OAUTH_BASIC_B64-""}
-    read -r -p "$(printf "Enter REST OAuth Basic B64 value [${BGRAY}${local_rest_oauth_basic_b64}${NC}]: ")" wiz_rest_oauth_basic_b64
+    # a secret: the question never shows the stored value (#134)
+    local local_rest_oauth_basic_b64=${REST_OAUTH_BASIC_B64-""} local_rest_oauth_basic_b64_hint=""
+    [[ -n ${local_rest_oauth_basic_b64} ]] && local_rest_oauth_basic_b64_hint="leave blank to keep the stored value"
+    read -r -p "$(printf "Enter REST OAuth Basic B64 value [${BGRAY}${local_rest_oauth_basic_b64_hint}${NC}]: ")" wiz_rest_oauth_basic_b64
     wiz_rest_oauth_basic_b64=${wiz_rest_oauth_basic_b64:-"${local_rest_oauth_basic_b64}"}
 
     local local_rest_uses_oauth=${REST_USES_OAUTH:-"TRUE"}
@@ -1073,6 +1075,10 @@ function write_apply() {
   app_pwd_line=$(write_password DB_APP_PWD DB_APP_USER "${wiz_db_app_user:-}" "${wiz_db_app_pwd:-}")
   admin_pwd_line=$(write_password DB_ADMIN_PWD DB_ADMIN_USER "${wiz_db_admin_user:-}" "${wiz_db_admin_pwd:-}")
 
+  # apply.env holds secrets: only the owner may read it (mode 600), also
+  # when it already exists with another mode
+  ( umask 077; touch apply.env ) && chmod 600 apply.env
+
   # apply.env
   {
     echo "# Connection Mode"
@@ -1312,6 +1318,14 @@ function generate() {
   [[ -f .gitignore ]] || touch .gitignore
   write_line_if_not_exists "# dbFlow target infos" .gitignore
   write_line_if_not_exists "apply.env" .gitignore
+
+  # debug artefacts (DBFLOW_DEBUG) may hold secrets; .gitignore takes the
+  # log path relative to the project, without a leading ./
+  local ignored_logpath="${wiz_logpath}"
+  while [[ ${ignored_logpath} == "./"* ]]; do ignored_logpath="${ignored_logpath#./}"; done
+  if [[ ${ignored_logpath} != "/"* ]] && [[ ${ignored_logpath} != ".."* ]]; then
+    write_line_if_not_exists "${ignored_logpath%/}/debug_*" .gitignore
+  fi
 
   echo "" >> .gitignore
   write_line_if_not_exists "# static files" .gitignore

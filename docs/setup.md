@@ -91,7 +91,7 @@ git clone --recursive https://path-to-your-db-flow-project-where-dbFlow-is-alrea
 
 ## Setting up a project
 
-To configure a **dbFlow** project, set it up initially with the command `.dbFlow/setup.sh --generate <project_name>`. After that some informations about the project are expected. All entries are stored in the two files `build.env` and `apply.env`. `build.env` contains information about the project itself and `apply.env` contains information about the database connection and environment. The filename `apply.env` is stored in the file `.gitignore` and should not be versioned. Since this file contains environment related information, it is also exactly the one that changes per instance / environment. All settings in this file can be entered also from "outside", in order to fill these for example from a CI/CD Tool. A variable in the environment always wins over the same variable in `apply.env`, even when it is empty (see [Environment overrides apply.env](deployment.md#environment-overrides-applyenv)).
+To configure a **dbFlow** project, set it up initially with the command `.dbFlow/setup.sh --generate <project_name>`. After that some informations about the project are expected. All entries are stored in the two files `build.env` and `apply.env`. `build.env` contains information about the project itself and `apply.env` contains information about the database connection and environment. The filename `apply.env` is stored in the file `.gitignore` and should not be versioned. Since this file contains environment related information, it is also exactly the one that changes per instance / environment. `setup.sh` writes `apply.env` with mode 600 (only you can read it), also when it rewrites an existing one, and `apply.sh` keeps that mode when it writes a password back encoded. The generated `.gitignore` also lists `<LOG_PATH>/debug_*` (`_logs/debug_*` by default): the debug artefacts `apply.sh` writes with `DBFLOW_DEBUG` may hold secrets. All settings in this file can be entered also from "outside", in order to fill these for example from a CI/CD Tool. A variable in the environment always wins over the same variable in `apply.env`, even when it is empty (see [Environment overrides apply.env](deployment.md#environment-overrides-applyenv)).
 
 ### Env files hold only assignments
 
@@ -269,6 +269,20 @@ $ .dbFlow/setup.sh --refresh-rest-setup
 ```
 
 It rewrites `db/_setup/rest_compile/` from the submodule for the mode in `REST_USES_OAUTH` (from `apply.env`, or the environment, which wins) and removes the other mode's script. Commit the refreshed files and run the script again on each target to upgrade rest_compile. `apply.sh` warns, naming this command, when the copy is out of date (its `c_version` differs from the submodule's) or is the other mode's script; it never changes the copy itself. A target whose rest_compile reports an `api_level` below 4 stops every REST deployment, see [REST mode: API level check](deployment.md#rest-mode-api-level-check).
+
+### REST mode: https only
+
+`apply.sh` refuses `http://` REST URLs: when `REST_SQL_URL`, or with OAuth `REST_OAUTH_TOKEN_URL`, starts with `http://` (case ignored), it stops before the first request with an error naming `REST_ALLOW_HTTP`, because the client token and the OAuth credentials would go over the network unencrypted. There is no exception for `localhost`. For a local test instance without TLS, allow it explicitly:
+
+| Variable | Values | Default |
+|----------|--------|---------|
+| `REST_ALLOW_HTTP` | `TRUE` allows `http://` REST URLs (case ignored), anything else refuses them | `FALSE` |
+
+Set it in `apply.env` (the wizard does not ask for it, and `setup.sh --apply` keeps it as one of your own variables) or in the environment, which wins ([ADR 0002](adr/0002-environment-overrides-apply-env.md)). The client token and the `Authorization` headers reach `curl` on its standard input (`--config -`), never on its command line, so they do not show up in the process list.
+
+### REST mode: secure operation
+
+Whoever holds the REST credentials of a target can run any SQL in its schema. Before using REST mode for a shared or production target, read "Secure operation" in rest_compile's readme ([on GitHub](https://github.com/MaikMichel/dbFlow/blob/master/scripts/setup/rest_compile/readme.md#secure-operation), or `db/_setup/rest_compile/readme.md` in your project). It covers a dedicated deployment schema with minimal privileges, why OAuth is preferred, one OAuth client per pipeline, taking the module offline when you are not deploying, debug artefacts that may contain secrets, `http://` only with `REST_ALLOW_HTTP`, and what the request log records.
 
 ### Install Project
 
