@@ -829,16 +829,22 @@ function rest_curl() {
 
   # Secret headers (Authorization, x-dbflow-token) go to curl as a config on
   # stdin (--config -), never as arguments: the process list shows arguments.
-  local -a args=() config=()
+  # A line break would end the config line and start another directive, so a
+  # secret header holding one is refused.
+  local -a args=() secret_headers=()
   local header lower
   while [[ $# -gt 0 ]]; do
     if [[ "$1" == "--header" || "$1" == "-H" ]] && [[ $# -gt 1 ]]; then
       header="$2"
-      lower=$(printf '%s' "${header}" | tr '[:upper:]' '[:lower:]')
+      lower=$(toLowerCase "${header}")
       if [[ "${lower}" == authorization:* ]] || [[ "${lower}" == x-dbflow-token:* ]]; then
+        if [[ "${header}" == *$'\n'* ]] || [[ "${header}" == *$'\r'* ]]; then
+          echo_error "The ${header%%:*} header holds a line break: check REST_CLIENT_TOKEN, REST_OAUTH_BASIC_B64 and the access token"
+          return 1
+        fi
         header="${header//\\/\\\\}"
         header="${header//\"/\\\"}"
-        config+=( "header = \"${header}\"" )
+        secret_headers+=( "header = \"${header}\"" )
       else
         args+=( "$1" "$2" )
       fi
@@ -849,8 +855,8 @@ function rest_curl() {
     fi
   done
 
-  if [[ ${#config[@]} -gt 0 ]]; then
-    printf '%s\n' "${config[@]}" | curl --config - ${proxy_args[@]+"${proxy_args[@]}"} "${browser_args[@]}" ${args[@]+"${args[@]}"}
+  if [[ ${#secret_headers[@]} -gt 0 ]]; then
+    printf '%s\n' "${secret_headers[@]}" | curl --config - ${proxy_args[@]+"${proxy_args[@]}"} "${browser_args[@]}" ${args[@]+"${args[@]}"}
   else
     curl ${proxy_args[@]+"${proxy_args[@]}"} "${browser_args[@]}" ${args[@]+"${args[@]}"}
   fi
@@ -864,14 +870,14 @@ function rest_curl() {
 function check_rest_urls_allowed() {
   local name url refused=0
   local -a names=( REST_SQL_URL )
-  if [[ "$(echo "${REST_ALLOW_HTTP:-FALSE}" | tr '[:lower:]' '[:upper:]')" == "TRUE" ]]; then
+  if [[ "$(toUpperCase "${REST_ALLOW_HTTP:-FALSE}")" == "TRUE" ]]; then
     return 0
   fi
   rest_uses_oauth && names+=( REST_OAUTH_TOKEN_URL )
 
   for name in "${names[@]}"; do
     url="${!name:-}"
-    if [[ "$(echo "${url}" | tr '[:upper:]' '[:lower:]')" == http://* ]]; then
+    if [[ "$(toLowerCase "${url}")" == http://* ]]; then
       echo_error "${name} uses http://, which sends the credentials unencrypted: use https://, or set REST_ALLOW_HTTP=TRUE (apply.env or environment) to allow http://"
       refused=1
     fi

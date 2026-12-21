@@ -11,6 +11,8 @@
 #   bash tests/unit/rewrite_file.test.sh
 
 DBFLOW_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=../lib/common.sh
+source "${DBFLOW_DIR}/tests/lib/common.sh"
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT
 
@@ -82,7 +84,7 @@ dir="$(make_dir "DB_APP_PWD=secret")"
 chmod 600 "${dir}/file.txt"
 (umask 022; in_lib "${dir}" 'rewrite_file file.txt "s/secret/encoded/"' >/dev/null)
 assert_eq "mode 600: rewrite_file keeps the file's mode" "600" \
-  "$(stat -f '%Lp' "${dir}/file.txt" 2>/dev/null || stat -c '%a' "${dir}/file.txt")"
+  "$(file_mode "${dir}/file.txt")"
 assert_eq "mode 600: the file holds the rewritten content" "DB_APP_PWD=encoded" "$(cat "${dir}/file.txt")"
 
 #########################################
