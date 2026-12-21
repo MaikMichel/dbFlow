@@ -21,6 +21,7 @@ bash tests/unit/harness_assert.test.sh
 bash tests/unit/harness_run.test.sh
 bash tests/unit/harness_fixture.test.sh
 bash tests/unit/harness_deploy_log.test.sh
+bash tests/unit/harness_single.test.sh
 bash tests/unit/flex_schemas.test.sh
 bash tests/unit/app_id_map_default.test.sh
 bash tests/unit/gentest.test.sh
@@ -66,7 +67,8 @@ alone takes about 2.5 GB. The DB needs about a minute to become healthy.
 | `lib/assert.sh` | the pass rule |
 | `lib/fixture.sh` | the fixture renderer: maps the tokens of a fixture version to the case's mode layout and makes it the project's `db/`, `apex/`, `rest/` (the fixture convention is in its header); `fixture_gentest` adds the path coverage of `gentest.sh` (below) |
 | `lib/rest.sh` | the REST cases' helpers: the installer of the case's mode, the values it prints for `apply.env`, the HTTP status, `api_level` and utPLSQL summary checks |
-| `lib/deploy_log.sh` | checks on an apply log: the file that raised an error, and the facts of a `patch_log.expect` |
+| `lib/deploy_log.sh` | checks on an apply log: the file that raised an error, the error of a failed schema clearing, and the facts of a `patch_log.expect` |
+| `lib/single.sh` | the SINGLE x SQLNET cases' helper: whether `apply.sh` or `exec-sql.sh` stopped on a leftover proxy setup before any step |
 | `fixtures/v1`, `fixtures/v2` | the fixture versions (GLOSSARY.md: Fixture), each with its `checks.sql`; v2 also with the `patch_log.expect` of the patch v1 -> v2 |
 
 **Path coverage (`gentest.sh`)**: before each fixture snapshot is committed,
@@ -121,8 +123,7 @@ Steps of every test case:
 6. only with `RELEASE=YES` (single-sqlnet-sqlplus): `release.sh --source develop --target master`
 
 The REST cases go on with the steps below. A step number means the same step in
-every case, so they start after `release.sh`'s 6 (the failing drop_all step of
-#68 comes after step 5):
+every case, so they start after `release.sh`'s 6:
 
 7. the negative checks: `GET compile` with a wrong client token, with the
    right one plus more characters and without one, and `POST compile` with a
@@ -144,12 +145,42 @@ every case, so they start after `release.sh`'s 6 (the failing drop_all step of
    token, in OAuth mode a new access token of the old OAuth client) `GET
    compile` must get 200 and report the `api_level` of the submodule's
    `rest_compile.pks`
+10. schema clearing that fails (#68): the app schema gets `EXECUTE ON
+    DBMS_AQADM` (from SYSTEM) and creates an AQ queue table `HARNESS_QT`,
+    which is not part of the fixture. `apply.sh --init` with
+    `CLEAR_SCHEMA_ON_INIT=YES` **must fail**, and the first error after
+    `DROPPING ALL OBJECTS` in its output must be ORA-24005 from
+    `lib/drop_all.sql`. Then the queue table is dropped (`dbms_aqadm`, also
+    when the apply did not fail) and the grant revoked; the step fails if
+    anything of the queue table is left. The clearing has dropped part of the
+    schema by then; `rest_compile` stays. If clearing learns to handle queue
+    tables (#74), the trigger becomes a flashback archive without FLASHBACK
+    ARCHIVE ADMINISTER (ORA-20000)
+
+The SINGLE x SQLNET cases deploy as `<project>_depl`, while their schema
+folder is `<project>`: steps 1-5 deploy into a **label folder** (ADR 0007).
+They go on with the other two paths of ADR 0007:
+
+11. a leftover proxy setup: a user `<PROJECT>` (from SYSTEM, `no
+    authentication`) with `grant connect through <project>_depl`.
+    `apply.sh --init` with `CLEAR_SCHEMA_ON_INIT=YES` and `exec-sql.sh
+    <project> "create table HARNESS_PROXY_CANARY ..."` must each exit 2 with
+    the preflight's message for that user, and their output must show no step
+    (no file run, no schema clearing, no schema install). The objects of
+    `DB_APP_USER` (count and newest DDL) must be unchanged and the canary
+    table must not exist (it is dropped if it does). The user is dropped
+    afterwards, also one an earlier run left behind
+12. a schema password is ignored: with `DBFLOW_<project>_PWD=wrong`
+    exported, `apply.sh --init` with `CLEAR_SCHEMA_ON_INIT=YES` must succeed
+    and `checks.sql` of v2 pass, and `exec-sql.sh <project>` must connect as
+    `<PROJECT>_DEPL`
 
 `apply.sh` runs in a separate instance folder, as in a real setup. A step
-passes when it exits 0 (step 4: non-zero with ORA-00955), when neither its
+passes when it exits 0 (step 4: non-zero with ORA-00955, step 10: non-zero
+with ORA-24005 from schema clearing), when neither its
 output nor a `*.log` written during the step matches
 `ORA-[0-9]|PLS-[0-9]|SP2-[0-9]` (no allowlist, not even for ORA-24344; step 4
-is checked only against what it expects), and when the fixture version's
+and step 10 are checked only against what they expect), and when the fixture version's
 `checks.sql` passes after the deployment. `checks.sql` runs as the app schema,
 connected the way dbFlow connects (ADR 0007: SINGLE as `DB_APP_USER`, MULTI and
 FLEX with `DB_APP_USER` as proxy), so it needs no special privileges; it sees the
