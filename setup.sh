@@ -624,7 +624,7 @@ function agent_targets_from() {
 
   IFS=',' read -r -a targets <<< "${value}"
   if [[ ${#targets[@]} -eq 0 ]]; then
-    echo_error "--agents needs claude, codex or claude,codex"
+    echo_error "--agents needs claude, codex or claude,codex" >&2
     return 1
   fi
   for target in "${targets[@]}"; do
@@ -632,7 +632,7 @@ function agent_targets_from() {
       claude) claude="YES" ;;
       codex)  codex="YES" ;;
       *)
-        echo_error "Unknown agent target '${target}': use claude, codex or claude,codex"
+        echo_error "Unknown agent target '${target}': use claude, codex or claude,codex" >&2
         return 1
         ;;
     esac
@@ -655,7 +655,7 @@ function ask4agent_targets() {
     1) echo "claude" ;;
     2) echo "codex" ;;
     3) echo "claude,codex" ;;
-    *) echo_error "Unknown choice '${choice}'"; return 1 ;;
+    *) echo_error "Unknown choice '${choice}'" >&2; return 1 ;;
   esac
 }
 

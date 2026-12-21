@@ -77,6 +77,29 @@ setup() {
   run_bounded 20 bash -c "cd '${project}' && bash .dbFlow/setup.sh $* < /dev/null"
 }
 
+# Runs bash <file> with stdin on a pty, typing $2 into it. Output without CRs.
+on_tty() {
+  if [[ "$(uname)" == "Darwin" ]]; then
+    { printf '%b' "${2:-}"; sleep 1; } | script -q /dev/null bash "$1" 2>&1 | tr -d '\r'
+  else
+    { printf '%b' "${2:-}"; sleep 1; } | script -qec "bash '$1'" /dev/null 2>&1 | tr -d '\r'
+  fi
+}
+
+# setup_tty <project> <keys> <args...>: runs setup.sh in the project on a
+# terminal, without DBFLOW_JENKINS, typing <keys>
+setup_tty() {
+  local project=$1 keys=$2 file; shift 2
+  file="$(mktemp "${WORK}/tty.XXXXXX")"
+  printf '%s\n' "unset DBFLOW_JENKINS; cd '${project}' && bash .dbFlow/setup.sh $*; echo rc=\$?" > "${file}"
+  run_bounded 20 on_tty "${file}" "${keys}"
+}
+
+# block_count <file>: how many routing blocks the file holds
+block_count() {
+  grep -c -- '<!-- dbFlow:BEGIN skills -->' "$1" 2>/dev/null || true
+}
+
 echo "# setup.sh --agents <value> installs the skills to the chosen targets"
 
 p="$(make_project)"
@@ -84,6 +107,111 @@ out="$(setup "${p}" --agents codex)"
 assert_contains "--agents codex succeeds" "rc=0" "${out}"
 assert_skills "--agents codex installs all three skills to .agents/skills" "${p}" ".agents/skills"
 assert_no_path "--agents codex installs nothing to .claude/skills" "${p}" ".claude/skills"
+
+p="$(make_project)"
+out="$(setup "${p}" --agents claude)"
+assert_contains "--agents claude succeeds" "rc=0" "${out}"
+assert_skills "--agents claude installs all three skills to .claude/skills" "${p}" ".claude/skills"
+assert_no_path "--agents claude installs nothing to .agents/skills" "${p}" ".agents/skills"
+
+p="$(make_project)"
+out="$(setup "${p}" --agents claude,codex)"
+assert_contains "--agents claude,codex succeeds" "rc=0" "${out}"
+assert_skills "--agents claude,codex installs to .claude/skills" "${p}" ".claude/skills"
+assert_skills "--agents claude,codex installs to .agents/skills" "${p}" ".agents/skills"
+
+p="$(make_project)"
+out="$(setup "${p}" --agents cursor)"
+assert_not_contains "an unknown target fails" "rc=0" "${out}"
+assert_contains "an unknown target is named" "cursor" "${out}"
+assert_no_path "an unknown target installs nothing" "${p}" ".agents"
+
+echo "# without a value: CI mode installs both, a terminal asks"
+
+p="$(make_project)"
+out="$(setup "${p}" --agents)"
+assert_contains "--agents in CI mode succeeds without waiting" "rc=0" "${out}"
+assert_skills "--agents in CI mode installs to .claude/skills" "${p}" ".claude/skills"
+assert_skills "--agents in CI mode installs to .agents/skills" "${p}" ".agents/skills"
+
+p="$(make_project)"
+out="$(DBFLOW_JENKINS=1 setup "${p}" --agents)"
+assert_contains "--agents with DBFLOW_JENKINS succeeds" "rc=0" "${out}"
+assert_skills "--agents with DBFLOW_JENKINS installs both" "${p}" ".agents/skills"
+
+p="$(make_project)"
+out="$(setup_tty "${p}" '\n' --agents)"
+assert_contains "--agents on a terminal asks for the targets" "Choice [3]" "${out}"
+assert_skills "the default answer installs to .claude/skills" "${p}" ".claude/skills"
+assert_skills "the default answer installs to .agents/skills" "${p}" ".agents/skills"
+
+p="$(make_project)"
+out="$(setup_tty "${p}" '1\n' --agents)"
+assert_skills "answer 1 installs to .claude/skills" "${p}" ".claude/skills"
+assert_no_path "answer 1 installs nothing to .agents/skills" "${p}" ".agents/skills"
+
+p="$(make_project)"
+out="$(setup_tty "${p}" '' --agents codex)"
+assert_not_contains "a value skips the question" "Choice [3]" "${out}"
+assert_skills "a value on a terminal installs to its target" "${p}" ".agents/skills"
+
+echo "# running it again refreshes the copies"
+
+p="$(make_project)"
+setup "${p}" --agents codex > /dev/null
+echo "edited" > "${p}/.agents/skills/dbflow-build/SKILL.md"
+echo "left over" > "${p}/.agents/skills/dbflow-build/old.md"
+mkdir -p "${p}/.agents/skills/my-own-skill" && echo "mine" > "${p}/.agents/skills/my-own-skill/SKILL.md"
+out="$(setup "${p}" --agents codex)"
+assert_contains "running --agents again succeeds" "rc=0" "${out}"
+assert_eq "an edited skill is replaced by the submodule copy" "" \
+  "$(diff "${DBFLOW_DIR}/docs/agents/skills/dbflow-build/SKILL.md" "${p}/.agents/skills/dbflow-build/SKILL.md")"
+assert_no_path "a file left over in a skill is gone" "${p}" ".agents/skills/dbflow-build/old.md"
+assert_eq "another skill in the same folder stays" "mine" "$(cat "${p}/.agents/skills/my-own-skill/SKILL.md")"
+
+echo "# the routing block"
+
+p="$(make_project)"
+setup "${p}" --agents codex > /dev/null
+assert_eq "codex creates AGENTS.md with the routing block" "1" "$(block_count "${p}/AGENTS.md")"
+assert_no_path "codex leaves CLAUDE.md alone" "${p}" "CLAUDE.md"
+for skill in "${SKILLS[@]}"; do
+  assert_contains "the routing block names ${skill}" "${skill}" "$(cat "${p}/AGENTS.md")"
+done
+
+p="$(make_project)"
+setup "${p}" --agents claude > /dev/null
+assert_eq "claude creates CLAUDE.md with the routing block" "1" "$(block_count "${p}/CLAUDE.md")"
+assert_no_path "claude leaves AGENTS.md alone" "${p}" "AGENTS.md"
+
+p="$(make_project)"
+printf '# My project\n\nOur own rules.\n' > "${p}/AGENTS.md"
+setup "${p}" --agents codex > /dev/null
+setup "${p}" --agents codex > /dev/null
+assert_eq "running it again keeps one routing block" "1" "$(block_count "${p}/AGENTS.md")"
+assert_contains "the user's own lines stay" "Our own rules." "$(cat "${p}/AGENTS.md")"
+assert_eq "the user's lines come first" "# My project" "$(head -n 1 "${p}/AGENTS.md")"
+
+p="$(make_project)"
+printf '# Rules\n\n<!-- dbFlow:BEGIN exec-sql -->\nold exec-sql block\n<!-- dbFlow:END exec-sql -->\n\nafter\n' > "${p}/AGENTS.md"
+setup "${p}" --agents codex > /dev/null
+assert_not_contains "the block of an earlier dbFlow is replaced" "old exec-sql block" "$(cat "${p}/AGENTS.md")"
+assert_eq "it is replaced by one routing block" "1" "$(block_count "${p}/AGENTS.md")"
+assert_contains "lines after the earlier block stay" "after" "$(cat "${p}/AGENTS.md")"
+
+p="$(make_project)"
+printf '# Rules\n' > "${p}/AGENTS.md"
+ln -s AGENTS.md "${p}/CLAUDE.md"
+setup "${p}" --agents claude,codex > /dev/null
+assert_eq "CLAUDE.md -> AGENTS.md gets the routing block once" "1" "$(block_count "${p}/AGENTS.md")"
+if [[ -L "${p}/CLAUDE.md" ]]; then pass "CLAUDE.md stays a symlink"; else fail "CLAUDE.md stays a symlink"; fi
+
+p="$(make_project)"
+printf '# Rules\n' > "${p}/CLAUDE.md"
+ln -s CLAUDE.md "${p}/AGENTS.md"
+setup "${p}" --agents claude > /dev/null
+assert_eq "claude writes the block once when AGENTS.md -> CLAUDE.md" "1" "$(block_count "${p}/CLAUDE.md")"
+if [[ -L "${p}/AGENTS.md" ]]; then pass "AGENTS.md stays a symlink"; else fail "AGENTS.md stays a symlink"; fi
 
 echo
 echo "${passes} passed, ${failures} failed"
