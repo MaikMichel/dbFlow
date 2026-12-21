@@ -48,6 +48,10 @@ begin
              and object_name not like 'SYS\_PLSQL\_%' escape '\'
              and object_name not like 'ISEQ$$\_%'    escape '\'
              and object_name not like 'SYS\_FBA\_%'  escape '\'  -- flashback archive internals, removed with NO FLASHBACK ARCHIVE
+             -- rest_compile, the endpoint of REST mode, is no project content: in REST
+             -- mode this script runs inside it, and dropping the running package
+             -- waits on itself (library cache pin) forever
+             and object_name not in ('REST_COMPILE', 'REST_COMPILE_CONFIG', 'REST_COMPILE_LOGS')
       ),
       base as (
           select object_type, object_name
