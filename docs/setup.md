@@ -15,6 +15,17 @@ To use **dbFlow**, all you need is:
    [SQLPlus inkl. Oracle Client]: https://www.oracle.com/database/technologies/instant-client/downloads.html
    [SQLcl]: https://www.oracle.com/de/tools/downloads/sqlcl-downloads.html
 
+The scripts also rely on these tools of the platform:
+
+| Where | What is needed | Why |
+| ----- | -------------- | --- |
+| Linux | GNU coreutils and GNU grep. BusyBox (e.g. Alpine) is not supported | `build.sh` copies with `cp --parents`, `apply.sh` uses `grep -P` |
+| macOS | `rsync` | `build.sh` copies with `rsync -R` instead of `cp --parents` |
+| `apply.sh --redolog` | bash 4 or later (the bash that comes with macOS is 3.2) | the redo log is read into an associative array (`declare -A`) |
+| REST mode (`CONN_MODE=REST`) | `curl`, `jq`, `zip` | requests go out with `curl` as zipped payloads; `jq` reads the responses (OAuth mode does not work without it) |
+| `setup.sh --install` with features | internet access to GitHub, `curl`, `unzip` | the feature scripts download the latest release of each tool from GitHub |
+| CI/CD | no terminal or `DBFLOW_JENKINS` set | see [CI mode](deployment.md#ci-mode): no script waits for input, and variables in the environment win over `apply.env` ([Environment overrides apply.env](deployment.md#environment-overrides-applyenv)) |
+
 
 ## Installation
 

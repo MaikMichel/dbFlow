@@ -7,6 +7,7 @@
 - **dbFlow** is written completely in *==bash==* and requires an appropriate environment for this.
 - **dbFlow** uses *==Git==* to build the different releases and therefore requires a corresponding installation.
 - **dbFlow** uses either *==SQLplus==* or *==SQLcl==* to deploy the releases into the target database. Therefore one of the two tools must be available.
+- Depending on your platform and on the features you use, **dbFlow** needs a few more tools (GNU coreutils on Linux, `rsync` on macOS, `curl`, `jq` and `zip` in REST mode, ...). See [Requirements](setup.md#requirements).
 
 ## Get dbFLow
 
