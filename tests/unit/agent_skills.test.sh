@@ -213,6 +213,40 @@ setup "${p}" --agents claude > /dev/null
 assert_eq "claude writes the block once when AGENTS.md -> CLAUDE.md" "1" "$(block_count "${p}/CLAUDE.md")"
 if [[ -L "${p}/AGENTS.md" ]]; then pass "AGENTS.md stays a symlink"; else fail "AGENTS.md stays a symlink"; fi
 
+echo "# build.sh and exec-sql.sh warn on a stale copy, apply.sh doesn't"
+
+# run_script <project> <script> <args...>: runs a dbFlow script in the project
+run_script() {
+  local project=$1 script=$2; shift 2
+  run_bounded 20 bash -c "cd '${project}' && bash .dbFlow/${script} $* < /dev/null"
+}
+
+# make_stale <project> <dir> <skill>: the installed copy carries another version
+make_stale() {
+  sed -i.bak 's/^  dbflow-version: .*/  dbflow-version: "3.9.0"/' "$1/$2/$3/SKILL.md" && rm -f "$1/$2/$3/SKILL.md.bak"
+}
+
+p="$(make_project)"
+setup "${p}" --agents claude,codex > /dev/null
+out="$(run_script "${p}" exec-sql.sh app "select 1 from dual;")"
+assert_not_contains "exec-sql.sh: no warning when the copies are current" "setup.sh --agents" "${out}"
+out="$(run_script "${p}" build.sh --help)"
+assert_not_contains "build.sh: no warning when the copies are current" "setup.sh --agents" "${out}"
+
+make_stale "${p}" ".agents/skills" "dbflow-build"
+out="$(run_script "${p}" exec-sql.sh app "select 1 from dual;")"
+assert_contains "exec-sql.sh warns on a stale copy, naming setup.sh --agents" "setup.sh --agents" "${out}"
+assert_contains "the warning names the stale copy" ".agents/skills/dbflow-build" "${out}"
+assert_not_contains "the warning leaves current copies out" ".claude/skills/dbflow-build" "${out}"
+out="$(run_script "${p}" build.sh --help)"
+assert_contains "build.sh warns on a stale copy, naming setup.sh --agents" "setup.sh --agents" "${out}"
+out="$(run_script "${p}" apply.sh --help)"
+assert_not_contains "apply.sh doesn't warn on a stale copy" "setup.sh --agents" "${out}"
+
+p="$(make_project)"
+out="$(run_script "${p}" build.sh --help)"
+assert_not_contains "build.sh: no warning without installed skills" "setup.sh --agents" "${out}"
+
 echo
 echo "${passes} passed, ${failures} failed"
 [[ ${failures} -eq 0 ]]
