@@ -566,12 +566,12 @@ step_rest_negative() {
 }
 
 # REST: the utPLSQL suite rest_compile_test, installed in the app schema only
-# for this step (never by the installer) and dropped afterwards. Its output
-# goes to 8-utplsql.out, not into the step log: the suite's test names quote
-# errors (ORA-24344) that the pass rule would match. The suite's own summary
-# decides.
+# for this step (never by the installer) and always dropped afterwards, also
+# when its compile or run stopped sqlplus early. Its output goes to
+# 8-utplsql.out, not into the step log: the suite's test names quote errors
+# (ORA-24344) that the pass rule would match. The suite's own summary decides.
 step_rest_utplsql() {
-  local out="${STEPS_DIR}/8-utplsql.out" rc
+  local out="${STEPS_DIR}/8-utplsql.out" rc drop_rc
   echo "--- rest_compile_test as ${CASE_APP}, output in ${out#"${WORK}/"}"
   sqlplus -s -L "$(app_connect)" > "${out}" 2>&1 <<SQL
 whenever sqlerror exit failure
@@ -580,15 +580,38 @@ set serveroutput on size unlimited linesize 4000 pagesize 0 feedback off
 @/dbflow/scripts/setup/rest_compile/rest_compile_test.pkb
 whenever sqlerror continue
 exec ut.run('rest_compile_test', a_color_console => false)
-drop package rest_compile_test;
 exit
 SQL
   rc=$?
+  rest_drop_utplsql_suite
+  drop_rc=$?
   if ! utplsql_passed "${out}"; then
     grep -v -E '\[[0-9.]+ sec\]$' "${out}" | tail -n 60
     return 1
   fi
   [[ ${rc} -eq 0 ]] || { echo "sqlplus exited ${rc}"; tail -n 20 "${out}"; return 1; }
+  [[ ${drop_rc} -eq 0 ]] || return 1
+}
+
+# rest_drop_utplsql_suite : drops rest_compile_test from the app schema, if it
+# is there (a compile that failed early may have left nothing, or only a spec);
+# its output goes to the step log, so a failing drop fails the step
+rest_drop_utplsql_suite() {
+  echo "--- drop package rest_compile_test"
+  sqlplus -s -L "$(app_connect)" <<'SQL'
+whenever sqlerror exit failure
+set feedback off
+begin
+  execute immediate 'drop package rest_compile_test';
+exception
+  when others then
+    if sqlcode != -4043 then  -- -4043: the package does not exist
+      raise;
+    end if;
+end;
+/
+exit
+SQL
 }
 
 # REST: an upgrade (GLOSSARY.md: Upgrade) re-runs the installer over the
