@@ -8,8 +8,15 @@
 #   workflow_dispatch        cases=smoke|all|<case>,<case>,... as for run.sh
 #
 # The aggregate job `harness` is the only check to be required on master. The
-# logic lives in tests/ci/ (matrix.sh, nightly.sh, verdict.sh), unit-tested by
-# tests/unit/harness_ci.test.sh. No secrets beyond the GITHUB_TOKEN.
+# logic lives in tests/ci/ (matrix.sh, nightly.sh, verdict.sh, images.sh),
+# unit-tested by tests/unit/harness_ci.test.sh. No secrets beyond the
+# GITHUB_TOKEN.
+# A push to develop that bumps TEST_IMAGES_TAG starts this workflow and
+# test-images.yml at once (docs/adr/0006), so setup waits until the pinned tag
+# is published (tests/ci/images.sh wait, at most 2.5 hours) before any case
+# pulls it; a tag that never appears fails setup with an error naming it.
+# The images are the upstream ones (tests/lib/common.sh DEFAULT_IMAGE_PREFIX),
+# also in a fork, which publishes none of its own.
 # A scheduled run starts on the default branch, so the nightly only runs once
 # this file is on master; it then checks out develop.
 name: harness
@@ -32,8 +39,6 @@ on:
 
 permissions:
   contents: read
-  # nightly.sh reads the workflow's earlier runs and their artifacts
-  actions: read
 
 # A newer push or PR commit cancels the run it replaces. A nightly or a run
 # started by hand gets a group of its own and is never cancelled.
@@ -46,14 +51,16 @@ defaults:
   run:
     shell: bash
 
-env:
-  # the public images of this repository, also in a fork (tests/run.sh's default)
-  IMAGE_PREFIX: ghcr.io/maikmichel/dbflow-test-
-
 jobs:
   setup:
     name: select the test cases
     runs-on: ubuntu-24.04
+    # above images.sh's wait (150 tries, a minute apart)
+    timeout-minutes: 170
+    permissions:
+      contents: read
+      # nightly.sh reads the workflow's earlier runs and their artifacts
+      actions: read
     outputs:
       run: ${{ steps.nightly.outputs.run }}
       cases: ${{ steps.matrix.outputs.cases }}
@@ -90,16 +97,24 @@ jobs:
           cases="$(tests/ci/matrix.sh "${EVENT}" "${CASES_INPUT}")"
           echo "cases=${cases}" | tee -a "${GITHUB_OUTPUT}"
 
+      # test-images.yml may still be building a TEST_IMAGES_TAG this commit bumped
+      - name: Wait until the pinned images are published
+        if: steps.nightly.outputs.run == 'true'
+        run: tests/ci/images.sh wait
+
   cases:
     name: ${{ matrix.case }}
     needs: setup
-    if: needs.setup.outputs.run == 'true'
+    # never an empty matrix: matrix.sh fails setup rather than print none, and
+    # without cases the job is skipped, which verdict.sh counts as red
+    if: needs.setup.outputs.run == 'true' && needs.setup.outputs.cases != ''
     strategy:
       fail-fast: false
       matrix:
         case: ${{ fromJSON(needs.setup.outputs.cases) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # the case itself has 30 minutes (its step below), this is the backstop
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -115,14 +130,14 @@ jobs:
           df -h /
 
       - name: Pull the pinned images
-        run: |
-          tag="$(tests/images/build.sh --tag)"
-          for image in $(tests/images/build.sh --images); do
-            docker pull "${IMAGE_PREFIX}${image}:${tag}"
-          done
-          docker pull "nginx:$(sed -n 's/^NGINX_TAG=//p' tests/nginx/nginx.env)"
+        run: tests/ci/images.sh pull
 
+      # The timeout is on the step, not the job: a timed-out step fails, so the
+      # upload below still runs (a timed-out job counts as cancelled and would
+      # skip it). run.sh writes the failure folder on the SIGINT/SIGTERM of the
+      # timeout before it removes the stack.
       - name: tests/run.sh ${{ matrix.case }}
+        timeout-minutes: 30
         env:
           CASE: ${{ matrix.case }}
           HARNESS_OUT: ${{ runner.temp }}/harness-out
@@ -141,11 +156,16 @@ jobs:
   harness:
     name: harness
     needs: [setup, cases]
+    # always(), not the default success(): a skipped required check counts as
+    # passing, so a failed setup or a cancelled (superseded) run must still
+    # report here, red, through verdict.sh
     if: always()
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
+          # the commit setup looked at (develop for the nightly), as the cases
+          ref: ${{ github.event_name == 'schedule' && needs.setup.outputs.sha || '' }}
           sparse-checkout: tests/ci
 
       - name: Every case passed, none skipped unexpectedly

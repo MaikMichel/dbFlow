@@ -74,7 +74,7 @@ alone takes about 2.5 GB. The DB needs about a minute to become healthy.
 | `lib/steps.sh` | steps 2-5, shared by `lib/case.sh` and the hosted run; the caller brings its own `run_checks` |
 | `lib/deploy_log.sh` | checks on an apply log: the file that raised an error, the error of a failed schema clearing, and the facts of a `patch_log.expect` |
 | `lib/single.sh` | the SINGLE x SQLNET cases' helper: whether `apply.sh` or `exec-sql.sh` stopped on a leftover proxy setup before any step |
-| `ci/matrix.sh`, `ci/nightly.sh`, `ci/verdict.sh` | the logic of `.github/workflows/harness.yml` (CI below) |
+| `ci/matrix.sh`, `ci/nightly.sh`, `ci/verdict.sh`, `ci/images.sh` | the logic of `.github/workflows/harness.yml` (CI below) |
 | `manual/hosted-rest.sh`, `lib/hosted.sh` | the hosted run (below) and its helpers |
 | `fixtures/v1`, `fixtures/v2` | the fixture versions (GLOSSARY.md: Fixture), each with its `checks.sql`; v2 also with the `patch_log.expect` of the patch v1 -> v2 |
 
@@ -251,15 +251,28 @@ test case:
 - A setup job picks the cases (`tests/ci/matrix.sh <event> [<cases>]`, which
   asks `run.sh --list`, so CI and a local run select the same cases) and
   builds the matrix from them; an unknown case or an empty selection fails it.
+- Setup then waits until the pinned images are published
+  (`tests/ci/images.sh wait`): a push to `develop` that bumps
+  `TEST_IMAGES_TAG` starts `harness.yml` and `test-images.yml` at once, and
+  the new tag only exists once `test-images.yml` has published it (ADR 0006).
+  It asks the registry once a minute, at most 150 times; a tag still missing
+  then fails setup with an error naming it.
 - Each case job frees disk (dotnet, Android, GHC, ...), pulls the pinned
-  images (`TEST_IMAGES_TAG` of `versions.env`, `NGINX_TAG` of
-  `nginx/nginx.env`), runs `tests/run.sh <case>` and times out after 30
-  minutes. A case whose steps were all skipped fails its job (exit 77). On
-  failure it uploads the case's failure folder (above) as the artifact
-  `harness-failure-<case>`, kept for 7 days.
+  images (`tests/ci/images.sh pull`: `TEST_IMAGES_TAG` of `versions.env`,
+  `NGINX_TAG` of `nginx/nginx.env`) and runs `tests/run.sh <case>`, whose
+  step times out after 30 minutes. A case whose steps were all skipped fails
+  its job (exit 77). On failure, a timeout included, it uploads the case's
+  failure folder (above) as the artifact `harness-failure-<case>`, kept for
+  7 days. The timeout is on the step, not the job: a timed-out job counts as
+  cancelled and would skip the upload.
+- CI uses the upstream images (`ghcr.io/maikmichel/dbflow-test-*`,
+  `DEFAULT_IMAGE_PREFIX` in `lib/common.sh`, as `run.sh`), also in a fork,
+  which publishes no images of its own.
 - The aggregate job **`harness`** depends on the setup and every case job and
   is red when setup failed or any case job failed, was cancelled or was
-  skipped although the run was to test (`tests/ci/verdict.sh`). It is the only
+  skipped although the run was to test (`tests/ci/verdict.sh`). It runs
+  always, also for a failed setup or a cancelled run, because a skipped
+  required check would count as passing. It is the only
   check to be required on `master`; the branch protection is set up with the
   release mechanics.
 - A newer push or PR commit cancels the run it replaces; a nightly or a run
@@ -274,7 +287,8 @@ test case:
   it runs. A skipped nightly is green and carries the marker forward.
   Failures are reported through GitHub's usual e-mail.
 - No secrets: the images are public, and the `GITHUB_TOKEN` needs only
-  `contents: read` and `actions: read` (for the nightly's lookup).
+  `contents: read`, and in the setup job `actions: read` (for the nightly's
+  lookup).
 
 The helpers in `tests/ci/` are plain bash (3.2 too) and unit-tested by
 `tests/unit/harness_ci.test.sh` (with a stubbed `gh`).
