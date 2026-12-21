@@ -19,11 +19,25 @@
 #       absent  <path>          never run
 #     Prints "ok   - <fact>" or "FAIL - <fact>" per fact and returns 1 if one
 #     failed, the log is missing or a fact is unknown.
+#
+#   deploy_log_clearing_error <log>
+#     prints the first ORA- code (e.g. ORA-24005) raised while apply.sh
+#     cleared the schema whose clearing failed (CLEAR_SCHEMA_ON_INIT=YES,
+#     lib/drop_all.sql): the first one after the last "DROPPING ALL OBJECTS
+#     on schema" line before "ERROR when clearing schema". Nothing, if the
+#     clearing did not fail or raised no ORA- error.
 
 deploy_log_error_file() {
   awk -v re="$2" '
     /^>>> / { file = substr($0, 5) }
     $0 ~ re { print file; exit }' "$1"
+}
+
+deploy_log_clearing_error() {
+  awk '
+    /DROPPING ALL OBJECTS on schema/ { code = ""; next }
+    /ERROR when clearing schema/     { if (code != "") print code; exit }
+    code == "" && match($0, /ORA-[0-9]+/) { code = substr($0, RSTART, RLENGTH) }' "$1"
 }
 
 # deploy_log_run_line <log> <path> : the line number of the first time the
