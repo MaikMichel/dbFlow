@@ -267,6 +267,11 @@ create or replace package rest_compile_test is
   --%aftertest(restore_client_token)
   procedure wrong_token_answers_unauthorized_json;
 
+  --%test(a client token longer than any real one (64 characters) is answered with 401, not with an error (#71))
+  --%beforetest(install_test_token)
+  --%aftertest(restore_client_token)
+  procedure long_token_answers_unauthorized_json;
+
   ---- impapp target (#131)
   --%test(impapp with a target_workspace other than the module's own answers 400 naming the expected workspace and imports nothing)
   procedure impapp_rejects_other_workspace;

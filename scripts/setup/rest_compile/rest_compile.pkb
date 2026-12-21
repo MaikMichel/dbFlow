@@ -15,7 +15,8 @@ create or replace package body rest_compile is
 
     -- client security token of the current request, set by each ORDS handler
     -- from the bound x-dbflow-token header (see set_request_token)
-    g_request_token varchar2(64);
+    -- any length a header may have: a longer token is a wrong one (401), not an error
+    g_request_token varchar2(32767);
     -- true once an ORDS handler has called set_request_token in this session:
     -- rotate_client_token and install_client_token refuse to run then
     g_rest_request  boolean := false;
@@ -169,7 +170,10 @@ create or replace package body rest_compile is
     function check_client_token return boolean is
         l_hash varchar2(64) := client_token_hash;
     begin
-        if l_hash is null or g_request_token is null or sha256_hex(g_request_token) <> l_hash then
+        -- create_client_token makes 64 characters; a longer token is wrong,
+        -- and is not hashed (SQL takes at most 4000 bytes)
+        if l_hash is null or g_request_token is null or length(g_request_token) > 64
+           or sha256_hex(g_request_token) <> l_hash then
             emit_rejection(rejection(401, 'Invalid or missing x-dbflow-token header'));
             return false;
         end if;
