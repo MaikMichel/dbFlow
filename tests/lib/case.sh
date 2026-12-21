@@ -539,7 +539,9 @@ step_rest_negative() {
   rest_expect_status "GET compile with the client token" 200 \
     rest_request "${token}" - "${answers}/get-ok.json" GET compile || return 1
   rest_expect_status "GET compile with a wrong client token" 401 \
-    rest_request "wrong-${token}" - "${answers}/get-wrong.json" GET compile || failed=1
+    rest_request "$(printf '%064d' 0)" - "${answers}/get-wrong.json" GET compile || failed=1
+  rest_expect_status "GET compile with the client token and more" 401 \
+    rest_request "wrong-${token}" - "${answers}/get-longer.json" GET compile || failed=1
   rest_expect_status "GET compile without a client token" 401 \
     rest_request - - "${answers}/get-missing.json" GET compile || failed=1
   rest_expect_status "POST compile with a wrong client token" 401 \
