@@ -26,6 +26,17 @@
 #   8. the utPLSQL suite rest_compile_test passes
 #   9. an upgrade (the installer re-run) keeps the client token and the OAuth
 #      client, and GET compile reports the api_level of rest_compile.pks
+#  10. schema clearing that fails (#68): with an AQ queue table in the app
+#      schema, apply.sh --init with CLEAR_SCHEMA_ON_INIT=YES must stop in
+#      schema clearing with ORA-24005; the queue table is dropped afterwards
+# The SINGLE x SQLNET cases deploy as <PROJECT>_depl, so their schema folder
+# <PROJECT> is a label and steps 1-5 check that (docs/adr/0007, #68), and add
+# (tests/lib/single.sh):
+#  11. a leftover proxy setup (a user <PROJECT> with grant connect through
+#      DB_APP_USER) stops apply.sh and exec-sql.sh with exit 2 before any
+#      step; the user is dropped afterwards
+#  12. a schema password (DBFLOW_<folder>_PWD=wrong) is ignored: apply.sh
+#      --init still deploys as DB_APP_USER, exec-sql.sh connects as it
 # Before it is committed, each fixture snapshot gets gentest.sh's path coverage
 # (--init --hooks for v1, --patch --hooks for v2, tests/lib/fixture.sh), whose
 # global post hook fails a deployment that does not call every generated file
@@ -73,6 +84,8 @@ source "${TESTS_DIR}/lib/fixture.sh"
 source "${TESTS_DIR}/lib/deploy_log.sh"
 # shellcheck source=rest.sh
 source "${TESTS_DIR}/lib/rest.sh"
+# shellcheck source=single.sh
+source "${TESTS_DIR}/lib/single.sh"
 
 # WORK holds this run's case once main has set it up, before that a stale one
 WORK_READY=NO
@@ -385,6 +398,93 @@ rest_bearer() {
   [[ -n "${REST_BEARER}" ]] || { echo "no OAuth access token for the REST_OAUTH_BASIC_B64 of apply.env"; return 1; }
 }
 
+# REST: the AQ queue table that schema clearing cannot drop (ORA-24005, see
+# lib/drop_all.sql); never part of the fixture
+REST_QUEUE_TABLE="HARNESS_QT"
+
+# rest_create_queue_table : grants EXECUTE ON DBMS_AQADM to the app schema (as
+# SYSTEM), which then creates the queue table in its own schema, after
+# dropping one an earlier run left behind
+rest_create_queue_table() {
+  echo "--- grant execute on dbms_aqadm to ${CASE_APP}"
+  sql_as_system <<SQL || return 1
+whenever sqlerror exit failure
+grant execute on dbms_aqadm to ${CASE_APP};
+exit
+SQL
+  rest_drop_queue_table || return 1
+  echo "--- queue table ${REST_QUEUE_TABLE} in ${CASE_APP}"
+  sqlplus -s -L "$(app_connect)" <<SQL
+whenever sqlerror exit failure
+set feedback off
+begin
+  dbms_aqadm.create_queue_table(queue_table => '${REST_QUEUE_TABLE}', queue_payload_type => 'RAW');
+end;
+/
+exit
+SQL
+}
+
+# rest_drop_queue_table : drops the queue table, if it is there, as the app
+# schema (dbms_aqadm, force: with its queues)
+rest_drop_queue_table() {
+  echo "--- drop queue table ${REST_QUEUE_TABLE}, if it exists"
+  sqlplus -s -L "$(app_connect)" <<SQL
+whenever sqlerror exit failure
+set feedback off
+begin
+  for q in (select queue_table from user_queue_tables where queue_table = '${REST_QUEUE_TABLE}') loop
+    dbms_aqadm.drop_queue_table(queue_table => q.queue_table, force => true);
+  end loop;
+end;
+/
+exit
+SQL
+}
+
+# rest_queue_table_left : the objects of the queue table (and its AQ$
+# objects) still in the app schema, as SYSTEM sees them
+rest_queue_table_left() {
+  count_as_system "select count(*) from dba_objects
+   where owner = upper('${CASE_APP}') and object_name like '%${REST_QUEUE_TABLE}%'"
+}
+
+#########################################
+# SINGLE x SQLNET (#68, docs/adr/0007)
+
+# the user named like the schema folder: in a leftover 3.3.x proxy setup the
+# schema, which DB_APP_USER may connect through to
+single_folder_user() {
+  echo "${CASE_PROJECT}" | tr '[:lower:]' '[:upper:]'
+}
+
+# single_drop_folder_user : drops the user named like the schema folder, if
+# it exists; refuses when it is DB_APP_USER itself
+single_drop_folder_user() {
+  local user app_user
+  user="$(single_folder_user)"
+  app_user="$(echo "${CASE_APP_USER}" | tr '[:lower:]' '[:upper:]')"
+  [[ "${user}" != "${app_user}" ]] || { echo "the schema folder ${CASE_PROJECT} is DB_APP_USER, not a label: nothing to drop"; return 1; }
+  echo "--- drop user ${user}, if it exists"
+  sql_as_system <<SQL
+whenever sqlerror exit failure
+begin
+  for u in (select username from dba_users where username = '${user}') loop
+    execute immediate 'drop user "' || u.username || '" cascade';
+  end loop;
+end;
+/
+exit
+SQL
+}
+
+# single_app_objects : the number of objects of DB_APP_USER and the newest
+# DDL among them; a deployment changes it
+single_app_objects() {
+  count_as_system "select count(*) || '/' || to_char(max(last_ddl_time), 'YYYYMMDDHH24MISS')
+  from dba_objects where owner = upper('${CASE_APP_USER}')"
+}
+
 #########################################
 # steps
 
@@ -645,6 +745,111 @@ step_rest_upgrade() {
   echo "ok   - GET compile reports api_level ${level}"
 }
 
+# REST: schema clearing that fails (#68). An AQ queue table in the app schema
+# makes lib/drop_all.sql stop with ORA-24005, so apply.sh --init with
+# CLEAR_SCHEMA_ON_INIT=YES must fail; the queue table is dropped afterwards,
+# however the apply ended. Prints "schema clearing failed with <ORA-n>" when
+# the apply failed in schema clearing and the queue table is gone (main
+# expects ORA-24005).
+step_rest_drop_all() {
+  local out="${STEPS_DIR}/10-apply.out" rc error left
+  if ! rest_create_queue_table; then
+    rest_drop_queue_table
+    return 1
+  fi
+  echo "--- CLEAR_SCHEMA_ON_INIT=YES apply.sh --init --version 2.0.0, output in ${out#"${WORK}/"}"
+  CLEAR_SCHEMA_ON_INIT=YES in_instance bash .dbFlow/apply.sh --init --version 2.0.0 > "${out}" 2>&1
+  rc=$?
+  cat "${out}"
+  rest_drop_queue_table || { echo "the queue table ${REST_QUEUE_TABLE} could not be dropped"; return 1; }
+  echo "--- revoke execute on dbms_aqadm from ${CASE_APP}"
+  sql_as_system <<SQL || return 1
+whenever sqlerror exit failure
+revoke execute on dbms_aqadm from ${CASE_APP};
+exit
+SQL
+  left="$(rest_queue_table_left)"
+  [[ "${left}" == "0" ]] || { echo "${left} objects of the queue table ${REST_QUEUE_TABLE} are left in ${CASE_APP}"; return 1; }
+  [[ ${rc} -ne 0 ]] || return 0
+  error="$(deploy_log_clearing_error "${out}")"
+  [[ -n "${error}" ]] || { echo "apply.sh exited ${rc}, but not in schema clearing"; return 1; }
+  echo "schema clearing failed with ${error}"
+  return 1
+}
+
+# SINGLE x SQLNET: a leftover proxy setup (docs/adr/0007, #68). A user named
+# like the schema folder with a proxy grant to DB_APP_USER must stop apply.sh
+# (an init with clearing, which would change every object) and exec-sql.sh (a
+# create table) with exit 2 before any step: DB_APP_USER's objects stay as
+# they are and the table is not created. The user is dropped afterwards.
+step_single_leftover_proxy() {
+  local user before after out failed=0 canary="HARNESS_PROXY_CANARY"
+  user="$(single_folder_user)"
+  single_drop_folder_user || return 1
+  echo "--- leftover proxy setup: user ${user}, grant connect through ${CASE_APP_USER}"
+  if ! sql_as_system <<SQL
+whenever sqlerror exit failure
+create user ${user} no authentication;
+alter user ${user} grant connect through ${CASE_APP_USER};
+exit
+SQL
+  then
+    single_drop_folder_user
+    return 1
+  fi
+  before="$(single_app_objects)"
+
+  out="${STEPS_DIR}/11-apply.out"
+  echo "--- CLEAR_SCHEMA_ON_INIT=YES apply.sh --init --version 2.0.0"
+  CLEAR_SCHEMA_ON_INIT=YES in_instance bash .dbFlow/apply.sh --init --version 2.0.0 > "${out}" 2>&1
+  single_preflight_stopped apply.sh "$?" "${out}" "${user}" || { cat "${out}"; failed=1; }
+
+  out="${STEPS_DIR}/11-exec-sql.out"
+  echo "--- exec-sql.sh ${CASE_PROJECT} \"create table ${canary} ...\""
+  in_instance bash .dbFlow/exec-sql.sh "${CASE_PROJECT}" "create table ${canary} (x number);" > "${out}" 2>&1
+  single_preflight_stopped exec-sql.sh "$?" "${out}" "${user}" || { cat "${out}"; failed=1; }
+
+  after="$(single_app_objects)"
+  if [[ -z "${before}" || "${before}" != "${after}" ]]; then
+    echo "FAIL - the objects of ${CASE_APP_USER} changed (count/newest DDL): ${before:-none} -> ${after:-none}"
+    failed=1
+  fi
+  if [[ "$(count_as_system "select count(*) from dba_tables where table_name = '${canary}'")" != "0" ]]; then
+    echo "FAIL - exec-sql.sh created ${canary}, dropping it"
+    failed=1
+    sql_as_system <<SQL
+begin
+  for t in (select owner, table_name from dba_tables where table_name = '${canary}') loop
+    execute immediate 'drop table "' || t.owner || '"."' || t.table_name || '" purge';
+  end loop;
+end;
+/
+exit
+SQL
+  fi
+  single_drop_folder_user || failed=1
+  return "${failed}"
+}
+
+# SINGLE x SQLNET: a schema password is ignored (docs/adr/0007, #68). With
+# DBFLOW_<folder>_PWD=wrong exported, apply.sh --init (with clearing) still
+# deploys as DB_APP_USER and exec-sql.sh connects as DB_APP_USER.
+step_single_schema_pwd_ignored() {
+  local var="DBFLOW_${CASE_PROJECT}_PWD" out app_user
+  app_user="$(echo "${CASE_APP_USER}" | tr '[:lower:]' '[:upper:]')"
+  echo "--- ${var}=wrong CLEAR_SCHEMA_ON_INIT=YES apply.sh --init --version 2.0.0"
+  (
+    export "${var}=wrong"
+    CLEAR_SCHEMA_ON_INIT=YES in_instance bash .dbFlow/apply.sh --init --version 2.0.0
+  ) || return 1
+  run_checks v2 || return 1
+  echo "--- ${var}=wrong exec-sql.sh ${CASE_PROJECT}: the user it connects as"
+  out="$(export "${var}=wrong"; in_instance bash .dbFlow/exec-sql.sh "${CASE_PROJECT}" "select 'CONNECTED_AS:' || user from dual;" 2>&1)" \
+    || { echo "${out}"; return 1; }
+  echo "${out}"
+  grep -Eq "CONNECTED_AS:${app_user}[[:space:]]*$" <<< "${out}" || { echo "exec-sql.sh did not connect as ${app_user}"; return 1; }
+}
+
 #########################################
 
 main() {
@@ -672,12 +877,19 @@ main() {
     assert_next 6 "release.sh develop -> master" ok "${STEPS_DIR}/6-release.log" step_release || rc=1
   fi
   if [[ ${CASE_CONN} == "REST" ]]; then
-    # the failing drop_all step of the REST cases (#68) goes here, after step 5
     assert_next 7 "REST: wrong or missing client token gets 401, impapp target mismatch gets 400" ok \
       "${STEPS_DIR}/7-rest-negative.log" step_rest_negative || rc=1
     assert_next 8 "REST: utPLSQL suite rest_compile_test" ok "${STEPS_DIR}/8-rest-utplsql.log" step_rest_utplsql || rc=1
     assert_next 9 "REST: upgrade keeps the client token and the OAuth client, GET compile reports the api_level" ok \
       "${STEPS_DIR}/9-rest-upgrade.log" step_rest_upgrade || rc=1
+    assert_next 10 "REST: apply --init with CLEAR_SCHEMA_ON_INIT=YES must fail in schema clearing with ORA-24005 (AQ queue table)" \
+      "fail:^schema clearing failed with ORA-24005$" "${STEPS_DIR}/10-rest-drop-all.log" step_rest_drop_all || rc=1
+  fi
+  if [[ ${CASE_MODE} == "SINGLE" && ${CASE_CONN} == "SQLNET" ]]; then
+    assert_next 11 "SINGLE: a leftover proxy setup stops apply.sh and exec-sql.sh with exit 2 before any step" ok \
+      "${STEPS_DIR}/11-single-leftover-proxy.log" step_single_leftover_proxy || rc=1
+    assert_next 12 "SINGLE: DBFLOW_<folder>_PWD is ignored, apply --init and exec-sql.sh connect as DB_APP_USER" ok \
+      "${STEPS_DIR}/12-single-schema-pwd.log" step_single_schema_pwd_ignored || rc=1
   fi
 
   echo "--- ${CASE}: ${ASSERT_RESULTS[*]}"
