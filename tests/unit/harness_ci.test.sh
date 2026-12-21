@@ -66,7 +66,8 @@ assert_eq "dispatch with an unknown case: prints no matrix" "" "${out}"
 matrix workflow_dispatch "--all"
 assert_eq "dispatch with run.sh's --all also works" "${ALL_JSON}" "${out}"
 
-matrix workflow_dispatch '$(touch /tmp/x)'
+# shellcheck disable=SC2016 # the input is meant to stay unexpanded
+matrix workflow_dispatch '$(true)'
 assert_eq "dispatch with shell code: exits 2" "2" "${rc}"
 
 matrix release
@@ -75,7 +76,6 @@ assert_eq "an unknown event: prints no matrix" "" "${out}"
 
 # a tests/cases/ without SMOKE=YES cases: a copy of tests/ with one case
 EMPTY_ROOT="$(mktemp -d)"
-trap 'rm -rf "${EMPTY_ROOT}"' EXIT
 mkdir -p "${EMPTY_ROOT}/tests/cases" "${EMPTY_ROOT}/tests/ci" "${EMPTY_ROOT}/tests/lib"
 cp "${DBFLOW_DIR}/tests/run.sh" "${EMPTY_ROOT}/tests/"
 cp "${DBFLOW_DIR}/tests/lib/common.sh" "${EMPTY_ROOT}/tests/lib/"
@@ -129,6 +129,121 @@ assert_eq "no cases result: red" "1" "${rc}"
 
 verdict success maybe success
 assert_eq "an unknown run decision: red" "1" "${rc}"
+
+#########################################
+# nightly.sh: does the nightly run?
+#########################################
+
+# A stub gh on PATH: `gh api <path> [--jq <expr>]` answers with the JSON file
+# of the path in STUB_GH (runs.json for the list of the workflow's green
+# nightlies, artifacts-<run id>.json for a run's artifacts), filtered through
+# jq like the real gh. Each call goes to STUB_GH/calls. With STUB_GH/fail the
+# call fails.
+STUB_GH="$(mktemp -d)"
+STUB_BIN="$(mktemp -d)"
+trap 'rm -rf "${EMPTY_ROOT}" "${STUB_GH}" "${STUB_BIN}"' EXIT
+cat > "${STUB_BIN}/gh" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "${STUB_GH}/calls"
+[[ -f "${STUB_GH}/fail" ]] && { echo "gh: HTTP 403" >&2; exit 1; }
+[[ "$1" == "api" ]] || exit 1
+path=$2 jq_expr="."
+[[ "${3:-}" == "--jq" ]] && jq_expr=$4
+case "${path}" in
+  repos/owner/repo/actions/workflows/harness.yml/runs\?*event=schedule*status=success*) file=runs.json ;;
+  repos/owner/repo/actions/runs/*/artifacts*) id=${path#repos/owner/repo/actions/runs/}; file="artifacts-${id%%/*}.json" ;;
+  *) echo "gh stub: unexpected path ${path}" >&2; exit 1 ;;
+esac
+[[ -f "${STUB_GH}/${file}" ]] || { echo "gh: HTTP 404" >&2; exit 1; }
+jq -r "${jq_expr}" "${STUB_GH}/${file}"
+STUB
+chmod +x "${STUB_BIN}/gh"
+
+SHA_A=1111111111111111111111111111111111111111
+SHA_B=2222222222222222222222222222222222222222
+
+# green_nightlies <id>... : the workflow's green nightlies, newest first
+green_nightlies() {
+  local id json=""
+  for id in "$@"; do json="${json:+${json},}{\"id\":${id},\"event\":\"schedule\",\"conclusion\":\"success\"}"; done
+  echo "{\"total_count\":$#,\"workflow_runs\":[${json}]}" > "${STUB_GH}/runs.json"
+}
+
+# artifacts <run id> <name>... : the artifacts of a run
+artifacts() {
+  local id=$1 name json=""
+  shift
+  for name in "$@"; do json="${json:+${json},}{\"name\":\"${name}\",\"expired\":false}"; done
+  echo "{\"total_count\":$#,\"artifacts\":[${json}]}" > "${STUB_GH}/artifacts-${id}.json"
+}
+
+# nightly <develop sha> : runs nightly.sh with the stub, sets $out (stdout), $err and $rc
+nightly() {
+  out="$(PATH="${STUB_BIN}:${PATH}" STUB_GH="${STUB_GH}" GITHUB_REPOSITORY=owner/repo \
+         bash "${CI_DIR}/nightly.sh" "$@" 2>"${STUB_GH}/stderr")"
+  rc=$?
+  err="$(cat "${STUB_GH}/stderr")"
+}
+
+reset_stub() { rm -f "${STUB_GH}"/*; }
+
+reset_stub
+green_nightlies 30
+artifacts 30 "harness-nightly-${SHA_A}"
+nightly "${SHA_A}"
+assert_eq "develop unchanged since the last green nightly: exits 0" "0" "${rc}"
+assert_eq "develop unchanged since the last green nightly: skip" "run=false" "${out}"
+
+nightly "${SHA_B}"
+assert_eq "develop changed since the last green nightly: run" "run=true" "${out}"
+
+reset_stub
+green_nightlies
+nightly "${SHA_A}"
+assert_eq "no green nightly yet: run" "run=true" "${out}"
+
+reset_stub
+green_nightlies 30 20
+artifacts 30 "harness-cases-x"
+artifacts 20 "harness-nightly-${SHA_A}"
+nightly "${SHA_A}"
+assert_eq "the newest green run without a marker is passed over" "run=false" "${out}"
+
+reset_stub
+green_nightlies 30 20
+artifacts 30 "harness-nightly-${SHA_B}"
+artifacts 20 "harness-nightly-${SHA_A}"
+nightly "${SHA_A}"
+assert_eq "only the newest marker counts: develop moved on since, run" "run=true" "${out}"
+
+reset_stub
+touch "${STUB_GH}/fail"
+nightly "${SHA_A}"
+assert_eq "gh fails: exits 0" "0" "${rc}"
+assert_eq "gh fails: run rather than skip" "run=true" "${out}"
+case "${err}" in
+  *"::warning::"*) pass "gh fails: a workflow warning says so" ;;
+  *) fail "gh fails: a workflow warning says so" "${err}" ;;
+esac
+
+reset_stub
+green_nightlies 30
+artifacts 30 "harness-nightly-${SHA_A}"
+nightly "not-a-sha"
+assert_eq "a malformed sha: exits 2" "2" "${rc}"
+assert_eq "a malformed sha: prints no decision" "" "${out}"
+
+nightly --marker "${SHA_A}"
+assert_eq "--marker: the artifact name the next nightly looks for" "harness-nightly-${SHA_A}" "${out}"
+
+reset_stub
+green_nightlies 30
+artifacts 30 "$(bash "${CI_DIR}/nightly.sh" --marker "${SHA_B}")"
+nightly "${SHA_B}"
+assert_eq "--marker names what the lookup finds" "run=false" "${out}"
+
+nightly --marker "abc"
+assert_eq "--marker with a short sha: exits 2" "2" "${rc}"
 
 #########################################
 echo
