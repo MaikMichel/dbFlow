@@ -569,7 +569,7 @@ function run_sql_file_rest() {
     -sS
     -X POST
     --header "Content-Type:application/zip"
-    --header "file_name:${rel_file}"
+    --header "file-name:${rel_file}"
   )
 
   local header_var
@@ -716,7 +716,7 @@ function run_app_import_rest() {
     -sS
     -X POST
     --header "Content-Type:text/plain"
-    --header "target_app_id:${targetappid}"
+    --header "target-app-id:${targetappid}"
     --header "original-app-id:${originalappid}"
 
   )
