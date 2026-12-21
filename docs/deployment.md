@@ -187,7 +187,7 @@ Any higher level is accepted. Before that check, `apply.sh` compares the `c_vers
 
 
 
-By specifying the ``-i/--init`` flag, an init release is retrieved from the depot and then applied. Schema clearing is opt-in and requires ``CLEAR_SCHEMA_ON_INIT=YES`` in ``apply.env`` or the environment. If no password is stored in the apply.env (this is recommended), it will be requested at the very beginning. Before an init release is applied, dbFlow asks you to confirm. In [CI mode](#ci-mode) this question is skipped.
+By specifying the ``-i/--init`` flag, an init release is retrieved from the depot and then applied. Schema clearing is opt-in and requires ``CLEAR_SCHEMA_ON_INIT=YES`` in ``apply.env`` or the environment. Schema clearing keeps the objects named ``REST_COMPILE``, ``REST_COMPILE_CONFIG`` and ``REST_COMPILE_LOGS`` (rest_compile, the endpoint of REST mode), in every connection mode: a project object of the same name is not dropped either. If no password is stored in the apply.env (this is recommended), it will be requested at the very beginning. Before an init release is applied, dbFlow asks you to confirm. In [CI mode](#ci-mode) this question is skipped.
 
 
 ```shell
