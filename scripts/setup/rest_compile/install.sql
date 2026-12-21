@@ -1,6 +1,6 @@
 -- Auto-generated install script
 -- Source definition: install.def
--- Generated at: 2026-12-19 17:39:15 +0100
+-- Generated at: 2026-12-21 08:28:57 +0100
 
 set define off
 
@@ -9,14 +9,22 @@ prompt >> Executing rest_compile_logs.sql
 -- =====================================================================
 -- Begin File: rest_compile_logs.sql
 -- =====================================================================
+-- One row per call of a mutating endpoint (compile, compileschema, impapp,
+-- rmstaticfile), rejected calls included (#132). Metadata only: no column
+-- holds the script content or the payload.
 drop table if exists rest_compile_logs;
 create table rest_compile_logs (
-    rcl_id         number generated always as identity,
-    rcl_fname      varchar2(4000 char),
-    rcl_content    clob,
-    rcl_payload    blob,
-    rcl_content_type varchar2(255 char),
-    rcl_is_zip     varchar2(1 char)
+    rcl_id             number generated always as identity primary key,
+    rcl_time           timestamp with time zone default systimestamp not null,
+    rcl_endpoint       varchar2(30 char)   not null,
+    rcl_file_name      varchar2(4000 char),
+    rcl_payload_size   number,
+    rcl_payload_sha256 varchar2(64 char),
+    rcl_result         varchar2(10 char)   not null
+                       constraint rest_compile_logs_result_ck check (rcl_result in ('SUCCESS', 'ERROR')),
+    rcl_http_status    number(3)           not null,
+    rcl_client         varchar2(255 char),
+    rcl_remote_ip      varchar2(255 char)
 );
 
 -- =====================================================================
@@ -113,6 +121,20 @@ create or replace package rest_compile is
     function run_content(p_fname          in varchar2,
                          p_script_content in clob) return json_object_t;
 
+    -- impapp (#131): an application is always imported into the module's
+    -- own schema (the owner of rest_compile) and the APEX workspace that
+    -- schema belongs to. A requested target is optional; when it is given and
+    -- differs (case-insensitive), the answer is a rejection
+    -- {success:false, error:'Bad Request', status:400, message naming the
+    -- expected value} and nothing is imported.
+    -- import_target resolves the target: {workspace, schema} or the 400 answer.
+    function import_target(p_to_workspace in varchar2,
+                           p_to_schema    in varchar2) return json_object_t;
+    function import_app(p_app_file_content in clob,
+                        p_to_workspace     in varchar2,
+                        p_to_schema        in varchar2,
+                        p_application_id   in number) return json_object_t;
+
     procedure import_app_rest( p_app_file_content   in clob,
                                 p_to_workspace       in varchar2,
                                 p_to_schema          in varchar2,
@@ -139,7 +161,11 @@ create or replace package rest_compile is
     -- Set the client token for the current request. Each ORDS handler binds the
     -- x-dbflow-token request header to a parameter and passes it here, because an
     -- undeclared custom header is not exposed via owa_util.get_cgi_env.
-    procedure set_request_token(p_token in varchar2);
+    -- p_client: the ORDS :current_user (the OAuth client_id; null in
+    -- token-only mode). The mutating endpoints log the client's name in
+    -- rest_compile_logs (#132).
+    procedure set_request_token(p_token  in varchar2,
+                                p_client in varchar2 default null);
 
     -- API level: the contract with clients, reported by GET /compile
     -- (docs/adr/0005, "Client contract" in readme.md). It only ever goes up.
@@ -149,9 +175,9 @@ create or replace package rest_compile is
     -- file-name, ...) because proxies like Akamai or nginx drop request
     -- headers whose names contain underscores.
     -- Level 4 (dbFlow 4.0.0, the minimum of dbFlow 4.0.0): the security fixes
-    -- of #51: the client token in both modes. Not yet implemented, comes
-    -- with #127: impapp without target_workspace / target_schema and the
-    -- value-only enable-warnings header.
+    -- of #51: the client token in both modes, the value-only enable-warnings
+    -- header (compile_schema, #130), impapp only into the module's own
+    -- workspace and schema (#131).
     -- c_version is informational: the dbFlow release that last changed
     -- rest_compile. apply.sh compares it between the project's copy of the
     -- install script and the submodule's.
@@ -162,7 +188,20 @@ create or replace package rest_compile is
     function get_api_level return number;
     procedure get_info_rest;
 
-    -- schema compilation (response: JSON with errors in user_errors shape)
+    -- schema compilation (response: JSON with errors in user_errors shape).
+    -- p_enable_warnings is a dbms_warning setting string without quotes, e.g.
+    -- ENABLE:ALL,DISABLE:(5050,6009); it applies to this compile only, the
+    -- session's setting is restored afterwards, on errors too. Empty: the
+    -- setting stays as it is. Any other value, and a value dbms_warning
+    -- refuses: a rejection {success:false, error:'Bad Request', status:400,
+    -- message}, nothing is compiled. Only a rejection carries status; every
+    -- other answer, an error response with success false too, is HTTP 200.
+    function compile_schema(p_compile_all      in varchar2,
+                            p_db_folder        in varchar2,
+                            p_enable_warnings  in varchar2,
+                            p_warning_string   in varchar2,
+                            p_warning_excludes in varchar2) return json_object_t;
+
     procedure compile_schema_rest(p_compile_all      in varchar2,
                                   p_db_folder        in varchar2,
                                   p_enable_warnings  in varchar2,
@@ -212,11 +251,31 @@ create or replace package body rest_compile is
     -- true once an ORDS handler has called set_request_token in this session:
     -- rotate_client_token and install_client_token refuse to run then
     g_rest_request  boolean := false;
+    -- request log (#132): ORDS :current_user of the current request and the
+    -- HTTP status its response was given (see set_http_status)
+    g_request_client varchar2(255 char);
+    g_http_status    pls_integer := 200;
 
     -- state for the schema DDL export helpers (see export_schema_rest)
     c_exp_crlf          constant varchar2(10) := chr(13)||chr(10);
     g_exp_objects_found boolean := false;
     g_exp_files         t_array;
+
+    -- enable-warnings carries a dbms_warning setting string, e.g.
+    -- ENABLE:ALL,DISABLE:(5050,6009): entries of
+    -- (ENABLE|DISABLE|ERROR):(ALL|SEVERE|PERFORMANCE|INFORMATIONAL|<number>|(<number>,...)),
+    -- comma separated, case ignored (#130)
+    c_warning_entry constant varchar2(200) :=
+        '(ENABLE|DISABLE|ERROR):(ALL|SEVERE|PERFORMANCE|INFORMATIONAL|[0-9]+|\([0-9]+(,[0-9]+)*\))';
+    c_warning_format constant varchar2(200) :=
+        'a dbms_warning setting without quotes, e.g. ENABLE:ALL,DISABLE:(5050,6009)';
+
+    -- a PL/SQL object of the schema, as user_objects names it (#130)
+    type t_plsql_object is record (
+        object_type user_objects.object_type%type,
+        object_name user_objects.object_name%type
+    );
+    type t_plsql_objects is table of t_plsql_object;
 
     /*
     * ANSI color codes for optional debug output.
@@ -242,11 +301,71 @@ create or replace package body rest_compile is
         g_warning_count := 0;
     end reset_logs;
 
-    procedure set_request_token(p_token in varchar2) is
+    procedure set_request_token(p_token  in varchar2,
+                                p_client in varchar2 default null) is
     begin
-        g_rest_request  := true;
-        g_request_token := lower(trim(p_token));
+        g_rest_request   := true;
+        g_request_token  := lower(trim(p_token));
+        g_request_client := substr(p_client, 1, 255);
+        g_http_status    := 200;
     end set_request_token;
+
+    /*
+    * Set the HTTP status of the response. Use this instead of
+    * owa_util.status_line, so that rest_compile_logs records the status.
+    */
+    procedure set_http_status(p_status in pls_integer,
+                              p_reason in varchar2) is
+    begin
+        g_http_status := p_status;
+        owa_util.status_line(p_status, p_reason, false);
+    end set_http_status;
+
+    -- defined below
+    procedure emit_json_header;
+    procedure emit_json_error_response;
+    procedure emit_json_response(p_response in json_object_t);
+
+    function reason_phrase(p_status in pls_integer) return varchar2 is
+    begin
+        return case p_status
+                   when 400 then 'Bad Request'
+                   when 401 then 'Unauthorized'
+                   else 'Error'
+               end;
+    end reason_phrase;
+
+    /*
+    * The one shape of a rejected request (400, 401): nothing was run.
+    * {success:false, error:<reason phrase>, status:<HTTP status>, message}
+    * Errors while running a script or a compile are not rejections: they are
+    * answered with HTTP 200 and build_error_response (docs/adr/0004).
+    */
+    function rejection(p_status  in pls_integer,
+                       p_message in varchar2) return json_object_t is
+        l_response json_object_t := json_object_t();
+    begin
+        l_response.put('success', false);
+        l_response.put('error', reason_phrase(p_status));
+        l_response.put('status', p_status);
+        l_response.put('message', p_message);
+        return l_response;
+    end rejection;
+
+    -- a response built by rejection: only a rejection carries a status
+    function is_rejection(p_response in json_object_t) return boolean is
+    begin
+        return p_response.has('status');
+    end is_rejection;
+
+    -- answer a rejection with its HTTP status (reason phrase to match)
+    procedure emit_rejection(p_response in json_object_t) is
+        l_status pls_integer := p_response.get_number('status');
+    begin
+        set_http_status(l_status, reason_phrase(l_status));
+        emit_json_header;
+        emit_json_response(p_response);
+    end emit_rejection;
 
     function sha256_hex(p_text in varchar2) return varchar2 is
         l_hash varchar2(64);
@@ -283,10 +402,7 @@ create or replace package body rest_compile is
         l_hash varchar2(64) := client_token_hash;
     begin
         if l_hash is null or g_request_token is null or sha256_hex(g_request_token) <> l_hash then
-            owa_util.status_line(401, 'Unauthorized', false);
-            owa_util.mime_header('application/json', false);
-            owa_util.http_header_close;
-            sys.htp.p('{"success":false,"error":"Unauthorized","message":"Invalid or missing x-dbflow-token header"}');
+            emit_rejection(rejection(401, 'Invalid or missing x-dbflow-token header'));
             return false;
         end if;
         return true;
@@ -418,6 +534,23 @@ create or replace package body rest_compile is
         return l_array;
     end to_json_array_t;
 
+    -- statement_preview without credentials (#133): replaces with ***, case
+    -- ignored, the word after IDENTIFIED BY and the value after password,
+    -- pwd, secret or token followed by = or =>, quoted or not. Matches
+    -- inside longer names too (p_password =>, client_secret =): too much
+    -- hidden is fine, too little is not.
+    function redact_credentials(p_text in clob) return clob is
+        l_text clob;
+    begin
+        l_text := regexp_replace(p_text,
+                                 '(identified[[:space:]]+by[[:space:]]+)("[^"]*"|''[^'']*''|[^[:space:];]+)',
+                                 '\1***', 1, 0, 'i');
+        l_text := regexp_replace(l_text,
+                                 '((password|pwd|secret|token)[[:space:]]*=>?[[:space:]]*)("[^"]*"|''[^'']*''|[^[:space:],;)]+)',
+                                 '\1***', 1, 0, 'i');
+        return l_text;
+    end redact_credentials;
+
     function get_user_errors(p_file_name in varchar2) return json_array_t is
         l_finding json_object_t := json_object_t(); 
         l_return  json_array_t  := json_array_t;
@@ -471,7 +604,7 @@ create or replace package body rest_compile is
         end if;
 
         if p_stmt is not null then
-            l_entry.put('statement_preview', to_json_array_t(p_stmt));
+            l_entry.put('statement_preview', to_json_array_t(redact_credentials(p_stmt)));
         end if;
         if p_user_errors is not null then
             l_entry.put('user_errors', p_user_errors);
@@ -593,27 +726,264 @@ create or replace package body rest_compile is
         p_out_file_content := blob_to_clob_utf8(l_file_content);
     end extract_single_file_from_zip;
 
-    procedure log_request_payload(p_fname        in varchar2,
-                                  p_content      in clob,
-                                  p_payload      in blob,
-                                  p_content_type in varchar2,
-                                  p_is_zip       in boolean) is
+    /*
+    * SHA-256 of a BLOB in plain PL/SQL, as lower-case hex. Fallback of
+    * payload_sha256 where DBMS_CRYPTO is not granted (hosted APEX,
+    * docs/adr/0001); STANDARD_HASH does not take LOBs. 32-bit words are kept
+    * as NUMBER in 0 .. 2^32-1: xor is a + b - 2 * bitand(a, b).
+    */
+    function sha256_blob_plsql(p_payload in blob) return varchar2 is
+        type t_words is table of number index by pls_integer;
+        c_mod   constant number := 4294967296;
+        c_ones  constant number := 4294967295;
+        c_k_hex constant varchar2(512) :=
+               '428a2f9871374491b5c0fbcfe9b5dba53956c25b59f111f1923f82a4ab1c5ed5'
+            || 'd807aa9812835b01243185be550c7dc372be5d7480deb1fe9bdc06a7c19bf174'
+            || 'e49b69c1efbe47860fc19dc6240ca1cc2de92c6f4a7484aa5cb0a9dc76f988da'
+            || '983e5152a831c66db00327c8bf597fc7c6e00bf3d5a7914706ca635114292967'
+            || '27b70a852e1b21384d2c6dfc53380d13650a7354766a0abb81c2c92e92722c85'
+            || 'a2bfe8a1a81a664bc24b8b70c76c51a3d192e819d6990624f40e3585106aa070'
+            || '19a4c1161e376c082748774c34b0bcb5391c0cb34ed8aa4a5b9cca4f682e6ff3'
+            || '748f82ee78a5636f84c878148cc7020890befffaa4506cebbef9a3f7c67178f2';
+        c_h_hex constant varchar2(64) :=
+               '6a09e667bb67ae853c6ef372a54ff53a510e527f9b05688c1f83d9ab5be0cd19';
+        -- bytes read per chunk: 255 blocks of 64, whose hex fits a varchar2
+        c_chunk constant pls_integer := 16320;
+        l_k      t_words;
+        l_h      t_words;
+        l_pow    t_words;
+        l_len    number := nvl(dbms_lob.getlength(p_payload), 0);
+        l_full   number := trunc(l_len / 64);
+        l_offset number := 1;
+        l_amount integer;
+        l_chunk  raw(32767);
+        l_hex    varchar2(32767);
+        l_result varchar2(64);
+
+        function word(p_hex in varchar2, p_index in pls_integer) return number is
+        begin
+            return to_number(substr(p_hex, p_index * 8 + 1, 8), 'XXXXXXXX');
+        end word;
+
+        function bxor(a in number, b in number) return number is
+        begin
+            return a + b - 2 * bitand(a, b);
+        end bxor;
+
+        function rotr(x in number, n in pls_integer) return number is
+        begin
+            return trunc(x / l_pow(n)) + mod(x, l_pow(n)) * l_pow(32 - n);
+        end rotr;
+
+        function shr(x in number, n in pls_integer) return number is
+        begin
+            return trunc(x / l_pow(n));
+        end shr;
+
+        -- one 64-byte block, given as 128 hex characters
+        procedure sha256_compress_block(p_block_hex in varchar2) is
+            w  t_words;
+            a  number := l_h(0);
+            b  number := l_h(1);
+            c  number := l_h(2);
+            d  number := l_h(3);
+            e  number := l_h(4);
+            f  number := l_h(5);
+            g  number := l_h(6);
+            hh number := l_h(7);
+            s0 number;
+            s1 number;
+            t1 number;
+            t2 number;
+        begin
+            for i in 0 .. 15 loop
+                w(i) := word(p_block_hex, i);
+            end loop;
+            for i in 16 .. 63 loop
+                s0 := bxor(bxor(rotr(w(i - 15), 7), rotr(w(i - 15), 18)), shr(w(i - 15), 3));
+                s1 := bxor(bxor(rotr(w(i - 2), 17), rotr(w(i - 2), 19)), shr(w(i - 2), 10));
+                w(i) := mod(w(i - 16) + s0 + w(i - 7) + s1, c_mod);
+            end loop;
+
+            for i in 0 .. 63 loop
+                s1 := bxor(bxor(rotr(e, 6), rotr(e, 11)), rotr(e, 25));
+                t1 := mod(hh + s1 + bxor(bitand(e, f), bitand(c_ones - e, g)) + l_k(i) + w(i), c_mod);
+                s0 := bxor(bxor(rotr(a, 2), rotr(a, 13)), rotr(a, 22));
+                t2 := mod(s0 + bxor(bxor(bitand(a, b), bitand(a, c)), bitand(b, c)), c_mod);
+                hh := g;
+                g  := f;
+                f  := e;
+                e  := mod(d + t1, c_mod);
+                d  := c;
+                c  := b;
+                b  := a;
+                a  := mod(t1 + t2, c_mod);
+            end loop;
+
+            l_h(0) := mod(l_h(0) + a, c_mod);
+            l_h(1) := mod(l_h(1) + b, c_mod);
+            l_h(2) := mod(l_h(2) + c, c_mod);
+            l_h(3) := mod(l_h(3) + d, c_mod);
+            l_h(4) := mod(l_h(4) + e, c_mod);
+            l_h(5) := mod(l_h(5) + f, c_mod);
+            l_h(6) := mod(l_h(6) + g, c_mod);
+            l_h(7) := mod(l_h(7) + hh, c_mod);
+        end sha256_compress_block;
     begin
+        for i in 0 .. 32 loop
+            l_pow(i) := power(2, i);
+        end loop;
+        for i in 0 .. 63 loop
+            l_k(i) := word(c_k_hex, i);
+        end loop;
+        for i in 0 .. 7 loop
+            l_h(i) := word(c_h_hex, i);
+        end loop;
+
+        -- the complete blocks, straight from the payload
+        while l_offset <= l_full * 64 loop
+            l_amount := least(c_chunk, l_full * 64 - l_offset + 1);
+            dbms_lob.read(p_payload, l_amount, l_offset, l_chunk);
+            l_hex := rawtohex(l_chunk);
+            for j in 0 .. l_amount / 64 - 1 loop
+                sha256_compress_block(substr(l_hex, j * 128 + 1, 128));
+            end loop;
+            l_offset := l_offset + l_amount;
+        end loop;
+
+        -- the rest, padded: 0x80, zeros, the length in bits as 64-bit integer
+        l_hex := null;
+        if l_len > l_full * 64 then
+            l_hex := rawtohex(dbms_lob.substr(p_payload, l_len - l_full * 64, l_full * 64 + 1));
+        end if;
+        l_hex := l_hex || '80';
+        while mod(length(l_hex), 128) != 112 loop
+            l_hex := l_hex || '00';
+        end loop;
+        l_hex := l_hex || lpad(to_char(l_len * 8, 'FMXXXXXXXXXXXXXXXX'), 16, '0');
+        for j in 0 .. length(l_hex) / 128 - 1 loop
+            sha256_compress_block(substr(l_hex, j * 128 + 1, 128));
+        end loop;
+
+        for i in 0 .. 7 loop
+            l_result := l_result || lpad(to_char(l_h(i), 'FMXXXXXXXX'), 8, '0');
+        end loop;
+        return lower(l_result);
+    end sha256_blob_plsql;
+
+    /*
+    * SHA-256 of the payload as lower-case hex, null without payload.
+    * DBMS_CRYPTO where granted (called dynamically, so the package compiles
+    * without the grant), else the plain PL/SQL implementation.
+    */
+    function payload_sha256(p_payload in blob) return varchar2 is
+        l_hash raw(32);
+    begin
+        if p_payload is null then
+            return null;
+        end if;
+        begin
+            -- 4 = dbms_crypto.hash_sh256
+            execute immediate 'begin :h := sys.dbms_crypto.hash(:p, 4); end;'
+                using out l_hash, in p_payload;
+            return lower(rawtohex(l_hash));
+        exception
+            when others then
+                return sha256_blob_plsql(p_payload);
+        end;
+    end payload_sha256;
+
+    /*
+    * Request log (#132): one row in rest_compile_logs per call of a mutating
+    * endpoint, rejected calls included. Metadata only, never the script
+    * content or the payload: its size and SHA-256. The HTTP status is the
+    * one set with set_http_status (200 otherwise). Autonomous, so the row
+    * survives a rollback or a failing request. A failure to log does not
+    * fail the request.
+    */
+    procedure log_request(p_endpoint  in varchar2,
+                          p_file_name in varchar2,
+                          p_payload   in blob,
+                          p_success   in boolean) is
+        pragma autonomous_transaction;
+        l_remote_ip varchar2(255 char);
+        l_size      number;
+        l_sha256    varchar2(64);
+        l_result    varchar2(10) := case when p_success then 'SUCCESS' else 'ERROR' end;
+        l_status    pls_integer  := g_http_status;
+        l_client    varchar2(255 char) := g_request_client;
+    begin
+        -- computed here, not in the declarations, so their errors reach the
+        -- handler below; and not in SQL: a private function can't be called there
+        l_size   := dbms_lob.getlength(p_payload);
+        l_sha256 := payload_sha256(p_payload);
+
+        -- with OAuth, ORDS gives the client_id as :current_user: log the
+        -- client's name, or the value as it came when no client has that id
+        if l_client is not null then
+            begin
+                select name
+                  into l_client
+                  from user_ords_clients
+                 where client_id = g_request_client;
+            exception
+                when others then
+                    l_client := g_request_client;
+            end;
+        end if;
+
+        begin
+            l_remote_ip := substr(owa_util.get_cgi_env('REMOTE_ADDR'), 1, 255);
+        exception
+            when others then
+                l_remote_ip := null;
+        end;
+
         insert into rest_compile_logs (
-            rcl_fname,
-            rcl_content,
-            rcl_payload,
-            rcl_content_type,
-            rcl_is_zip
+            rcl_time,
+            rcl_endpoint,
+            rcl_file_name,
+            rcl_payload_size,
+            rcl_payload_sha256,
+            rcl_result,
+            rcl_http_status,
+            rcl_client,
+            rcl_remote_ip
         ) values (
-            p_fname,
-            p_content,
-            p_payload,
-            p_content_type,
-            case when p_is_zip then 'Y' else 'N' end
+            systimestamp,
+            p_endpoint,
+            substr(p_file_name, 1, 4000),
+            l_size,
+            l_sha256,
+            l_result,
+            l_status,
+            l_client,
+            l_remote_ip
         );
         commit;
-    end log_request_payload;
+    exception
+        when others then
+            rollback;
+    end log_request;
+
+    /*
+    * Answer a response built by an endpoint (a rejection with its HTTP
+    * status, anything else with 200) and log the request with its result.
+    */
+    procedure emit_and_log_response(p_response  in json_object_t,
+                                    p_endpoint  in varchar2,
+                                    p_file_name in varchar2,
+                                    p_payload   in blob) is
+    begin
+        if is_rejection(p_response) then
+            emit_rejection(p_response);
+        else
+            emit_json_header;
+            emit_json_response(p_response);
+        end if;
+        log_request(p_endpoint, p_file_name, p_payload,
+                    nvl(p_response.get_boolean('success'), false));
+    end emit_and_log_response;
 
     function normalize_input(p_script in clob) return clob is
         l_clean clob := p_script;
@@ -1755,12 +2125,6 @@ create or replace package body rest_compile is
             l_effective_name := p_request_name;
         end if;
 
-        log_request_payload(p_fname        => l_effective_name,
-                            p_content      => l_script_content,
-                            p_payload      => p_payload,
-                            p_content_type => p_content_type,
-                            p_is_zip       => l_is_zip);
-
         l_info := run_content(p_fname          => l_effective_name,
                               p_script_content => l_script_content);
 
@@ -1780,8 +2144,11 @@ create or replace package body rest_compile is
                                p_payload      in blob,
                                p_content_type in varchar2) is
         l_response json_object_t;
+        -- an empty request body comes as null: log it as 0 bytes
+        l_log_payload blob := case when p_payload is null then empty_blob() else p_payload end;
     begin
         if not check_client_token then
+            log_request('compile', p_request_name, l_log_payload, false);
             return;
         end if;
         owa_util.mime_header('application/json', false);
@@ -1792,6 +2159,7 @@ create or replace package body rest_compile is
                                   p_payload      => p_payload,
                                   p_content_type => p_content_type);
         emit_json_response(l_response);
+        log_request('compile', p_request_name, l_log_payload, nvl(l_response.get_boolean('success'), false));
     end run_payload_rest;
 
     procedure run_content_rest(p_fname          in varchar2,
@@ -1820,64 +2188,105 @@ create or replace package body rest_compile is
 
 
 
-    procedure import_app( p_app_file_content   in clob,
-                         p_to_workspace       in varchar2,
-                         p_to_schema          in varchar2,
-                         p_application_id     in number )  is
-        l_files         apex_t_export_files := apex_t_export_files();
-        l_workspace_id	apex_workspaces.workspace_id%type;
+    function import_target(p_to_workspace in varchar2,
+                           p_to_schema    in varchar2) return json_object_t is
+        -- rest_compile is definer's rights: current_user is its owner
+        l_schema     varchar2(128 char) := sys_context('userenv', 'current_user');
+        l_workspaces apex_t_varchar2;
+        l_workspace  varchar2(255 char);
+        l_target     json_object_t := json_object_t();
     begin
+        if p_to_schema is not null and upper(p_to_schema) != l_schema then
+            return rejection(400, 'target_schema ' || p_to_schema || ' is not allowed: '
+                         || 'rest_compile imports only into its own schema ' || l_schema);
+        end if;
+
+        select upper(workspace_name)
+          bulk collect into l_workspaces
+          from apex_workspace_schemas
+         where schema = l_schema
+         order by workspace_name;
+
+        if l_workspaces.count = 0 then
+            raise_application_error(-20001, 'Schema ' || l_schema || ' is not assigned to an APEX workspace');
+        end if;
+
+        if p_to_workspace is not null then
+            if upper(p_to_workspace) not member of l_workspaces then
+                return rejection(400, 'target_workspace ' || p_to_workspace || ' is not allowed: '
+                             || 'rest_compile imports only into its own workspace '
+                             || apex_string.join(l_workspaces, ', '));
+            end if;
+            l_workspace := upper(p_to_workspace);
+        elsif l_workspaces.count > 1 then
+            return rejection(400, 'Schema ' || l_schema || ' belongs to several workspaces ('
+                         || apex_string.join(l_workspaces, ', ')
+                         || '): send target-workspace with one of them');
+        else
+            l_workspace := l_workspaces(1);
+        end if;
+
+        l_target.put('workspace', l_workspace);
+        l_target.put('schema', l_schema);
+        return l_target;
+    end import_target;
+
+    function import_app(p_app_file_content in clob,
+                        p_to_workspace     in varchar2,
+                        p_to_schema        in varchar2,
+                        p_application_id   in number) return json_object_t is
+        l_target   json_object_t := import_target(p_to_workspace, p_to_schema);
+        l_files    apex_t_export_files := apex_t_export_files();
+        l_response json_object_t := json_object_t();
+    begin
+        if is_rejection(l_target) then
+            return l_target;
+        end if;
 
         l_files.extend(1);
         l_files( 1 ) := apex_t_export_file( 'import-app.sql', p_app_file_content );
 
-        log('Workspace: ' || p_to_workspace);
-        log('Schema: ' || p_to_schema);
+        log('Workspace: ' || l_target.get_string('workspace'));
+        log('Schema: ' || l_target.get_string('schema'));
         log('Application ID: ' || p_application_id);
 
-        -- select workspace_id
-        --   into l_workspace_id
-        --   from apex_workspaces
-        --  where workspace = p_to_workspace;
-
-        -- apex_application_install.set_workspace_id(l_workspace_id);
-
-        apex_util.set_workspace(p_to_workspace);
-        -- apex_application_install.generate_offset;
-        apex_application_install.set_schema( p_to_schema );
-        apex_application_install.set_application_id(p_application_id );
+        apex_util.set_workspace(l_target.get_string('workspace'));
+        apex_application_install.set_schema(l_target.get_string('schema'));
+        apex_application_install.set_application_id(p_application_id);
 
         apex_application_install.install(p_source             => l_files,
                                          p_overwrite_existing => true );
 
+        l_response.put('success', true);
+        append_runtime_logs(l_response);
+        return l_response;
     end import_app;
+
+    -- defined with the export helpers below
+    function clob_to_blob(p_clob in clob) return blob;
 
      procedure import_app_rest( p_app_file_content   in clob,
                                 p_to_workspace       in varchar2,
                                 p_to_schema          in varchar2,
                                 p_application_id     in number) is
-        l_response json_object_t := json_object_t();
+        l_response json_object_t;
     begin
         if not check_client_token then
+            log_request('impapp', null, clob_to_blob(p_app_file_content), false);
             return;
         end if;
         reset_logs;
 
-        owa_util.mime_header('application/json', false);
-        sys.htp.p('Cache-Control: no-cache');
-        owa_util.http_header_close;
+        l_response := import_app(p_app_file_content => p_app_file_content,
+                                 p_to_workspace     => p_to_workspace,
+                                 p_to_schema        => p_to_schema,
+                                 p_application_id   => p_application_id);
 
-        import_app(p_app_file_content => p_app_file_content,
-                   p_to_workspace     => upper(p_to_workspace),
-                   p_to_schema        => upper(p_to_schema),
-                   p_application_id   => p_application_id);
-
-        l_response.put('success', true);
-        append_runtime_logs(l_response);
-        emit_json_response(l_response);
+        emit_and_log_response(l_response, 'impapp', null, clob_to_blob(p_app_file_content));
     exception
         when others then
-            emit_json_response(build_error_response);
+            emit_json_error_response;
+            log_request('impapp', null, clob_to_blob(p_app_file_content), false);
     end import_app_rest;
 
     -- #####################################################################
@@ -2029,38 +2438,159 @@ create or replace package body rest_compile is
         return l_return;
     end get_schema_errors;
 
-    procedure compile_schema_rest(p_compile_all      in varchar2,
-                                  p_db_folder        in varchar2,
-                                  p_enable_warnings  in varchar2,
-                                  p_warning_string   in varchar2,
-                                  p_warning_excludes in varchar2) is
+    function is_valid_warning_setting(p_value in varchar2) return boolean is
+    begin
+        -- no whitespace or control characters at all, so that $ cannot
+        -- match before a trailing line feed
+        return regexp_instr(p_value, '[[:space:][:cntrl:]]') = 0
+           and regexp_like(p_value, '^' || c_warning_entry || '(,' || c_warning_entry || ')*$', 'i');
+    end is_valid_warning_setting;
+
+    -- dbms_utility.compile_schema compiles an invalid object with the
+    -- settings it was last compiled with, not with the session's: only an
+    -- explicit ALTER ... COMPILE picks up the setting of enable-warnings
+    -- (#130). The PL/SQL objects to compile that way: all of them with
+    -- compile-all, otherwise the invalid ones. rest_compile itself is left
+    -- out: it is running, and compiling it would wait for itself.
+    function plsql_objects_to_recompile(p_compile_all in boolean) return t_plsql_objects is
+        l_objects t_plsql_objects;
+    begin
+        select object_type, object_name
+          bulk collect into l_objects
+          from user_objects
+         where object_type in ('TYPE', 'PACKAGE', 'PROCEDURE', 'FUNCTION', 'TRIGGER', 'TYPE BODY', 'PACKAGE BODY')
+           and (p_compile_all or status = 'INVALID')
+           and object_name not in ('REST_COMPILE')
+           and object_name not like 'BIN$%'
+         order by case object_type
+                    when 'TYPE'         then 1
+                    when 'PACKAGE'      then 2
+                    when 'PROCEDURE'    then 3
+                    when 'FUNCTION'     then 3
+                    when 'TRIGGER'      then 4
+                    when 'TYPE BODY'    then 5
+                    when 'PACKAGE BODY' then 6
+                  end, object_name;
+        return l_objects;
+    end plsql_objects_to_recompile;
+
+    -- compiles the given objects with the given warning setting and keeps
+    -- every other setting they were compiled with (REUSE SETTINGS: their
+    -- PLSQL_CCFLAGS, optimize level, ...). p_setting is the string
+    -- dbms_warning.get_warning_setting_string returns after it accepted the
+    -- value of enable-warnings, not the header text. A compile error is left
+    -- in user_errors, where get_schema_errors finds it.
+    procedure compile_with_warnings(p_objects in t_plsql_objects,
+                                    p_setting in varchar2) is
+        l_name    varchar2(130);
+        l_clause  varchar2(32767);
+        l_sql     varchar2(32767);
+        e_compiled_with_errors exception;
+        pragma exception_init(e_compiled_with_errors, -24344);
+    begin
+        if not regexp_like(p_setting, '^[A-Za-z0-9:,() ]+$') then
+            raise_application_error(-20001, 'Unexpected warning setting from dbms_warning: ' || p_setting);
+        end if;
+        l_clause := ' plsql_warnings = ' || dbms_assert.enquote_literal(p_setting) || ' reuse settings';
+
+        for i in 1 .. p_objects.count loop
+            l_name := dbms_assert.enquote_name(p_objects(i).object_name, false);
+            l_sql  := case p_objects(i).object_type
+                        when 'PACKAGE'      then 'alter package ' || l_name || ' compile specification'
+                        when 'PACKAGE BODY' then 'alter package ' || l_name || ' compile body'
+                        when 'TYPE'         then 'alter type '    || l_name || ' compile specification'
+                        when 'TYPE BODY'    then 'alter type '    || l_name || ' compile body'
+                        else 'alter ' || lower(p_objects(i).object_type) || ' ' || l_name || ' compile'
+                      end || l_clause;
+            begin
+                execute immediate l_sql;
+            exception
+                when e_compiled_with_errors then
+                    null;
+            end;
+        end loop;
+    end compile_with_warnings;
+
+    function compile_schema(p_compile_all      in varchar2,
+                            p_db_folder        in varchar2,
+                            p_enable_warnings  in varchar2,
+                            p_warning_string   in varchar2,
+                            p_warning_excludes in varchar2) return json_object_t is
         l_response    json_object_t := json_object_t();
         l_info        json_object_t := json_object_t();
         l_errors      json_array_t;
+        l_failed_response json_object_t;
         l_compile_all boolean := upper(nvl(p_compile_all, 'FALSE')) = 'TRUE';
         l_start       number  := dbms_utility.get_time;
+        l_warnings    varchar2(32767) := trim(p_enable_warnings);
+        l_saved       varchar2(32767);
+        l_to_recompile t_plsql_objects;
     begin
-        if not check_client_token then
-            return;
-        end if;
         reset_logs;
-        emit_json_header;
 
-        if trim(p_enable_warnings) is not null then
-            execute immediate rtrim(trim(p_enable_warnings), ';');
+        if l_warnings is not null and not is_valid_warning_setting(l_warnings) then
+            return rejection(400, 'enable-warnings must be ' || c_warning_format
+                || '; nothing was compiled');
         end if;
 
-        -- Never call dbms_session.reset_package here: its deferred reset fires
-        -- when the ORDS handler call ends and wipes ALL package state of the
-        -- pooled session — including the htp/OWA page buffer holding the JSON
-        -- response — before ORDS fetches it (client sees HTTP 555). Stale state
-        -- of recompiled packages is handled by Oracle itself: the next call
-        -- raises ORA-04068 once and reinitializes automatically.
-        dbms_utility.compile_schema(schema => user, compile_all => l_compile_all);
+        -- the setting applies to this compile only: the pooled ORDS session
+        -- gets its own setting back afterwards (one restore below, whatever
+        -- happened in between)
+        if l_warnings is not null then
+            l_saved := dbms_warning.get_warning_setting_string;
+        end if;
 
-        l_errors := get_schema_errors(p_db_folder        => p_db_folder,
-                                      p_warning_string   => p_warning_string,
-                                      p_warning_excludes => p_warning_excludes);
+        begin
+            if l_warnings is not null then
+                begin
+                    dbms_warning.set_warning_setting_string(l_warnings, 'SESSION');
+                exception
+                    when others then
+                        -- the value has the right form, but dbms_warning
+                        -- refuses it (e.g. an unknown warning number)
+                        l_failed_response := rejection(400, 'enable-warnings ' || l_warnings
+                            || ' is refused by dbms_warning (' || sqlerrm
+                            || '); it must be ' || c_warning_format
+                            || '; nothing was compiled');
+                end;
+            end if;
+
+            if l_failed_response is null then
+                -- Never call dbms_session.reset_package here: its deferred reset fires
+                -- when the ORDS handler call ends and wipes ALL package state of the
+                -- pooled session — including the htp/OWA page buffer holding the JSON
+                -- response — before ORDS fetches it (client sees HTTP 555). Stale state
+                -- of recompiled packages is handled by Oracle itself: the next call
+                -- raises ORA-04068 once and reinitializes automatically.
+                if l_warnings is not null then
+                    l_to_recompile := plsql_objects_to_recompile(l_compile_all);
+                end if;
+
+                dbms_utility.compile_schema(schema => user, compile_all => l_compile_all);
+
+                if l_warnings is not null then
+                    compile_with_warnings(l_to_recompile, dbms_warning.get_warning_setting_string);
+                    -- an ALTER ... COMPILE of a specification can invalidate
+                    -- what depends on it: make that valid again
+                    dbms_utility.compile_schema(schema => user, compile_all => false);
+                end if;
+
+                l_errors := get_schema_errors(p_db_folder        => p_db_folder,
+                                              p_warning_string   => p_warning_string,
+                                              p_warning_excludes => p_warning_excludes);
+            end if;
+        exception
+            when others then
+                l_failed_response := build_error_response;
+        end;
+
+        if l_warnings is not null then
+            dbms_warning.set_warning_setting_string(l_saved, 'SESSION');
+        end if;
+
+        if l_failed_response is not null then
+            return l_failed_response;
+        end if;
 
         l_info.put('compile_all', l_compile_all);
         l_info.put('error_count', l_errors.get_size);
@@ -2071,10 +2601,35 @@ create or replace package body rest_compile is
         l_response.put('errors', l_errors);
         l_response.put('info', l_info);
         append_runtime_logs(l_response);
-        emit_json_response(l_response);
+        return l_response;
     exception
         when others then
-            emit_json_response(build_error_response);
+            return build_error_response;
+    end compile_schema;
+
+    procedure compile_schema_rest(p_compile_all      in varchar2,
+                                  p_db_folder        in varchar2,
+                                  p_enable_warnings  in varchar2,
+                                  p_warning_string   in varchar2,
+                                  p_warning_excludes in varchar2) is
+        l_response json_object_t;
+    begin
+        if not check_client_token then
+            log_request('compileschema', null, null, false);
+            return;
+        end if;
+
+        l_response := compile_schema(p_compile_all      => p_compile_all,
+                                     p_db_folder        => p_db_folder,
+                                     p_enable_warnings  => p_enable_warnings,
+                                     p_warning_string   => p_warning_string,
+                                     p_warning_excludes => p_warning_excludes);
+
+        emit_and_log_response(l_response, 'compileschema', null, null);
+    exception
+        when others then
+            emit_json_error_response;
+            log_request('compileschema', null, null, false);
     end compile_schema_rest;
 
     -- #####################################################################
@@ -2294,6 +2849,7 @@ create or replace package body rest_compile is
         end restore_schema;
     begin
         if not check_client_token then
+            log_request('rmstaticfile', p_file_name, null, false);
             return;
         end if;
         reset_logs;
@@ -2322,6 +2878,7 @@ create or replace package body rest_compile is
         l_response.put('removed', l_removed);
         append_runtime_logs(l_response);
         emit_json_response(l_response);
+        log_request('rmstaticfile', p_file_name, null, true);
     exception
         when others then
             declare
@@ -2329,6 +2886,7 @@ create or replace package body rest_compile is
             begin
                 restore_schema;
                 emit_json_response(l_error);
+                log_request('rmstaticfile', p_file_name, null, false);
             end;
     end remove_static_file_rest;
 
@@ -3267,7 +3825,7 @@ end;'
     l_content_type varchar2(255) := :content_type;
     l_fname varchar2(4000) := coalesce(:fname_hy, :fname);
 begin
-  rest_compile.set_request_token(:dbflow_token);
+  rest_compile.set_request_token(:dbflow_token, :current_user);
   rest_compile.run_payload_rest(p_request_name => l_fname,
                                 p_payload      => l_body_blob,
                                 p_content_type => l_content_type);
@@ -3320,7 +3878,7 @@ end;  '
       p_comments       => NULL,
       p_source         =>
 'begin
-  rest_compile.set_request_token(:dbflow_token);
+  rest_compile.set_request_token(:dbflow_token, :current_user);
   rest_compile.import_app_rest( p_app_file_content   => :body_text,
                                 p_to_workspace       => coalesce(:target_workspace_hy, :target_workspace),
                                 p_to_schema          => coalesce(:target_schema_hy, :target_schema),
@@ -3356,7 +3914,7 @@ end;'
       p_source_type        => 'HEADER',
       p_param_type         => 'STRING',
       p_access_method      => 'IN',
-      p_comments           => 'Name of the assigne schema the app should use');
+      p_comments           => 'optional, must be the module''s own schema (#131)');
   ORDS.DEFINE_PARAMETER(
       p_module_name        => 'com.dbflow.deploy',
       p_pattern            => 'impapp',
@@ -3376,7 +3934,7 @@ end;'
       p_source_type        => 'HEADER',
       p_param_type         => 'STRING',
       p_access_method      => 'IN',
-      p_comments           => 'Name of the workspace to import the app to');
+      p_comments           => 'optional, must be the module''s own workspace (#131)');
   ORDS.DEFINE_PARAMETER(
       p_module_name        => 'com.dbflow.deploy',
       p_pattern            => 'impapp',
@@ -3418,7 +3976,7 @@ end;'
       p_comments       => NULL,
       p_source         =>
 'begin
-  rest_compile.set_request_token(:dbflow_token);
+  rest_compile.set_request_token(:dbflow_token, :current_user);
   rest_compile.compile_schema_rest(p_compile_all      => coalesce(:compile_all_hy, :compile_all),
                                    p_db_folder        => coalesce(:db_folder_hy, :db_folder),
                                    p_enable_warnings  => coalesce(:enable_warnings_hy, :enable_warnings),
@@ -3475,7 +4033,7 @@ end;'
       p_source_type        => 'HEADER',
       p_param_type         => 'STRING',
       p_access_method      => 'IN',
-      p_comments           => 'optional ALTER SESSION SET PLSQL_WARNINGS statement');
+      p_comments           => 'optional dbms_warning setting for this compile, without quotes, e.g. ENABLE:ALL,DISABLE:(5050,6009); other values get HTTP 400');
   ORDS.DEFINE_PARAMETER(
       p_module_name        => 'com.dbflow.deploy',
       p_pattern            => 'compileschema',
@@ -3882,7 +4440,7 @@ end;'
       p_comments       => NULL,
       p_source         =>
 'begin
-  rest_compile.set_request_token(:dbflow_token);
+  rest_compile.set_request_token(:dbflow_token, :current_user);
   rest_compile.remove_static_file_rest(p_app_id    => coalesce(:app_id_hy, :app_id),
                                        p_file_name => coalesce(:file_name_hy, :file_name),
                                        p_file_ext  => coalesce(:file_ext_hy, :file_ext));
@@ -4135,15 +4693,20 @@ prompt >> Executing rest_compile_api_priv.sql
 declare
     l_roles_arr    owa.vc_arr;
     l_patterns_arr owa.vc_arr;
+    l_modules_arr  owa.vc_arr;
 begin
     l_roles_arr(1)    := 'DBFLOW_REST_COMPILE_API_ROLE';
     l_patterns_arr(1) := '/dbflow/deploy/*';
+    -- bound to the module as well, so every handler of the module stays
+    -- protected even if a pattern of it does not match (#133)
+    l_modules_arr(1)  := 'com.dbflow.deploy';
 
     --  Define privilige and assign it to the role
     ords.define_privilege(
       p_privilege_name => 'DBFLOW_REST_COMPILE_API_PRIV',
       p_roles          => l_roles_arr,
       p_patterns       => l_patterns_arr,
+      p_modules        => l_modules_arr,
       p_label          => 'dbFlow REST compile',
       p_description    => 'Allow using dbFlow REST compile endpoint'
     );

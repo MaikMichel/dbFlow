@@ -21,16 +21,18 @@ This makes it possible to deploy selected database changes through a controlled 
 The accompanying `install.sql` installs the following pieces:
 
 - the `rest_compile` PL/SQL package, which parses and executes incoming deployment content
-- the `rest_compile_logs` table, which stores the received payload and request metadata for traceability
+- the `rest_compile_logs` table, which records the metadata of every mutating request, see [Request log](#request-log)
 - an ORDS module under `/dbflow/deploy/`
 - REST handlers for script execution and APEX application import
-- ORDS role and privilege definitions required to secure the endpoint
+- ORDS role and privilege definitions required to secure the endpoint (the privilege `DBFLOW_REST_COMPILE_API_PRIV` is bound to the module `com.dbflow.deploy` and to the pattern `/dbflow/deploy/*`)
 
 ## How it works
 
 For script deployment, dbFlow sends a file payload to the ORDS endpoint. `rest_compile` accepts plain text content and also supports ZIP payloads that contain exactly one file. The payload is normalized, split into executable statements, and then executed sequentially in the target schema.
 
 The service returns a JSON response with execution status, statement counters, runtime information, and error details where available. This gives calling tools a machine-readable result that can be used for deployment feedback and troubleshooting.
+
+The `statement_preview` of a log entry hides credentials: case ignored, the word after `identified by` and the value after `password`, `pwd`, `secret` or `token` followed by `=` or `=>` (quoted or not) are replaced with `***`. The match also hits longer names such as `p_password =>` or `client_secret =`, so a preview may hide more than a credential.
 
 ## Endpoints
 
@@ -40,7 +42,7 @@ All endpoints live under the module base path `/dbflow/deploy/` and are protecte
 |--------|------|---------|----------|
 | GET  | `compile` | health check, returns `version` and `api_level` | JSON |
 | POST | `compile` | execute a SQL/PLSQL payload (plain or ZIP) | JSON |
-| POST | `impapp` | import an APEX application | JSON |
+| POST | `impapp` | import an APEX application into the module's own workspace and schema (see [Import target](#client-contract)) | JSON |
 | POST | `compileschema` | recompile all/invalid objects of the schema | JSON |
 | POST | `expapp` | export an APEX application (split files) | ZIP |
 | POST | `expplugin` | export an APEX plugin component | ZIP |
@@ -58,11 +60,29 @@ Endpoint parameters are passed as HTTP request headers. Since version 1.3.0 ever
 
 Clients should always send the hyphen form: reverse proxies and CDNs in front of ORDS (Akamai, nginx with its default `underscores_in_headers off`, ...) silently drop request headers whose names contain underscores, which makes the parameter arrive as `NULL` on the server. The underscore form is kept only for older clients on installations that are reached without such a proxy.
 
+## Request log
+
+Every call of an endpoint that changes the database (`compile`, `compileschema`, `impapp`, `rmstaticfile`) writes one row to `rest_compile_logs`, also when the request is rejected (wrong client token: 401) or fails. The row is written in an autonomous transaction, so it survives a rollback or a failing request.
+
+| Column | Content |
+|--------|---------|
+| `rcl_time` | time of the request (`timestamp with time zone`) |
+| `rcl_endpoint` | the endpoint, e.g. `compile` |
+| `rcl_file_name` | the `file-name` header (`compile`) or the file to remove (`rmstaticfile`) |
+| `rcl_payload_size` | size of the request body in bytes (0 for an empty `compile` body), null for endpoints without a body |
+| `rcl_payload_sha256` | SHA-256 of the request body (hex), null for endpoints without a body |
+| `rcl_result` | `SUCCESS` or `ERROR` (the `success` flag of the JSON response) |
+| `rcl_http_status` | HTTP status of the response; errors in the JSON response are sent with 200 |
+| `rcl_client` | the name of the OAuth client (ORDS gives its `client_id` as `:current_user`, which is looked up in `user_ords_clients`), null in token-only mode |
+| `rcl_remote_ip` | the remote address as ORDS sees it (`REMOTE_ADDR`) |
+
+The script content and the payload are never stored: to check which file was deployed, compare its SHA-256 (`shasum -a 256 <file>` for a plain payload). The read-only endpoints (`GET compile` and the exports) are not logged. Old rows are not cleaned up automatically.
+
 ## Versioning and upgrades
 
 `GET /dbflow/deploy/compile` returns the installed package `version` and an `api_level`. The `api_level` is the contract with clients, see [Client contract](#client-contract). The `version` (`c_version` in `rest_compile.pks`) is only informational: it names the dbFlow release that last changed rest_compile (4.0.0 for `api_level` 4).
 
-Upgrading means updating the dbFlow submodule first and then re-running the install script of your mode (`install.sql` or `install_no_oauth.sql`) in the target schema (all objects are created with `create or replace`, the ORDS module definition is re-applied). The client token and the OAuth client are kept. Note that re-running the install script drops and recreates the `rest_compile_logs` table, so previously logged payloads are lost.
+Upgrading means updating the dbFlow submodule first and then re-running the install script of your mode (`install.sql` or `install_no_oauth.sql`) in the target schema (all objects are created with `create or replace`, the ORDS module definition is re-applied). The client token and the OAuth client are kept. Note that re-running the install script drops and recreates the `rest_compile_logs` table, so previously logged requests are lost.
 
 In a dbFlow project the script to upload lives in `db/_setup/rest_compile/`, a copy that `setup.sh` takes from `.dbFlow/scripts/setup/rest_compile/` (the SQL Workshop upload dialog does not show the hidden `.dbFlow/` folder). `setup.sh --generate` copies only the script of the project's mode, plus this readme. After a submodule update, or after changing `REST_USES_OAUTH`, refresh the copy with:
 
@@ -87,11 +107,15 @@ Clients (dbFlow's `apply.sh`, dbFlux) implement against this section.
 | OAuth | `TRUE` (default) | `install.sql` | `Authorization: Bearer <access token>` (client credentials flow against `REST_OAUTH_TOKEN_URL` with `REST_OAUTH_BASIC_B64`) and `x-dbflow-token: <client token>` |
 | Token only | `FALSE` | `install_no_oauth.sql` | `x-dbflow-token: <client token>` |
 
+To switch an OAuth install to token only, run `disable_oauth_protection.sql`: it deletes the OAuth client `DBFLOW_REST_COMPILE_API_CLIENT`, the privilege and the role. It can be run again without error.
+
 The client token (`REST_CLIENT_TOKEN`) is the secret the install script prints; it is mandatory in both modes. Environment variables override `apply.env`. How the token is created, kept and rotated: see [Client token](#client-token).
 
-**Header names.** The client token goes in `x-dbflow-token`. Parameters go in the hyphen form of their header (see [Request headers](#request-headers)). `enable-warnings` (`compileschema`) carries only a value such as `ENABLE:ALL`, never a whole `alter session` statement; the server builds the statement itself. **Not yet implemented, comes with [#127](https://github.com/MaikMichel/dbFlow/issues/127):** level 4 still accepts and runs the whole statement and does not validate the value yet.
+**Header names.** The client token goes in `x-dbflow-token`. Parameters go in the hyphen form of their header (see [Request headers](#request-headers)). `enable-warnings` (`compileschema`) carries only a `dbms_warning` setting value without quotes, such as `ENABLE:ALL,DISABLE:(5050,6009)`, never a whole `alter session` statement. The value must be, as a whole, a comma-separated list of `(ENABLE|DISABLE|ERROR):(ALL|SEVERE|PERFORMANCE|INFORMATIONAL|<number>|(<number>,...))` entries (case ignored). Any other value, and a value of that form that `dbms_warning` refuses (such as an unknown warning number), gets HTTP 400 with a JSON message naming the expected format, and nothing is compiled. An empty or missing header leaves the warning setting as it is. The server applies the value with `dbms_warning` for this compile only and restores the session's previous setting afterwards, on errors too. The PL/SQL objects it compiles (the invalid ones, all of them with `compile-all`) get this warning setting and keep their other compiler settings, such as `PLSQL_CCFLAGS`.
 
-**Removed parameters.** `impapp` no longer takes `target_workspace` / `target-workspace` or `target_schema` / `target-schema`: an application is always imported into the module's own workspace and schema. Clients do not send them. **Not yet implemented, comes with [#127](https://github.com/MaikMichel/dbFlow/issues/127):** level 4 still takes both parameters, and `apply.sh` still sends them.
+**Import target.** `impapp` always imports into the module's own workspace and schema: the schema that owns `rest_compile` and the APEX workspace it belongs to. Clients do not send `target_workspace` / `target-workspace` or `target_schema` / `target-schema`; `apply.sh` sends neither. A request that still sends one is accepted when the value matches (case ignored), so older clients that send the right target keep working. A value that differs is answered with HTTP 400, `success:false` and a `message` naming the expected workspace or schema, and nothing is imported. Only when the schema belongs to several workspaces does `target-workspace` choose one of them; without it the request is answered with 400. `apply.sh` never sends it, so dbFlow imports no apps through a schema that belongs to several workspaces: install rest_compile into a schema that belongs to exactly one, rather than letting the server guess the workspace.
+
+**Rejected requests.** A request rejected before anything runs (HTTP 400 for invalid input, HTTP 401 for a wrong or missing client token) always has the same JSON body: `success:false`, `error` with the reason phrase (`"Bad Request"`, `"Unauthorized"`), `status` with the HTTP status and a `message`. Errors while running a script or a compile are no rejections: they come with HTTP 200 and `success:false` (docs/adr/0004).
 
 **Reading the answer of `GET compile`.**
 

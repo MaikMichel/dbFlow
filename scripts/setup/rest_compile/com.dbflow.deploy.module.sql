@@ -67,7 +67,7 @@ end;'
     l_content_type varchar2(255) := :content_type;
     l_fname varchar2(4000) := coalesce(:fname_hy, :fname);
 begin
-  rest_compile.set_request_token(:dbflow_token);
+  rest_compile.set_request_token(:dbflow_token, :current_user);
   rest_compile.run_payload_rest(p_request_name => l_fname,
                                 p_payload      => l_body_blob,
                                 p_content_type => l_content_type);
@@ -120,7 +120,7 @@ end;  '
       p_comments       => NULL,
       p_source         =>
 'begin
-  rest_compile.set_request_token(:dbflow_token);
+  rest_compile.set_request_token(:dbflow_token, :current_user);
   rest_compile.import_app_rest( p_app_file_content   => :body_text,
                                 p_to_workspace       => coalesce(:target_workspace_hy, :target_workspace),
                                 p_to_schema          => coalesce(:target_schema_hy, :target_schema),
@@ -156,7 +156,7 @@ end;'
       p_source_type        => 'HEADER',
       p_param_type         => 'STRING',
       p_access_method      => 'IN',
-      p_comments           => 'Name of the assigne schema the app should use');
+      p_comments           => 'optional, must be the module''s own schema (#131)');
   ORDS.DEFINE_PARAMETER(
       p_module_name        => 'com.dbflow.deploy',
       p_pattern            => 'impapp',
@@ -176,7 +176,7 @@ end;'
       p_source_type        => 'HEADER',
       p_param_type         => 'STRING',
       p_access_method      => 'IN',
-      p_comments           => 'Name of the workspace to import the app to');
+      p_comments           => 'optional, must be the module''s own workspace (#131)');
   ORDS.DEFINE_PARAMETER(
       p_module_name        => 'com.dbflow.deploy',
       p_pattern            => 'impapp',
@@ -218,7 +218,7 @@ end;'
       p_comments       => NULL,
       p_source         =>
 'begin
-  rest_compile.set_request_token(:dbflow_token);
+  rest_compile.set_request_token(:dbflow_token, :current_user);
   rest_compile.compile_schema_rest(p_compile_all      => coalesce(:compile_all_hy, :compile_all),
                                    p_db_folder        => coalesce(:db_folder_hy, :db_folder),
                                    p_enable_warnings  => coalesce(:enable_warnings_hy, :enable_warnings),
@@ -275,7 +275,7 @@ end;'
       p_source_type        => 'HEADER',
       p_param_type         => 'STRING',
       p_access_method      => 'IN',
-      p_comments           => 'optional ALTER SESSION SET PLSQL_WARNINGS statement');
+      p_comments           => 'optional dbms_warning setting for this compile, without quotes, e.g. ENABLE:ALL,DISABLE:(5050,6009); other values get HTTP 400');
   ORDS.DEFINE_PARAMETER(
       p_module_name        => 'com.dbflow.deploy',
       p_pattern            => 'compileschema',
@@ -682,7 +682,7 @@ end;'
       p_comments       => NULL,
       p_source         =>
 'begin
-  rest_compile.set_request_token(:dbflow_token);
+  rest_compile.set_request_token(:dbflow_token, :current_user);
   rest_compile.remove_static_file_rest(p_app_id    => coalesce(:app_id_hy, :app_id),
                                        p_file_name => coalesce(:file_name_hy, :file_name),
                                        p_file_ext  => coalesce(:file_ext_hy, :file_ext));

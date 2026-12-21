@@ -53,8 +53,16 @@ The single number the health check of a rest_compile installation reports as its
 _Avoid_: API version, protocol version
 
 **Upgrade**:
-Running the current rest_compile installer again over an existing installation. There is no separate upgrade script: the installer must be safe to re-run, and keeps the client token and the OAuth client. The deployment log is not kept.
+Running the current rest_compile installer again over an existing installation. There is no separate upgrade script: the installer must be safe to re-run, and keeps the client token and the OAuth client. The request log is not kept.
 _Avoid_: reinstall, migration
+
+**Request log**:
+The table `rest_compile_logs`: one row per call of a rest_compile endpoint that changes the database (`compile`, `compileschema`, `impapp`, `rmstaticfile`), rejected calls included. It holds metadata only (time, endpoint, file name, payload size and SHA-256, result, HTTP status, OAuth client, remote address), never the script content or the payload.
+_Avoid_: deployment log, audit log, payload log
+
+**Rejection**:
+A rest_compile answer that refuses a request before anything is run: HTTP 400 for invalid input (an `enable-warnings` value, an `impapp` target) or 401 for a wrong or missing client token, with the body `{success:false, error:<reason phrase>, status, message}`. An error while running a script or a compile is no rejection: it comes back as JSON with HTTP 200 (ADR 0004).
+_Avoid_: validation error, bad request error
 
 ## Running unattended
 

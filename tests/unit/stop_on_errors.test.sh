@@ -87,13 +87,16 @@ chmod +x "${STUB_BIN}/sqlplus"
 # success:true. It also answers STUB_REST_RESPONSE when the SQL in the
 # uploaded ZIP contains STUB_REST_CONTENT_MATCH (whitespace squeezed on both
 # sides, as in the sqlplus stub). A POST to /impapp logs
-# "POST impapp" and answers STUB_IMPAPP_RESPONSE (default success:true).
+# "POST impapp", then "IMPAPP HEADER <header>" per request header, and
+# answers STUB_IMPAPP_RESPONSE (default success:true).
 cat > "${STUB_BIN}/curl" <<'STUB'
 #!/usr/bin/env bash
 method=GET file_name="" payload="" prev=""
 ok_response='{"success":true}'
+headers=()
 for a in "$@"; do
   [[ "${prev}" == "-X" ]] && method="${a}"
+  [[ "${prev}" == "--header" ]] && headers+=("${a}")
   [[ "${prev}" == "--header" && "${a}" == file_name:* ]] && file_name="${a#file_name:}"
   [[ "${prev}" == "--data-binary" ]] && payload="${a#@}"
   prev="${a}"
@@ -105,6 +108,7 @@ if [[ "${method}" == GET ]]; then
 fi
 echo "POST ${url##*/} ${file_name}" >> "${STUB_LOG}"
 if [[ "${url}" == */impapp ]]; then
+  for h in "${headers[@]}"; do echo "IMPAPP HEADER ${h}" >> "${STUB_LOG}"; done
   echo "${STUB_IMPAPP_RESPONSE:-${ok_response}}"
   exit 0
 fi
@@ -403,6 +407,14 @@ project="${WORK}/rest_impapp_ok"
 WITH_APP=1 make_project "${project}" REST t1
 result="$(run_apply "${project}")"
 assert_eq "REST: success:true from /impapp goes on with the deployment" "0" "${result%%|*}"
+# #131: the server always imports into the module's own workspace and schema,
+# so apply.sh sends no target in either header form.
+impapp_headers="$(grep '^IMPAPP HEADER ' "${WORK}/stub.log" | tr '[:upper:]' '[:lower:]')"
+assert_contains "REST: the impapp request still carries the target app id" "target_app_id:" "${impapp_headers}"
+assert_not_contains "REST: the impapp request carries no target_workspace header" "target_workspace" "${impapp_headers}"
+assert_not_contains "REST: the impapp request carries no target-workspace header" "target-workspace" "${impapp_headers}"
+assert_not_contains "REST: the impapp request carries no target_schema header" "target_schema" "${impapp_headers}"
+assert_not_contains "REST: the impapp request carries no target-schema header" "target-schema" "${impapp_headers}"
 
 #########################################
 # Setting APEX apps and REST modules offline / online (#89)

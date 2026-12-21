@@ -35,7 +35,7 @@
 # All tests are non-destructive: nothing is imported, removed or changed.
 # POST /compile only executes harmless anonymous blocks (begin null; end;,
 # a raise_application_error probe, dbms_output) that leave no objects behind;
-# the impapp test targets a non-existing workspace and fails before install.
+# the impapp test targets a foreign workspace and is rejected before install.
 
 set -u
 
@@ -260,6 +260,16 @@ function expect_json_error() {
     t_ok "${name}"
   else
     t_fail "${name}" "expected success:false (HTTP ${RESP_STATUS}): $(body_excerpt)"
+  fi
+}
+
+# a rejected request: HTTP 400 and success:false, nothing was run
+function expect_rejection() {
+  local name="$1"
+  if [[ "${RESP_STATUS}" == "400" ]] && [[ "$(body_json '.success')" == "false" ]]; then
+    t_ok "${name}"
+  else
+    t_fail "${name}" "HTTP ${RESP_STATUS}: $(body_excerpt)"
   fi
 }
 
@@ -515,13 +525,13 @@ else
 fi
 
 # --- POST compileschema with PL/SQL warnings enabled ----------------------
-# exercises the execute-immediate branch for enable-warnings, which is
-# otherwise only hit in production deployments
+# enable-warnings carries a dbms_warning setting value, applied for this
+# compile only (#130)
 
 call_endpoint "${TEST_COMPILE_MAX_TIME}" "compileschema" \
   --header "compile-all: false" \
   --header "db-folder: db" \
-  --header "enable-warnings: alter session set plsql_warnings='ENABLE:ALL'" \
+  --header "enable-warnings: ENABLE:ALL,DISABLE:(5050,6009)" \
   --header "warning-string: WARNING" \
   --header "warning-excludes: 5050,6009"
 
@@ -531,9 +541,29 @@ else
   t_fail "POST compileschema with enable-warnings/warning-string returns success" "HTTP ${RESP_STATUS}: $(body_excerpt)"
 fi
 
-# --- POST impapp (non-destructive: unknown workspace) ---------------------
-# fails inside apex_util.set_workspace before anything is installed; still
-# proves handler wiring, hyphen header bindings and the JSON error contract
+# --- POST compileschema rejects a whole statement in enable-warnings -------
+
+call_endpoint "${TEST_COMPILE_MAX_TIME}" "compileschema" \
+  --header "compile-all: false" \
+  --header "db-folder: db" \
+  --header "enable-warnings: alter session set plsql_warnings='ENABLE:ALL'"
+
+expect_rejection "POST compileschema with a whole ALTER SESSION statement in enable-warnings returns 400"
+
+# --- POST compileschema rejects a value dbms_warning refuses --------------
+
+call_endpoint "${TEST_COMPILE_MAX_TIME}" "compileschema" \
+  --header "compile-all: false" \
+  --header "db-folder: db" \
+  --header "enable-warnings: ENABLE:99999999"
+
+expect_rejection "POST compileschema with a warning number dbms_warning refuses returns 400"
+
+# --- POST impapp (non-destructive: foreign workspace) ---------------------
+# a target other than the module's own workspace/schema is rejected (HTTP
+# 400, #131) before anything is installed; still proves handler wiring,
+# hyphen header bindings and the JSON error contract. No application is
+# ever imported here: an import into the matching target is not tested.
 
 printf -- '-- dbflow smoke test payload, never installed\n' > "${WORK_DIR}/impapp_dummy.sql"
 call_endpoint "${TEST_COMPILE_MAX_TIME}" "impapp" \
@@ -542,7 +572,7 @@ call_endpoint "${TEST_COMPILE_MAX_TIME}" "impapp" \
   --header "target-schema: __DBFLOW_SMOKE_TEST__" \
   --header "target-app-id: 999999999" \
   --data-binary @"${WORK_DIR}/impapp_dummy.sql"
-expect_json_error "POST impapp with unknown workspace returns a JSON error (nothing installed)"
+expect_rejection "POST impapp with a foreign target workspace/schema returns 400 (nothing installed)"
 
 # --- POST expapp -------------------------------------------------------
 

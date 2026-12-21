@@ -83,6 +83,20 @@ create or replace package rest_compile is
     function run_content(p_fname          in varchar2,
                          p_script_content in clob) return json_object_t;
 
+    -- impapp (#131): an application is always imported into the module's
+    -- own schema (the owner of rest_compile) and the APEX workspace that
+    -- schema belongs to. A requested target is optional; when it is given and
+    -- differs (case-insensitive), the answer is a rejection
+    -- {success:false, error:'Bad Request', status:400, message naming the
+    -- expected value} and nothing is imported.
+    -- import_target resolves the target: {workspace, schema} or the 400 answer.
+    function import_target(p_to_workspace in varchar2,
+                           p_to_schema    in varchar2) return json_object_t;
+    function import_app(p_app_file_content in clob,
+                        p_to_workspace     in varchar2,
+                        p_to_schema        in varchar2,
+                        p_application_id   in number) return json_object_t;
+
     procedure import_app_rest( p_app_file_content   in clob,
                                 p_to_workspace       in varchar2,
                                 p_to_schema          in varchar2,
@@ -109,7 +123,11 @@ create or replace package rest_compile is
     -- Set the client token for the current request. Each ORDS handler binds the
     -- x-dbflow-token request header to a parameter and passes it here, because an
     -- undeclared custom header is not exposed via owa_util.get_cgi_env.
-    procedure set_request_token(p_token in varchar2);
+    -- p_client: the ORDS :current_user (the OAuth client_id; null in
+    -- token-only mode). The mutating endpoints log the client's name in
+    -- rest_compile_logs (#132).
+    procedure set_request_token(p_token  in varchar2,
+                                p_client in varchar2 default null);
 
     -- API level: the contract with clients, reported by GET /compile
     -- (docs/adr/0005, "Client contract" in readme.md). It only ever goes up.
@@ -119,9 +137,9 @@ create or replace package rest_compile is
     -- file-name, ...) because proxies like Akamai or nginx drop request
     -- headers whose names contain underscores.
     -- Level 4 (dbFlow 4.0.0, the minimum of dbFlow 4.0.0): the security fixes
-    -- of #51: the client token in both modes. Not yet implemented, comes
-    -- with #127: impapp without target_workspace / target_schema and the
-    -- value-only enable-warnings header.
+    -- of #51: the client token in both modes, the value-only enable-warnings
+    -- header (compile_schema, #130), impapp only into the module's own
+    -- workspace and schema (#131).
     -- c_version is informational: the dbFlow release that last changed
     -- rest_compile. apply.sh compares it between the project's copy of the
     -- install script and the submodule's.
@@ -132,7 +150,20 @@ create or replace package rest_compile is
     function get_api_level return number;
     procedure get_info_rest;
 
-    -- schema compilation (response: JSON with errors in user_errors shape)
+    -- schema compilation (response: JSON with errors in user_errors shape).
+    -- p_enable_warnings is a dbms_warning setting string without quotes, e.g.
+    -- ENABLE:ALL,DISABLE:(5050,6009); it applies to this compile only, the
+    -- session's setting is restored afterwards, on errors too. Empty: the
+    -- setting stays as it is. Any other value, and a value dbms_warning
+    -- refuses: a rejection {success:false, error:'Bad Request', status:400,
+    -- message}, nothing is compiled. Only a rejection carries status; every
+    -- other answer, an error response with success false too, is HTTP 200.
+    function compile_schema(p_compile_all      in varchar2,
+                            p_db_folder        in varchar2,
+                            p_enable_warnings  in varchar2,
+                            p_warning_string   in varchar2,
+                            p_warning_excludes in varchar2) return json_object_t;
+
     procedure compile_schema_rest(p_compile_all      in varchar2,
                                   p_db_folder        in varchar2,
                                   p_enable_warnings  in varchar2,

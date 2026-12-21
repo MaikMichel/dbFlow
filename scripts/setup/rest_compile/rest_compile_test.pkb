@@ -1,6 +1,21 @@
 create or replace package body rest_compile_test is
     --%suite(Tests for rest_compile package)
 
+    -- the session's warning setting before a compile_schema test (#130)
+    g_saved_warning_setting varchar2(32767);
+
+    -- request log tests (#132)
+    -- known client token of the request log tests (lower case: set_request_token
+    -- lowers the header value)
+    c_test_token   constant varchar2(64) := 'rc-request-log-test-token';
+    c_test_client  constant varchar2(64) := 'dbflow_test_client';
+    c_test_ip      constant varchar2(64) := '192.0.2.10';
+    -- the spec of rest_compile_config before install_test_token, null if none
+    g_saved_config clob;
+    -- highest rest_compile_logs id before the suite ran: teardown deletes only
+    -- rows after it that the tests wrote, never rows of real requests
+    g_log_id_before_suite number;
+
     g_fixtures constant clob := q'~[
       {
         "name": "collects_plsql_block",
@@ -642,6 +657,20 @@ end;
           return 'false';
         when '$.message' then
           return p_json.get_string('message');
+        when '$.error' then
+          -- a reason phrase in rejections, a boolean in script errors
+          if p_json.get('error') is null then
+            return null;
+          elsif p_json.get('error').is_boolean then
+            return case when p_json.get_boolean('error') then 'true' else 'false' end;
+          end if;
+          return p_json.get_string('error');
+        when '$.status' then
+          return to_char(p_json.get_number('status'));
+        when '$.workspace' then
+          return p_json.get_string('workspace');
+        when '$.schema' then
+          return p_json.get_string('schema');
         when '$.info.total_statements' then
           l_info := treat(p_json.get_object('info') as json_object_t);
           return to_char(l_info.get_number('total_statements'));
@@ -693,12 +722,16 @@ end;
 
     procedure setup_suite is
     begin
-        null;
+        select nvl(max(rcl_id), 0) into g_log_id_before_suite from rest_compile_logs;
     end;
 
+    -- the request log tests write their rows with the remote address
+    -- c_test_ip (TEST-NET-1, never a real client) through init_owa
     procedure teardown_test is
     begin
-        delete from rest_compile_logs;
+        delete from rest_compile_logs
+         where rcl_id > g_log_id_before_suite
+           and rcl_remote_ip = c_test_ip;
         commit;
     end;
 
@@ -1348,7 +1381,6 @@ end;
   procedure runs_plain_blob_payload is
     l_payload   blob;
     l_result    json_object_t;
-    l_log_count number;
   begin
     l_payload := clob_to_blob_utf8(to_clob('begin null; end;' || chr(10) || '/' || chr(10)));
 
@@ -1360,21 +1392,11 @@ end;
     ut.expect(json_value_varchar2(l_result, '$.file_name')).to_equal('plain_payload_test.sql');
     ut.expect(json_value_varchar2(l_result, '$.is_zip')).to_equal('false');
     ut.expect(json_value_varchar2(l_result, '$.info.total_statements')).to_equal('1');
-
-    select count(*)
-      into l_log_count
-      from rest_compile_logs
-     where rcl_fname = 'plain_payload_test.sql'
-       and rcl_is_zip = 'N'
-       and rcl_content_type = 'text/plain';
-
-    ut.expect(l_log_count).to_equal(1);
   end;
 
   procedure runs_single_file_zip_payload is
     l_payload   blob;
     l_result    json_object_t;
-    l_log_count number;
   begin
     l_payload := create_zip_payload(p_file_name    => 'db/ati/demo_zip_payload.sql',
                                     p_file_content => to_clob('begin null; end;' || chr(10) || '/' || chr(10)));
@@ -1387,15 +1409,6 @@ end;
     ut.expect(json_value_varchar2(l_result, '$.file_name')).to_equal('db/ati/demo_zip_payload.sql');
     ut.expect(json_value_varchar2(l_result, '$.is_zip')).to_equal('true');
     ut.expect(json_value_varchar2(l_result, '$.info.total_statements')).to_equal('1');
-
-    select count(*)
-      into l_log_count
-      from rest_compile_logs
-     where rcl_fname = 'db/ati/demo_zip_payload.sql'
-       and rcl_is_zip = 'Y'
-       and rcl_content_type = 'application/zip';
-
-    ut.expect(l_log_count).to_equal(1);
   end;
 
   procedure rejects_multi_file_zip_payload is
@@ -2502,6 +2515,420 @@ end;
     drop_rc_ab_tables;
   end;
 
+    ------ impapp target (#131)
+
+  -- an application id no workspace uses, and a payload that leaves a trace
+  -- (table rc_impapp_marker) if anything of it were run
+  function unused_app_id return number is
+  begin
+    return 987131;
+  end;
+
+  function impapp_marker_payload return clob is
+  begin
+    return to_clob('create table rc_impapp_marker (x number);' || chr(10));
+  end;
+
+  function own_workspace return varchar2 is
+    l_workspace apex_workspace_schemas.workspace_name%type;
+  begin
+    select workspace_name
+      into l_workspace
+      from apex_workspace_schemas
+     where schema = user
+       and rownum = 1;
+    return l_workspace;
+  end;
+
+  procedure expect_nothing_imported is
+    l_count  number;
+    l_app_id number := unused_app_id;
+  begin
+    select count(*) into l_count from user_tables where table_name = 'RC_IMPAPP_MARKER';
+    ut.expect(l_count, 'payload was run').to_equal(0);
+    select count(*) into l_count from apex_applications where application_id = l_app_id;
+    ut.expect(l_count, 'application was installed').to_equal(0);
+  end;
+
+  procedure impapp_rejects_other_workspace is
+    l_result json_object_t;
+  begin
+    l_result := rest_compile.import_app(p_app_file_content => impapp_marker_payload,
+                                        p_to_workspace     => 'NO_SUCH_WORKSPACE_131',
+                                        p_to_schema        => null,
+                                        p_application_id   => unused_app_id);
+
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('false');
+    ut.expect(json_value_varchar2(l_result, '$.status')).to_equal('400');
+    ut.expect(json_value_varchar2(l_result, '$.error')).to_equal('Bad Request');
+    ut.expect(json_value_varchar2(l_result, '$.message')).to_be_like('%NO_SUCH_WORKSPACE_131%');
+    ut.expect(json_value_varchar2(l_result, '$.message')).to_be_like('%' || own_workspace || '%');
+    expect_nothing_imported;
+  end;
+
+  procedure impapp_rejects_other_schema is
+    l_result json_object_t;
+  begin
+    l_result := rest_compile.import_app(p_app_file_content => impapp_marker_payload,
+                                        p_to_workspace     => null,
+                                        p_to_schema        => 'NO_SUCH_SCHEMA_131',
+                                        p_application_id   => unused_app_id);
+
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('false');
+    ut.expect(json_value_varchar2(l_result, '$.status')).to_equal('400');
+    ut.expect(json_value_varchar2(l_result, '$.message')).to_be_like('%NO_SUCH_SCHEMA_131%');
+    ut.expect(json_value_varchar2(l_result, '$.message')).to_be_like('%' || user || '%');
+    expect_nothing_imported;
+  end;
+
+  -- The target is resolved before anything is installed. Installing a real
+  -- application needs an export file: neither this suite nor
+  -- test_endpoints.sh does that.
+  procedure impapp_without_target_uses_own_workspace_and_schema is
+    l_target json_object_t;
+  begin
+    l_target := rest_compile.import_target(p_to_workspace => null,
+                                           p_to_schema    => null);
+
+    ut.expect(json_value_varchar2(l_target, '$.status')).to_be_null;
+    ut.expect(json_value_varchar2(l_target, '$.workspace')).to_equal(own_workspace);
+    ut.expect(json_value_varchar2(l_target, '$.schema')).to_equal(user);
+  end;
+
+  procedure impapp_with_matching_target_uses_own_workspace_and_schema is
+    l_target json_object_t;
+  begin
+    l_target := rest_compile.import_target(p_to_workspace => lower(own_workspace),
+                                           p_to_schema    => lower(user));
+
+    ut.expect(json_value_varchar2(l_target, '$.status')).to_be_null;
+    ut.expect(json_value_varchar2(l_target, '$.workspace')).to_equal(own_workspace);
+    ut.expect(json_value_varchar2(l_target, '$.schema')).to_equal(user);
+  end;
+
+  ---- OAuth module binding (#133)
+
+  procedure oauth_privilege_protects_deploy_module is
+    l_privs   number;
+    l_modules number;
+  begin
+    select count(*)
+      into l_privs
+      from user_ords_privileges
+     where name = 'DBFLOW_REST_COMPILE_API_PRIV';
+
+    if l_privs = 0 then
+      -- token-only install (install_no_oauth.sql): nothing to check
+      return;
+    end if;
+
+    select count(*)
+      into l_modules
+      from user_ords_privilege_modules
+     where privilege_name = 'DBFLOW_REST_COMPILE_API_PRIV'
+       and module_name    = 'com.dbflow.deploy';
+
+    ut.expect(l_modules, 'com.dbflow.deploy bound to DBFLOW_REST_COMPILE_API_PRIV').to_equal(1);
+  end;
+
+  ---- statement_preview redaction (#133)
+
+  -- the statement_preview of an unterminated statement: run_payload does not
+  -- run it, it only logs it as a WARNING with its preview
+  function preview_of(p_script in varchar2) return clob is
+    l_result json_object_t;
+    l_entry  json_object_t;
+  begin
+    l_result := rest_compile.run_payload(p_request_name => 'db/ati/sources/rc_redact.sql',
+                                         p_payload      => clob_to_blob_utf8(to_clob(p_script)),
+                                         p_content_type => 'text/plain');
+    l_entry  := treat(l_result.get_array('log_results').get(0) as json_object_t);
+    ut.expect(l_entry.get_string('status')).to_equal('WARNING');
+    return l_entry.get_array('statement_preview').to_clob;
+  end preview_of;
+
+  procedure preview_redacts_identified_by_quoted is
+    l_preview clob;
+  begin
+    l_preview := preview_of('create user rc_redact_u IDENTIFIED BY "Secret1"');
+
+    ut.expect(l_preview).not_to_be_like('%Secret1%');
+    ut.expect(l_preview).to_equal(to_clob('["create user rc_redact_u IDENTIFIED BY ***"]'));
+  end;
+
+  procedure preview_redacts_identified_by_unquoted is
+    l_preview clob;
+  begin
+    l_preview := preview_of('alter user rc_redact_u identified' || chr(10) ||
+                            '  by Secret2 account unlock');
+
+    ut.expect(l_preview).not_to_be_like('%Secret2%');
+    ut.expect(l_preview).to_equal(to_clob('["alter user rc_redact_u identified","by *** account unlock"]'));
+  end;
+
+  procedure preview_redacts_named_argument is
+    l_preview clob;
+  begin
+    l_preview := preview_of('begin' || chr(10) ||
+                            '  rc_pkg.connect(p_user => ''u'', p_password => ''x1'', p_pwd=>Secret3,' || chr(10) ||
+                            '                 p_client_secret => "s3cr3t", p_TOKEN => ''t0k'');');
+
+    ut.expect(l_preview).not_to_be_like('%x1%');
+    ut.expect(l_preview).not_to_be_like('%Secret3%');
+    ut.expect(l_preview).not_to_be_like('%s3cr3t%');
+    ut.expect(l_preview).not_to_be_like('%t0k%');
+    ut.expect(l_preview).to_be_like('%p_user => ''u''%');
+    ut.expect(l_preview).to_be_like('%p_password => ***%');
+    ut.expect(l_preview).to_be_like('%p_TOKEN => ***%');
+  end;
+
+  procedure preview_redacts_assignment is
+    l_preview clob;
+  begin
+    l_preview := preview_of('select ''token=abc'' a, ''PWD = "Geheim"'' b' || chr(10) ||
+                            '  from dual where secret=x9q');
+
+    ut.expect(l_preview).not_to_be_like('%abc%');
+    ut.expect(l_preview).not_to_be_like('%Geheim%');
+    ut.expect(l_preview).not_to_be_like('%x9q%');
+    ut.expect(l_preview).to_be_like('%token=***%');
+    ut.expect(l_preview).to_be_like('%PWD = ***%');
+  end;
+
+  procedure preview_without_credentials_unchanged is
+    l_preview clob;
+  begin
+    l_preview := preview_of('select token_count, pwd_hint' || chr(10) ||
+                            '  from rc_redact_t where id = 1');
+
+    ut.expect(l_preview).to_equal(to_clob('["select token_count, pwd_hint","from rc_redact_t where id = 1"]'));
+  end;
+
+  ---- compile_schema enable-warnings (#130)
+
+  -- compile_schema and the enable-warnings value (#130). Fixture: procedure
+  -- RC_WRN_P depends on table RC_WRN_T; dropping and recreating the table
+  -- leaves the procedure INVALID, so compile_schema (compile_all false)
+  -- compiles it. RC_WRN_P has no AUTHID clause: with ENABLE:ALL its compile
+  -- reports PLW-05018.
+
+  procedure drop_wrn_fixtures is
+  begin
+    begin
+      execute immediate 'drop procedure rc_wrn_p';
+    exception
+      when others then
+        if sqlcode != -4043 then raise; end if;
+    end;
+    begin
+      execute immediate 'drop table rc_wrn_t purge';
+    exception
+      when others then
+        if sqlcode != -942 then raise; end if;
+    end;
+  end;
+
+  procedure create_invalid_wrn_procedure is
+  begin
+    drop_wrn_fixtures;
+    execute immediate 'create table rc_wrn_t (x number)';
+    execute immediate 'create or replace procedure rc_wrn_p is l_count number; begin select count(*) into l_count from rc_wrn_t; end;';
+    execute immediate 'drop table rc_wrn_t purge';
+    execute immediate 'create table rc_wrn_t (x number)';
+  end;
+
+  function wrn_procedure_status return varchar2 is
+    l_status user_objects.status%type;
+  begin
+    select status into l_status from user_objects where object_name = 'RC_WRN_P' and object_type = 'PROCEDURE';
+    return l_status;
+  end;
+
+  function has_rc_wrn_p_warning(p_errors in json_array_t) return boolean is
+    l_finding json_object_t;
+  begin
+    for i in 0 .. p_errors.get_size - 1 loop
+      l_finding := treat(p_errors.get(i) as json_object_t);
+      if l_finding.get_string('attribute') = 'WARNING'
+         and l_finding.get_string('fileinfo') like '%/rc_wrn_p.sql:%' then
+        return true;
+      end if;
+    end loop;
+    return false;
+  end;
+
+  procedure restore_warning_setting is
+  begin
+    if g_saved_warning_setting is not null then
+      dbms_warning.set_warning_setting_string(g_saved_warning_setting, 'SESSION');
+      g_saved_warning_setting := null;
+    end if;
+    drop_wrn_fixtures;
+  end;
+
+  procedure compile_schema_with_warnings_keeps_other_settings is
+    l_result   json_object_t;
+    l_ccflags  user_plsql_object_settings.plsql_ccflags%type;
+    l_warnings user_plsql_object_settings.plsql_warnings%type;
+  begin
+    g_saved_warning_setting := dbms_warning.get_warning_setting_string;
+    dbms_warning.set_warning_setting_string('DISABLE:ALL', 'SESSION');
+    -- rc_wrn_p is compiled with its own PLSQL_CCFLAGS, then made invalid
+    execute immediate q'[alter session set plsql_ccflags = 'rc_wrn:1']';
+    begin
+      create_invalid_wrn_procedure;
+    exception
+      when others then
+        execute immediate q'[alter session set plsql_ccflags = '']';
+        raise;
+    end;
+    execute immediate q'[alter session set plsql_ccflags = '']';
+
+    l_result := rest_compile.compile_schema(p_compile_all      => 'false',
+                                            p_db_folder        => 'db',
+                                            p_enable_warnings  => 'ENABLE:ALL',
+                                            p_warning_string   => 'WARNING',
+                                            p_warning_excludes => null);
+
+    select plsql_ccflags, plsql_warnings
+      into l_ccflags, l_warnings
+      from user_plsql_object_settings
+     where name = 'RC_WRN_P' and type = 'PROCEDURE';
+
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('true');
+    ut.expect(wrn_procedure_status).to_equal('VALID');
+    ut.expect(l_warnings).to_equal('ENABLE:ALL');
+    ut.expect(l_ccflags).to_equal('rc_wrn:1');
+  end;
+
+  procedure compile_schema_applies_and_restores_warnings is
+    l_result  json_object_t;
+    l_before  varchar2(32767);
+  begin
+    g_saved_warning_setting := dbms_warning.get_warning_setting_string;
+    dbms_warning.set_warning_setting_string('DISABLE:ALL', 'SESSION');
+    l_before := dbms_warning.get_warning_setting_string;
+    create_invalid_wrn_procedure;
+
+    l_result := rest_compile.compile_schema(p_compile_all      => 'false',
+                                            p_db_folder        => 'db',
+                                            p_enable_warnings  => 'ENABLE:ALL',
+                                            p_warning_string   => 'WARNING',
+                                            p_warning_excludes => null);
+
+    ut.expect(json_value_varchar2(l_result, '$.status')).to_be_null;
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('true');
+    ut.expect(wrn_procedure_status).to_equal('VALID');
+    ut.expect(has_rc_wrn_p_warning(l_result.get_array('errors'))).to_be_true;
+    ut.expect(dbms_warning.get_warning_setting_string).to_equal(l_before);
+  end;
+
+  procedure compile_schema_rejects_invalid_warnings_value is
+    type t_values is table of varchar2(4000);
+    l_values t_values := t_values(
+      q'[alter session set plsql_warnings='ENABLE:ALL']',
+      'ENABLE:ALL; drop table rc_wrn_t',
+      'ENABLE:ALL'' drop',
+      'ENABLE:ALL,',
+      'ENABLE:(5050,)',
+      'ENABLE:SEVERE PERFORMANCE',
+      'WARN:ALL');
+    l_result json_object_t;
+    l_before varchar2(32767);
+    l_count  number;
+  begin
+    g_saved_warning_setting := dbms_warning.get_warning_setting_string;
+    dbms_warning.set_warning_setting_string('DISABLE:ALL', 'SESSION');
+    l_before := dbms_warning.get_warning_setting_string;
+
+    for i in 1 .. l_values.count loop
+      create_invalid_wrn_procedure;
+
+      l_result := rest_compile.compile_schema(p_compile_all      => 'false',
+                                              p_db_folder        => 'db',
+                                              p_enable_warnings  => l_values(i),
+                                              p_warning_string   => 'WARNING',
+                                              p_warning_excludes => null);
+
+      ut.expect(json_value_varchar2(l_result, '$.status'), 'status for: ' || l_values(i)).to_equal('400');
+      ut.expect(json_value_varchar2(l_result, '$.error'), 'error for: ' || l_values(i)).to_equal('Bad Request');
+      ut.expect(json_value_varchar2(l_result, '$.success'), 'success for: ' || l_values(i)).to_equal('false');
+      ut.expect(l_result.get_string('message'), 'message for: ' || l_values(i)).to_be_like('%ENABLE:ALL,DISABLE:(5050,6009)%');
+      ut.expect(wrn_procedure_status, 'RC_WRN_P after: ' || l_values(i)).to_equal('INVALID');
+      ut.expect(dbms_warning.get_warning_setting_string, 'setting after: ' || l_values(i)).to_equal(l_before);
+    end loop;
+
+    select count(*) into l_count from user_tables where table_name = 'RC_WRN_T';
+    ut.expect(l_count).to_equal(1);
+  end;
+
+  procedure compile_schema_restores_warnings_on_error is
+    l_result json_object_t;
+    l_before varchar2(32767);
+  begin
+    g_saved_warning_setting := dbms_warning.get_warning_setting_string;
+    dbms_warning.set_warning_setting_string('DISABLE:ALL', 'SESSION');
+    l_before := dbms_warning.get_warning_setting_string;
+    create_invalid_wrn_procedure;
+
+    -- a warning-excludes value that is no number list fails (ORA-01722)
+    -- while the compile result is read, with the warnings enabled
+    l_result := rest_compile.compile_schema(p_compile_all      => 'false',
+                                            p_db_folder        => 'db',
+                                            p_enable_warnings  => 'enable:all,disable:(5050,6009)',
+                                            p_warning_string   => 'WARNING',
+                                            p_warning_excludes => 'not-a-number');
+
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('false');
+    ut.expect(dbms_warning.get_warning_setting_string).to_equal(l_before);
+  end;
+
+  -- passes the format check, but dbms_warning knows no such warning number
+  procedure compile_schema_rejects_value_dbms_warning_refuses is
+    l_result json_object_t;
+    l_before varchar2(32767);
+  begin
+    g_saved_warning_setting := dbms_warning.get_warning_setting_string;
+    dbms_warning.set_warning_setting_string('DISABLE:ALL', 'SESSION');
+    l_before := dbms_warning.get_warning_setting_string;
+    create_invalid_wrn_procedure;
+
+    l_result := rest_compile.compile_schema(p_compile_all      => 'false',
+                                            p_db_folder        => 'db',
+                                            p_enable_warnings  => 'ENABLE:99999999',
+                                            p_warning_string   => 'WARNING',
+                                            p_warning_excludes => null);
+
+    ut.expect(json_value_varchar2(l_result, '$.status')).to_equal('400');
+    ut.expect(json_value_varchar2(l_result, '$.error')).to_equal('Bad Request');
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('false');
+    ut.expect(l_result.get_string('message')).to_be_like('%ENABLE:99999999%');
+    ut.expect(wrn_procedure_status).to_equal('INVALID');
+    ut.expect(dbms_warning.get_warning_setting_string).to_equal(l_before);
+  end;
+
+  procedure compile_schema_without_warnings_value_changes_nothing is
+    l_result json_object_t;
+    l_before varchar2(32767);
+  begin
+    g_saved_warning_setting := dbms_warning.get_warning_setting_string;
+    dbms_warning.set_warning_setting_string('DISABLE:ALL', 'SESSION');
+    l_before := dbms_warning.get_warning_setting_string;
+    create_invalid_wrn_procedure;
+
+    l_result := rest_compile.compile_schema(p_compile_all      => 'false',
+                                            p_db_folder        => 'db',
+                                            p_enable_warnings  => '  ',
+                                            p_warning_string   => 'WARNING',
+                                            p_warning_excludes => null);
+
+    ut.expect(json_value_varchar2(l_result, '$.status')).to_be_null;
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('true');
+    ut.expect(wrn_procedure_status).to_equal('VALID');
+    ut.expect(has_rc_wrn_p_warning(l_result.get_array('errors'))).to_be_false;
+    ut.expect(dbms_warning.get_warning_setting_string).to_equal(l_before);
+  end;
+
     ------
 
    procedure test_multiline_comment_slashs is
@@ -2523,6 +2950,297 @@ end;
 
 
     ut.expect(dbms_lob.instr(l_stmts(1).stmt_text, '/*', 1, 1)).to_be_greater_than(0);
+  end;
+
+  -- ===================================================================
+  -- request log (#132)
+  -- ===================================================================
+
+  -- OWA environment of an ORDS request, so that the _rest endpoints can
+  -- write their response and read the remote address
+  procedure init_owa is
+    l_names  owa.vc_arr;
+    l_values owa.vc_arr;
+  begin
+    l_names(1) := 'REMOTE_ADDR';    l_values(1) := c_test_ip;
+    l_names(2) := 'REQUEST_METHOD'; l_values(2) := 'POST';
+    owa.init_cgi_env(2, l_names, l_values);
+    htp.init;
+  end;
+
+  procedure install_test_token is
+    l_hash varchar2(64);
+  begin
+    g_saved_config := null;
+    for s in (select text
+                from user_source
+               where name = 'REST_COMPILE_CONFIG'
+                 and type = 'PACKAGE'
+               order by line)
+    loop
+      g_saved_config := g_saved_config || s.text;
+    end loop;
+
+    select lower(rawtohex(standard_hash(c_test_token, 'SHA256')))
+      into l_hash
+      from dual;
+
+    execute immediate 'create or replace package rest_compile_config is' || chr(10)
+                   || '  c_client_token_hash constant varchar2(64) := ''' || l_hash || ''';' || chr(10)
+                   || 'end rest_compile_config;';
+    init_owa;
+  end;
+
+  procedure restore_client_token is
+  begin
+    if g_saved_config is not null then
+      execute immediate 'create or replace ' || rtrim(g_saved_config, chr(10));
+    else
+      execute immediate 'drop package rest_compile_config';
+    end if;
+    g_saved_config := null;
+  end;
+
+  -- highest log id before a request: the request's rows have higher ids
+  function last_log_id return number is
+    l_id number;
+  begin
+    select nvl(max(rcl_id), 0) into l_id from rest_compile_logs;
+    return l_id;
+  end;
+
+  -- the one row a request wrote after p_after_id; fails the test on
+  -- no row or more than one
+  function logged_row(p_after_id in number) return rest_compile_logs%rowtype is
+    l_count number;
+    l_row   rest_compile_logs%rowtype;
+  begin
+    select count(*) into l_count from rest_compile_logs where rcl_id > p_after_id;
+    ut.expect(l_count, 'log rows written by the request').to_equal(1);
+
+    select * into l_row from rest_compile_logs where rcl_id > p_after_id;
+    return l_row;
+  end;
+
+  procedure request_log_holds_no_content is
+    l_count number;
+  begin
+    select count(*)
+      into l_count
+      from user_tab_columns
+     where table_name = 'REST_COMPILE_LOGS'
+       and data_type in ('CLOB', 'NCLOB', 'BLOB', 'BFILE', 'LONG', 'LONG RAW');
+
+    ut.expect(l_count).to_equal(0);
+  end;
+
+  procedure compile_logs_success_row is
+    l_after_id number := last_log_id;
+    l_row      rest_compile_logs%rowtype;
+  begin
+    rest_compile.set_request_token(c_test_token, c_test_client);
+    rest_compile.run_payload_rest(p_request_name => 'log_success_test.sql',
+                                  p_payload      => clob_to_blob_utf8(to_clob('begin null; end;' || chr(10) || '/' || chr(10))),
+                                  p_content_type => 'text/plain');
+
+    l_row := logged_row(l_after_id);
+    ut.expect(l_row.rcl_endpoint).to_equal('compile');
+    ut.expect(l_row.rcl_file_name).to_equal('log_success_test.sql');
+    ut.expect(l_row.rcl_payload_size).to_equal(19);
+    -- shasum -a 256 of the 19 bytes 'begin null; end;\n/\n'
+    ut.expect(l_row.rcl_payload_sha256).to_equal('fda11a2aefa3fbc945f0596b28c10932c358e211e96da8b9ba56e84f90ae8bc5');
+    ut.expect(l_row.rcl_result).to_equal('SUCCESS');
+    ut.expect(l_row.rcl_http_status).to_equal(200);
+    ut.expect(l_row.rcl_client).to_equal(c_test_client);
+    ut.expect(l_row.rcl_remote_ip).to_equal(c_test_ip);
+    ut.expect(l_row.rcl_time).to_be_not_null;
+  end;
+
+  procedure empty_compile_logs_zero_size is
+    l_after_id number := last_log_id;
+    l_row      rest_compile_logs%rowtype;
+  begin
+    rest_compile.set_request_token(c_test_token, c_test_client);
+    rest_compile.run_payload_rest(p_request_name => 'log_empty_test.sql',
+                                  p_payload      => null,
+                                  p_content_type => 'text/plain');
+
+    l_row := logged_row(l_after_id);
+    ut.expect(l_row.rcl_endpoint).to_equal('compile');
+    ut.expect(l_row.rcl_payload_size).to_equal(0);
+    -- shasum -a 256 of zero bytes
+    ut.expect(l_row.rcl_payload_sha256).to_equal('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+    ut.expect(l_row.rcl_result).to_equal('SUCCESS');
+  end;
+
+  procedure oauth_client_logged_by_name is
+    l_after_id  number := last_log_id;
+    l_row       rest_compile_logs%rowtype;
+    l_client_id user_ords_clients.client_id%type;
+  begin
+    begin
+      select client_id
+        into l_client_id
+        from user_ords_clients
+       where name = 'DBFLOW_REST_COMPILE_API_CLIENT';
+    exception
+      when no_data_found then
+        return; -- token-only install: no OAuth client to look up
+    end;
+
+    rest_compile.set_request_token(c_test_token, l_client_id);
+    rest_compile.run_payload_rest(p_request_name => 'log_client_test.sql',
+                                  p_payload      => clob_to_blob_utf8(to_clob('begin null; end;' || chr(10) || '/' || chr(10))),
+                                  p_content_type => 'text/plain');
+
+    l_row := logged_row(l_after_id);
+    ut.expect(l_row.rcl_client).to_equal('DBFLOW_REST_COMPILE_API_CLIENT');
+  end;
+
+  procedure failing_compile_logs_error_row is
+    l_after_id number := last_log_id;
+    l_row      rest_compile_logs%rowtype;
+  begin
+    rest_compile.set_request_token(c_test_token, c_test_client);
+    -- a zip with two files is rejected: the response is an error JSON
+    rest_compile.run_payload_rest(p_request_name => 'log_error_test.zip',
+                                  p_payload      => create_zip_payload(p_file_name           => 'a.sql',
+                                                                       p_file_content        => to_clob('select 1 from dual;'),
+                                                                       p_second_file_name    => 'b.sql',
+                                                                       p_second_file_content => to_clob('select 2 from dual;')),
+                                  p_content_type => 'application/zip');
+
+    l_row := logged_row(l_after_id);
+    ut.expect(l_row.rcl_endpoint).to_equal('compile');
+    ut.expect(l_row.rcl_file_name).to_equal('log_error_test.zip');
+    ut.expect(l_row.rcl_result).to_equal('ERROR');
+    -- the error JSON is sent with HTTP 200 (clients read success:false)
+    ut.expect(l_row.rcl_http_status).to_equal(200);
+    ut.expect(l_row.rcl_payload_size).to_be_greater_than(0);
+  end;
+
+  procedure wrong_token_logs_401_row is
+    l_after_id number := last_log_id;
+    l_row      rest_compile_logs%rowtype;
+  begin
+    rest_compile.set_request_token('not-the-client-token', null);
+    rest_compile.run_payload_rest(p_request_name => 'log_401_test.sql',
+                                  p_payload      => clob_to_blob_utf8(to_clob('begin null; end;' || chr(10) || '/' || chr(10))),
+                                  p_content_type => 'text/plain');
+
+    l_row := logged_row(l_after_id);
+    ut.expect(l_row.rcl_endpoint).to_equal('compile');
+    ut.expect(l_row.rcl_file_name).to_equal('log_401_test.sql');
+    ut.expect(l_row.rcl_result).to_equal('ERROR');
+    ut.expect(l_row.rcl_http_status).to_equal(401);
+    ut.expect(l_row.rcl_client).to_be_null;
+    ut.expect(l_row.rcl_remote_ip).to_equal(c_test_ip);
+  end;
+
+  procedure compile_schema_logs_row is
+    l_after_id number := last_log_id;
+    l_row      rest_compile_logs%rowtype;
+  begin
+    rest_compile.set_request_token(c_test_token, c_test_client);
+    rest_compile.compile_schema_rest(p_compile_all      => 'FALSE',
+                                     p_db_folder        => null,
+                                     p_enable_warnings  => null,
+                                     p_warning_string   => null,
+                                     p_warning_excludes => null);
+
+    l_row := logged_row(l_after_id);
+    ut.expect(l_row.rcl_endpoint).to_equal('compileschema');
+    ut.expect(l_row.rcl_result).to_equal('SUCCESS');
+    ut.expect(l_row.rcl_http_status).to_equal(200);
+    ut.expect(l_row.rcl_payload_size).to_be_null;
+    ut.expect(l_row.rcl_payload_sha256).to_be_null;
+  end;
+
+  -- #130's 400 for an invalid enable-warnings value goes through
+  -- set_http_status, so the log row records it (#132)
+  procedure compile_schema_invalid_warnings_logs_400_row is
+    l_after_id number := last_log_id;
+    l_row      rest_compile_logs%rowtype;
+  begin
+    rest_compile.set_request_token(c_test_token, c_test_client);
+    rest_compile.compile_schema_rest(p_compile_all      => 'FALSE',
+                                     p_db_folder        => null,
+                                     p_enable_warnings  => q'[alter session set plsql_warnings='ENABLE:ALL']',
+                                     p_warning_string   => null,
+                                     p_warning_excludes => null);
+
+    l_row := logged_row(l_after_id);
+    ut.expect(l_row.rcl_endpoint).to_equal('compileschema');
+    ut.expect(l_row.rcl_result).to_equal('ERROR');
+    ut.expect(l_row.rcl_http_status).to_equal(400);
+    ut.expect(l_row.rcl_client).to_equal(c_test_client);
+  end;
+
+  procedure impapp_wrong_token_logs_401_row is
+    l_after_id number := last_log_id;
+    l_row      rest_compile_logs%rowtype;
+  begin
+    rest_compile.set_request_token('not-the-client-token', null);
+    rest_compile.import_app_rest(p_app_file_content => impapp_marker_payload,
+                                 p_to_workspace     => null,
+                                 p_to_schema        => null,
+                                 p_application_id   => unused_app_id);
+
+    l_row := logged_row(l_after_id);
+    ut.expect(l_row.rcl_endpoint).to_equal('impapp');
+    ut.expect(l_row.rcl_result).to_equal('ERROR');
+    ut.expect(l_row.rcl_http_status).to_equal(401);
+    ut.expect(l_row.rcl_remote_ip).to_equal(c_test_ip);
+    expect_nothing_imported;
+  end;
+
+  procedure rmstaticfile_wrong_token_logs_401_row is
+    l_after_id number := last_log_id;
+    l_row      rest_compile_logs%rowtype;
+  begin
+    rest_compile.set_request_token('not-the-client-token', null);
+    rest_compile.remove_static_file_rest(p_app_id    => to_char(unused_app_id),
+                                         p_file_name => 'rc_log_401_test.js',
+                                         p_file_ext  => 'js');
+
+    l_row := logged_row(l_after_id);
+    ut.expect(l_row.rcl_endpoint).to_equal('rmstaticfile');
+    ut.expect(l_row.rcl_file_name).to_equal('rc_log_401_test.js');
+    ut.expect(l_row.rcl_result).to_equal('ERROR');
+    ut.expect(l_row.rcl_http_status).to_equal(401);
+    ut.expect(l_row.rcl_remote_ip).to_equal(c_test_ip);
+  end;
+
+  -- the JSON body of the response in the OWA page buffer
+  function response_json return json_object_t is
+    l_page htp.htbuf_arr;
+    l_rows integer := 99999;
+    l_body clob;
+    l_in_body boolean := false;
+  begin
+    owa.get_page(l_page, l_rows);
+    for i in 1 .. l_rows loop
+      if l_in_body then
+        l_body := l_body || l_page(i);
+      elsif ltrim(l_page(i)) like '{%' then
+        l_in_body := true;
+        l_body := l_page(i);
+      end if;
+    end loop;
+    return json_object_t.parse(l_body);
+  end;
+
+  procedure wrong_token_answers_unauthorized_json is
+    l_response json_object_t;
+  begin
+    rest_compile.set_request_token('not-the-client-token', null);
+    ut.expect(rest_compile.check_client_token).to_be_false;
+
+    l_response := response_json;
+    ut.expect(l_response.get_boolean('success')).to_be_false;
+    ut.expect(l_response.get_string('error')).to_equal('Unauthorized');
+    ut.expect(l_response.get_number('status')).to_equal(401);
+    ut.expect(l_response.get_string('message')).to_be_like('%x-dbflow-token%');
   end;
 
 end;
