@@ -68,6 +68,16 @@ assert_matches "build_install.sh: the header names only the def file" \
 assert_matches "build_install.sh: the header names only the def file (no OAuth)" \
   "^-- Source definition: install_no_oauth\.def$" "$(head -n 5 "${TMP}/a/install_no_oauth.sql")"
 
+logs="$(flat "${RC_DIR}/rest_compile_logs.sql")"
+assert_not_matches "rest_compile_logs.sql: no 23ai-only drop table if exists" \
+  "drop table if exists" "${logs}"
+assert_matches "rest_compile_logs.sql: drops the table in PL/SQL" \
+  "execute immediate 'drop table rest_compile_logs[^']*'" "${logs}"
+assert_matches "rest_compile_logs.sql: ignores ORA-00942 (table does not exist)" \
+  "-942" "${logs}"
+assert_matches "rest_compile_logs.sql: then creates the table" \
+  "end; / create table rest_compile_logs" "${logs}"
+
 echo
 echo "${passes} passed, ${failures} failed"
 [[ ${failures} -eq 0 ]]
