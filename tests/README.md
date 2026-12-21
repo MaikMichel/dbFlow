@@ -125,7 +125,9 @@ The REST cases go on with (the failing drop_all step of #68 comes after step 5):
 6. the negative checks: `GET compile` with a wrong client token, with the
    right one plus more characters and without one, and `POST compile` with a
    wrong one and without one, must each get HTTP 401; `impapp` with another
-   `target-workspace` or `target-schema` must get HTTP 400. In OAuth mode every
+   `target-workspace` or `target-schema` must get HTTP 400 with the rejection
+   of that target (`target_workspace ... is not allowed`, `target_schema ...
+   is not allowed`), so a 400 for another reason fails. In OAuth mode every
    request carries a valid access token, so the 401 comes from rest_compile. A
    first `GET compile` with the right credentials must get 200. Any other
    status fails the step

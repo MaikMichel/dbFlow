@@ -84,6 +84,22 @@ rest_expect_status() {
   echo "ok   - ${label}: HTTP ${status}"
 }
 
+# rest_expect_message <label> <json-file> <text> : passes only if the
+# "message" of the answer in <json-file> holds <text>, so a request rejected
+# for another reason than the one under test fails. Prints
+# "ok   - <label>: the answer names <text>" or a FAIL line with the answer;
+# returns 0 or 1.
+rest_expect_message() {
+  local label=$1 file=$2 text=$3 message
+  message="$(tr -d '\n' < "${file}" 2> /dev/null \
+    | sed -n 's/.*"message"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+  if [[ -z "${message}" || "${message}" != *"${text}"* ]]; then
+    echo "FAIL - ${label}: the answer does not name ${text}: $(cat "${file}" 2> /dev/null || echo "no answer in ${file}")"
+    return 1
+  fi
+  echo "ok   - ${label}: the answer names ${text}"
+}
+
 # rest_api_level <json-file> : the api_level of a GET compile answer, nothing
 # if it has none
 rest_api_level() {

@@ -525,7 +525,7 @@ step_release() {
   git -C "${PROJECT_DIR}" ls-remote --tags origin 2.0.0 | grep -q 2.0.0 || { echo "tag 2.0.0 not pushed"; return 1; }
 }
 
-# REST: the negative checks (#51). Each request but the first must be
+# REST: the negative checks (#71). Each request but the first must be
 # rejected with exactly the expected status; the first, with the right
 # credentials, shows the others are not rejected for another reason.
 step_rest_negative() {
@@ -550,12 +550,17 @@ step_rest_negative() {
   rest_expect_status "POST compile without a client token" 401 \
     rest_request - "${payload}" "${answers}/post-missing.json" POST compile \
       "Content-Type: text/plain" "file-name: harness_missing_token.sql" || failed=1
+  # a 400 counts only with the rejection of import_target in rest_compile.pkb
   rest_expect_status "impapp with another target-workspace" 400 \
     rest_request "${token}" "${payload}" "${answers}/impapp-workspace.json" POST impapp \
-      "Content-Type: text/plain" "target-app-id: ${CASE_APP_ID}" "target-workspace: not_${CASE_WORKSPACE}" || failed=1
+      "Content-Type: text/plain" "target-app-id: ${CASE_APP_ID}" "target-workspace: not_${CASE_WORKSPACE}" \
+    && rest_expect_message "impapp with another target-workspace" "${answers}/impapp-workspace.json" \
+      "target_workspace not_${CASE_WORKSPACE} is not allowed" || failed=1
   rest_expect_status "impapp with another target-schema" 400 \
     rest_request "${token}" "${payload}" "${answers}/impapp-schema.json" POST impapp \
-      "Content-Type: text/plain" "target-app-id: ${CASE_APP_ID}" "target-schema: not_${CASE_APP}" || failed=1
+      "Content-Type: text/plain" "target-app-id: ${CASE_APP_ID}" "target-schema: not_${CASE_APP}" \
+    && rest_expect_message "impapp with another target-schema" "${answers}/impapp-schema.json" \
+      "target_schema not_${CASE_APP} is not allowed" || failed=1
   return "${failed}"
 }
 

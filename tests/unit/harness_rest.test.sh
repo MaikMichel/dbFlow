@@ -177,6 +177,29 @@ rest_expect_status "args" 401 echo_args -H "x-dbflow-token: wrong" > /dev/null
 assert_eq "the command gets its arguments" "-H x-dbflow-token: wrong" "$(cat "${WORK}/args")"
 
 #########################################
+# rest_expect_message <label> <json-file> <text>
+#########################################
+
+# a rejection of import_target, as rest_compile answers it
+printf '{"success":false,"error":"Bad Request","status":400,"message":"target_workspace not_ws is not allowed: rest_compile imports only into its own workspace WS"}' \
+  > "${WORK}/impapp-workspace.json"
+printf '{"success":false,"error":"Bad Request","status":400,"message":"enable-warnings must be ..."}' \
+  > "${WORK}/impapp-other.json"
+
+assert_rc "the answer names the expected rejection" 0 \
+  rest_expect_message "target mismatch" "${WORK}/impapp-workspace.json" "target_workspace "
+assert_eq "and says so" "ok   - target mismatch: the answer names target_workspace " "$(cat "${WORK}/rc.out")"
+assert_rc "an unrelated 400 fails" 1 \
+  rest_expect_message "target mismatch" "${WORK}/impapp-other.json" "target_workspace "
+assert_eq "and shows the answer" \
+  "FAIL - target mismatch: the answer does not name target_workspace : $(cat "${WORK}/impapp-other.json")" \
+  "$(cat "${WORK}/rc.out")"
+assert_rc "an answer that is no rejection message fails" 1 \
+  rest_expect_message "target mismatch" "${WORK}/impapp-workspace.json" "target_schema "
+assert_rc "a missing answer fails" 1 \
+  rest_expect_message "target mismatch" "${WORK}/none.json" "target_schema "
+
+#########################################
 # rest_api_level <json-file> / rest_pks_api_level <rest_compile.pks>
 #########################################
 
