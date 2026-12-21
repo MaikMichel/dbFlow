@@ -38,6 +38,13 @@ create or replace package body rest_compile is
     c_warning_format constant varchar2(200) :=
         'a dbms_warning setting without quotes, e.g. ENABLE:ALL,DISABLE:(5050,6009)';
 
+    -- a PL/SQL object of the schema, as user_objects names it (#130)
+    type t_plsql_object is record (
+        object_type user_objects.object_type%type,
+        object_name user_objects.object_name%type
+    );
+    type t_plsql_objects is table of t_plsql_object;
+
     /*
     * ANSI color codes for optional debug output.
     *
@@ -112,6 +119,12 @@ create or replace package body rest_compile is
         l_response.put('message', p_message);
         return l_response;
     end rejection;
+
+    -- a response built by rejection: only a rejection carries a status
+    function is_rejection(p_response in json_object_t) return boolean is
+    begin
+        return p_response.has('status');
+    end is_rejection;
 
     -- answer a rejection with its HTTP status (reason phrase to match)
     procedure emit_rejection(p_response in json_object_t) is
@@ -720,6 +733,25 @@ create or replace package body rest_compile is
         when others then
             rollback;
     end log_request;
+
+    /*
+    * Answer a response built by an endpoint (a rejection with its HTTP
+    * status, anything else with 200) and log the request with its result.
+    */
+    procedure emit_and_log_response(p_response  in json_object_t,
+                                    p_endpoint  in varchar2,
+                                    p_file_name in varchar2,
+                                    p_payload   in blob) is
+    begin
+        if is_rejection(p_response) then
+            emit_rejection(p_response);
+        else
+            emit_json_header;
+            emit_json_response(p_response);
+        end if;
+        log_request(p_endpoint, p_file_name, p_payload,
+                    nvl(p_response.get_boolean('success'), false));
+    end emit_and_log_response;
 
     function normalize_input(p_script in clob) return clob is
         l_clean clob := p_script;
@@ -1881,10 +1913,10 @@ create or replace package body rest_compile is
                                p_content_type in varchar2) is
         l_response json_object_t;
         -- an empty request body comes as null: log it as 0 bytes
-        l_logged   blob := case when p_payload is null then empty_blob() else p_payload end;
+        l_log_payload blob := case when p_payload is null then empty_blob() else p_payload end;
     begin
         if not check_client_token then
-            log_request('compile', p_request_name, l_logged, false);
+            log_request('compile', p_request_name, l_log_payload, false);
             return;
         end if;
         owa_util.mime_header('application/json', false);
@@ -1895,7 +1927,7 @@ create or replace package body rest_compile is
                                   p_payload      => p_payload,
                                   p_content_type => p_content_type);
         emit_json_response(l_response);
-        log_request('compile', p_request_name, l_logged, nvl(l_response.get_boolean('success'), false));
+        log_request('compile', p_request_name, l_log_payload, nvl(l_response.get_boolean('success'), false));
     end run_payload_rest;
 
     procedure run_content_rest(p_fname          in varchar2,
@@ -1931,14 +1963,9 @@ create or replace package body rest_compile is
         l_workspaces apex_t_varchar2;
         l_workspace  varchar2(255 char);
         l_target     json_object_t := json_object_t();
-
-        function rejected(p_message in varchar2) return json_object_t is
-        begin
-            return rejection(400, p_message);
-        end rejected;
     begin
         if p_to_schema is not null and upper(p_to_schema) != l_schema then
-            return rejected('target_schema ' || p_to_schema || ' is not allowed: '
+            return rejection(400, 'target_schema ' || p_to_schema || ' is not allowed: '
                          || 'rest_compile imports only into its own schema ' || l_schema);
         end if;
 
@@ -1954,13 +1981,13 @@ create or replace package body rest_compile is
 
         if p_to_workspace is not null then
             if upper(p_to_workspace) not member of l_workspaces then
-                return rejected('target_workspace ' || p_to_workspace || ' is not allowed: '
+                return rejection(400, 'target_workspace ' || p_to_workspace || ' is not allowed: '
                              || 'rest_compile imports only into its own workspace '
                              || apex_string.join(l_workspaces, ', '));
             end if;
             l_workspace := upper(p_to_workspace);
         elsif l_workspaces.count > 1 then
-            return rejected('Schema ' || l_schema || ' belongs to several workspaces ('
+            return rejection(400, 'Schema ' || l_schema || ' belongs to several workspaces ('
                          || apex_string.join(l_workspaces, ', ')
                          || '): send target-workspace with one of them');
         else
@@ -1980,7 +2007,7 @@ create or replace package body rest_compile is
         l_files    apex_t_export_files := apex_t_export_files();
         l_response json_object_t := json_object_t();
     begin
-        if l_target.has('status') then
+        if is_rejection(l_target) then
             return l_target;
         end if;
 
@@ -1999,6 +2026,7 @@ create or replace package body rest_compile is
                                          p_overwrite_existing => true );
 
         l_response.put('success', true);
+        append_runtime_logs(l_response);
         return l_response;
     end import_app;
 
@@ -2022,15 +2050,7 @@ create or replace package body rest_compile is
                                  p_to_schema        => p_to_schema,
                                  p_application_id   => p_application_id);
 
-        if l_response.has('status') then
-            emit_rejection(l_response);
-        else
-            emit_json_header;
-            append_runtime_logs(l_response);
-            emit_json_response(l_response);
-        end if;
-        log_request('impapp', null, clob_to_blob(p_app_file_content),
-                    nvl(l_response.get_boolean('success'), false));
+        emit_and_log_response(l_response, 'impapp', null, clob_to_blob(p_app_file_content));
     exception
         when others then
             emit_json_error_response;
@@ -2194,16 +2214,16 @@ create or replace package body rest_compile is
            and regexp_like(p_value, '^' || c_warning_entry || '(,' || c_warning_entry || ')*$', 'i');
     end is_valid_warning_setting;
 
-    -- dbms_utility.compile_schema compiles every object with the warning
-    -- setting it was last compiled with, not with the session's: only an
+    -- dbms_utility.compile_schema compiles an invalid object with the
+    -- settings it was last compiled with, not with the session's: only an
     -- explicit ALTER ... COMPILE picks up the setting of enable-warnings
     -- (#130). The PL/SQL objects to compile that way: all of them with
     -- compile-all, otherwise the invalid ones. rest_compile itself is left
     -- out: it is running, and compiling it would wait for itself.
-    function plsql_objects_to_warn(p_compile_all in boolean) return apex_t_varchar2 is
-        l_objects apex_t_varchar2;
+    function plsql_objects_to_recompile(p_compile_all in boolean) return t_plsql_objects is
+        l_objects t_plsql_objects;
     begin
-        select object_type || ':' || object_name
+        select object_type, object_name
           bulk collect into l_objects
           from user_objects
          where object_type in ('TYPE', 'PACKAGE', 'PROCEDURE', 'FUNCTION', 'TRIGGER', 'TYPE BODY', 'PACKAGE BODY')
@@ -2220,27 +2240,36 @@ create or replace package body rest_compile is
                     when 'PACKAGE BODY' then 6
                   end, object_name;
         return l_objects;
-    end plsql_objects_to_warn;
+    end plsql_objects_to_recompile;
 
-    -- compiles the given objects with the session's warning setting; a
-    -- compile error is left in user_errors, where get_schema_errors finds it
-    procedure compile_with_session_warnings(p_objects in apex_t_varchar2) is
-        l_type varchar2(30);
-        l_name varchar2(128);
-        l_sql  varchar2(400);
+    -- compiles the given objects with the given warning setting and keeps
+    -- every other setting they were compiled with (REUSE SETTINGS: their
+    -- PLSQL_CCFLAGS, optimize level, ...). p_setting is the string
+    -- dbms_warning.get_warning_setting_string returns after it accepted the
+    -- value of enable-warnings, not the header text. A compile error is left
+    -- in user_errors, where get_schema_errors finds it.
+    procedure compile_with_warnings(p_objects in t_plsql_objects,
+                                    p_setting in varchar2) is
+        l_name    varchar2(130);
+        l_clause  varchar2(32767);
+        l_sql     varchar2(32767);
         e_compiled_with_errors exception;
         pragma exception_init(e_compiled_with_errors, -24344);
     begin
+        if not regexp_like(p_setting, '^[A-Za-z0-9:,() ]+$') then
+            raise_application_error(-20001, 'Unexpected warning setting from dbms_warning: ' || p_setting);
+        end if;
+        l_clause := ' plsql_warnings = ' || dbms_assert.enquote_literal(p_setting) || ' reuse settings';
+
         for i in 1 .. p_objects.count loop
-            l_type := substr(p_objects(i), 1, instr(p_objects(i), ':') - 1);
-            l_name := substr(p_objects(i), instr(p_objects(i), ':') + 1);
-            l_sql  := case l_type
-                        when 'PACKAGE'      then 'alter package ' || dbms_assert.enquote_name(l_name, false) || ' compile specification'
-                        when 'PACKAGE BODY' then 'alter package ' || dbms_assert.enquote_name(l_name, false) || ' compile body'
-                        when 'TYPE'         then 'alter type '    || dbms_assert.enquote_name(l_name, false) || ' compile specification'
-                        when 'TYPE BODY'    then 'alter type '    || dbms_assert.enquote_name(l_name, false) || ' compile body'
-                        else 'alter ' || lower(l_type) || ' ' || dbms_assert.enquote_name(l_name, false) || ' compile'
-                      end;
+            l_name := dbms_assert.enquote_name(p_objects(i).object_name, false);
+            l_sql  := case p_objects(i).object_type
+                        when 'PACKAGE'      then 'alter package ' || l_name || ' compile specification'
+                        when 'PACKAGE BODY' then 'alter package ' || l_name || ' compile body'
+                        when 'TYPE'         then 'alter type '    || l_name || ' compile specification'
+                        when 'TYPE BODY'    then 'alter type '    || l_name || ' compile body'
+                        else 'alter ' || lower(p_objects(i).object_type) || ' ' || l_name || ' compile'
+                      end || l_clause;
             begin
                 execute immediate l_sql;
             exception
@@ -2248,7 +2277,7 @@ create or replace package body rest_compile is
                     null;
             end;
         end loop;
-    end compile_with_session_warnings;
+    end compile_with_warnings;
 
     function compile_schema(p_compile_all      in varchar2,
                             p_db_folder        in varchar2,
@@ -2258,12 +2287,12 @@ create or replace package body rest_compile is
         l_response    json_object_t := json_object_t();
         l_info        json_object_t := json_object_t();
         l_errors      json_array_t;
-        l_failure     json_object_t;
+        l_failed_response json_object_t;
         l_compile_all boolean := upper(nvl(p_compile_all, 'FALSE')) = 'TRUE';
         l_start       number  := dbms_utility.get_time;
         l_warnings    varchar2(32767) := trim(p_enable_warnings);
         l_saved       varchar2(32767);
-        l_to_warn     apex_t_varchar2;
+        l_to_recompile t_plsql_objects;
     begin
         reset_logs;
 
@@ -2287,14 +2316,14 @@ create or replace package body rest_compile is
                     when others then
                         -- the value has the right form, but dbms_warning
                         -- refuses it (e.g. an unknown warning number)
-                        l_failure := rejection(400, 'enable-warnings ' || l_warnings
+                        l_failed_response := rejection(400, 'enable-warnings ' || l_warnings
                             || ' is refused by dbms_warning (' || sqlerrm
                             || '); it must be ' || c_warning_format
                             || '; nothing was compiled');
                 end;
             end if;
 
-            if l_failure is null then
+            if l_failed_response is null then
                 -- Never call dbms_session.reset_package here: its deferred reset fires
                 -- when the ORDS handler call ends and wipes ALL package state of the
                 -- pooled session — including the htp/OWA page buffer holding the JSON
@@ -2302,13 +2331,13 @@ create or replace package body rest_compile is
                 -- of recompiled packages is handled by Oracle itself: the next call
                 -- raises ORA-04068 once and reinitializes automatically.
                 if l_warnings is not null then
-                    l_to_warn := plsql_objects_to_warn(l_compile_all);
+                    l_to_recompile := plsql_objects_to_recompile(l_compile_all);
                 end if;
 
                 dbms_utility.compile_schema(schema => user, compile_all => l_compile_all);
 
                 if l_warnings is not null then
-                    compile_with_session_warnings(l_to_warn);
+                    compile_with_warnings(l_to_recompile, dbms_warning.get_warning_setting_string);
                     -- an ALTER ... COMPILE of a specification can invalidate
                     -- what depends on it: make that valid again
                     dbms_utility.compile_schema(schema => user, compile_all => false);
@@ -2320,15 +2349,15 @@ create or replace package body rest_compile is
             end if;
         exception
             when others then
-                l_failure := build_error_response;
+                l_failed_response := build_error_response;
         end;
 
         if l_warnings is not null then
             dbms_warning.set_warning_setting_string(l_saved, 'SESSION');
         end if;
 
-        if l_failure is not null then
-            return l_failure;
+        if l_failed_response is not null then
+            return l_failed_response;
         end if;
 
         l_info.put('compile_all', l_compile_all);
@@ -2364,14 +2393,7 @@ create or replace package body rest_compile is
                                      p_warning_string   => p_warning_string,
                                      p_warning_excludes => p_warning_excludes);
 
-        if l_response.has('status') then
-            emit_rejection(l_response);
-        else
-            emit_json_header;
-            emit_json_response(l_response);
-        end if;
-        log_request('compileschema', null, null,
-                    nvl(l_response.get_boolean('success'), false));
+        emit_and_log_response(l_response, 'compileschema', null, null);
     exception
         when others then
             emit_json_error_response;

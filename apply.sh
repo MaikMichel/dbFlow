@@ -624,9 +624,8 @@ function run_sql_file_rest() {
 }
 
 function run_app_import_rest() {
-  local targetschema=$1
-  local targetappid=$2
-  local orginalappid=$3
+  local targetappid=$1
+  local originalappid=$2
 
 
   local expanded_tmp_sql
@@ -703,7 +702,7 @@ function run_app_import_rest() {
 
   copy_debug_artifact "${expanded_tmp_sql}" "app_import"
 
-  timelog "Running APP Import file ${expanded_tmp_sql} on ${targetschema} via REST"
+  timelog "Running APP Import file ${expanded_tmp_sql} via REST"
 
   if [[ -z "${targetappid}" ]]; then
     timelog "REST APP import requires an application ID" "${failure}"
@@ -718,7 +717,7 @@ function run_app_import_rest() {
     -X POST
     --header "Content-Type:text/plain"
     --header "target_app_id:${targetappid}"
-    --header "original-app-id:${orginalappid}"
+    --header "original-app-id:${originalappid}"
 
   )
 
@@ -2112,7 +2111,7 @@ EOF
           fi
         else
           timelog "Installing $line using REST API Num: ${target_app_id} Original Num: ${original_app_id}"
-          if ! run_app_import_rest "${REST_APP_SCHEMA}" "${target_app_id}" "${original_app_id}"; then
+          if ! run_app_import_rest "${target_app_id}" "${original_app_id}"; then
             timelog "ERROR when executing ${line}" "${failure}"
             exit 3
           fi

@@ -13,7 +13,7 @@ create or replace package body rest_compile_test is
     -- the spec of rest_compile_config before install_test_token, null if none
     g_saved_config clob;
     -- highest rest_compile_logs id before the suite ran: teardown deletes only
-    -- rows after it that the tests wrote, never real audit rows
+    -- rows after it that the tests wrote, never rows of real requests
     g_log_id_before_suite number;
 
     g_fixtures constant clob := q'~[
@@ -2764,6 +2764,41 @@ end;
       g_saved_warning_setting := null;
     end if;
     drop_wrn_fixtures;
+  end;
+
+  procedure compile_schema_with_warnings_keeps_other_settings is
+    l_result   json_object_t;
+    l_ccflags  user_plsql_object_settings.plsql_ccflags%type;
+    l_warnings user_plsql_object_settings.plsql_warnings%type;
+  begin
+    g_saved_warning_setting := dbms_warning.get_warning_setting_string;
+    dbms_warning.set_warning_setting_string('DISABLE:ALL', 'SESSION');
+    -- rc_wrn_p is compiled with its own PLSQL_CCFLAGS, then made invalid
+    execute immediate q'[alter session set plsql_ccflags = 'rc_wrn:1']';
+    begin
+      create_invalid_wrn_procedure;
+    exception
+      when others then
+        execute immediate q'[alter session set plsql_ccflags = '']';
+        raise;
+    end;
+    execute immediate q'[alter session set plsql_ccflags = '']';
+
+    l_result := rest_compile.compile_schema(p_compile_all      => 'false',
+                                            p_db_folder        => 'db',
+                                            p_enable_warnings  => 'ENABLE:ALL',
+                                            p_warning_string   => 'WARNING',
+                                            p_warning_excludes => null);
+
+    select plsql_ccflags, plsql_warnings
+      into l_ccflags, l_warnings
+      from user_plsql_object_settings
+     where name = 'RC_WRN_P' and type = 'PROCEDURE';
+
+    ut.expect(json_value_varchar2(l_result, '$.success')).to_equal('true');
+    ut.expect(wrn_procedure_status).to_equal('VALID');
+    ut.expect(l_warnings).to_equal('ENABLE:ALL');
+    ut.expect(l_ccflags).to_equal('rc_wrn:1');
   end;
 
   procedure compile_schema_applies_and_restores_warnings is

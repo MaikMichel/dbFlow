@@ -263,6 +263,16 @@ function expect_json_error() {
   fi
 }
 
+# a rejected request: HTTP 400 and success:false, nothing was run
+function expect_rejection() {
+  local name="$1"
+  if [[ "${RESP_STATUS}" == "400" ]] && [[ "$(body_json '.success')" == "false" ]]; then
+    t_ok "${name}"
+  else
+    t_fail "${name}" "HTTP ${RESP_STATUS}: $(body_excerpt)"
+  fi
+}
+
 # --- OAuth token --------------------------------------------------------
 
 echo "# rest_compile endpoint smoke tests against ${REST_SQL_URL}"
@@ -538,11 +548,7 @@ call_endpoint "${TEST_COMPILE_MAX_TIME}" "compileschema" \
   --header "db-folder: db" \
   --header "enable-warnings: alter session set plsql_warnings='ENABLE:ALL'"
 
-if [[ "${RESP_STATUS}" == "400" ]] && [[ "$(body_json '.success')" == "false" ]]; then
-  t_ok "POST compileschema with a whole ALTER SESSION statement in enable-warnings returns 400"
-else
-  t_fail "POST compileschema with a whole ALTER SESSION statement in enable-warnings returns 400" "HTTP ${RESP_STATUS}: $(body_excerpt)"
-fi
+expect_rejection "POST compileschema with a whole ALTER SESSION statement in enable-warnings returns 400"
 
 # --- POST compileschema rejects a value dbms_warning refuses --------------
 
@@ -551,11 +557,7 @@ call_endpoint "${TEST_COMPILE_MAX_TIME}" "compileschema" \
   --header "db-folder: db" \
   --header "enable-warnings: ENABLE:99999999"
 
-if [[ "${RESP_STATUS}" == "400" ]] && [[ "$(body_json '.success')" == "false" ]]; then
-  t_ok "POST compileschema with a warning number dbms_warning refuses returns 400"
-else
-  t_fail "POST compileschema with a warning number dbms_warning refuses returns 400" "HTTP ${RESP_STATUS}: $(body_excerpt)"
-fi
+expect_rejection "POST compileschema with a warning number dbms_warning refuses returns 400"
 
 # --- POST impapp (non-destructive: foreign workspace) ---------------------
 # a target other than the module's own workspace/schema is rejected (HTTP
@@ -570,11 +572,7 @@ call_endpoint "${TEST_COMPILE_MAX_TIME}" "impapp" \
   --header "target-schema: __DBFLOW_SMOKE_TEST__" \
   --header "target-app-id: 999999999" \
   --data-binary @"${WORK_DIR}/impapp_dummy.sql"
-if [[ "${RESP_STATUS}" == "400" ]] && [[ "$(body_json '.success')" == "false" ]]; then
-  t_ok "POST impapp with a foreign target workspace/schema returns 400 (nothing installed)"
-else
-  t_fail "POST impapp with a foreign target workspace/schema returns 400 (nothing installed)" "HTTP ${RESP_STATUS}: $(body_excerpt)"
-fi
+expect_rejection "POST impapp with a foreign target workspace/schema returns 400 (nothing installed)"
 
 # --- POST expapp -------------------------------------------------------
 

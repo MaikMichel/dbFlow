@@ -305,6 +305,10 @@ create or replace package rest_compile_test is
   --%aftertest(restore_warning_setting)
   procedure compile_schema_applies_and_restores_warnings;
 
+  --%test(compile_schema with a valid enable-warnings value changes only the warning setting of a recompiled object, its PLSQL_CCFLAGS stay)
+  --%aftertest(restore_warning_setting)
+  procedure compile_schema_with_warnings_keeps_other_settings;
+
   --%test(compile_schema with an invalid enable-warnings value (a whole ALTER SESSION statement, an injected statement) gives 400 and compiles nothing)
   --%aftertest(restore_warning_setting)
   procedure compile_schema_rejects_invalid_warnings_value;

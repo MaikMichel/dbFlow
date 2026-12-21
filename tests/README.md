@@ -25,6 +25,7 @@ bash tests/unit/flex_schemas.test.sh
 bash tests/unit/app_id_map_default.test.sh
 bash tests/unit/gentest.test.sh
 bash tests/unit/rest_client_contract.test.sh
+bash tests/unit/rest_oauth_scripts.test.sh
 ```
 
 ## Docker test harness
