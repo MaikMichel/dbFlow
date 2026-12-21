@@ -67,6 +67,38 @@ assert_eq "a driver file's prompts are printed as SQL*Plus prints them, nothing 
 
 indented, lower case" "${actual}"
 
+actual="$(prompts_of <<'EOF_ABBR'
+pro short
+PROM a bit longer
+promp almost
+prompting is no prompt
+prom
+EOF_ABBR
+)"
+assert_eq "the SQL*Plus abbreviations pro, prom and promp are prompts too" \
+"short
+a bit longer
+almost" "${actual}"
+
+actual="$(rest_driver_prompt "prompt -n")"
+assert_eq "a prompt text -n is printed as it is" "-n" "${actual}"
+actual="$(rest_driver_prompt "prompt -e")"
+assert_eq "a prompt text -e is printed as it is" "-e" "${actual}"
+actual="$(rest_driver_prompt 'prompt a\tb')"
+assert_eq "a backslash in a prompt text is printed as it is" 'a\tb' "${actual}"
+
+shopt -u nocasematch
+rest_driver_prompt "Prompt x" > /dev/null
+rest_driver_prompt "select 1" > /dev/null
+shopt -q nocasematch
+assert_eq "nocasematch stays off when it was off" "1" "$?"
+shopt -s nocasematch
+rest_driver_prompt "Prompt x" > /dev/null
+rest_driver_prompt "select 1" > /dev/null
+shopt -q nocasematch
+assert_eq "nocasematch stays on when it was on" "0" "$?"
+shopt -u nocasematch
+
 rest_driver_prompt "@@tables/t_item.sql" > /dev/null
 assert_eq "a line that is no prompt returns 1" "1" "$?"
 rest_driver_prompt "Prompt >>> db/x/tables/t.sql" > /dev/null

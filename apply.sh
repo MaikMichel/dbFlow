@@ -449,22 +449,23 @@ function expand_rest_sql_file() {
 
 # rest_driver_prompt <line>
 # Prints the text of a PROMPT line of a driver file (case ignored, leading
-# blanks allowed), as SQL*Plus prints it, and returns 0; returns 1 for any
-# other line. In REST mode apply.sh walks a driver file itself and sends only
-# the files it calls, so it prints the prompts itself: the apply log then names
-# every file it runs (">>> db/<schema>/<path>") or skips, as in SQLNET mode.
+# blanks allowed, also abbreviated as SQL*Plus allows: PRO, PROM, PROMP), as
+# SQL*Plus prints it, and returns 0; returns 1 for any other line. In REST mode
+# apply.sh walks a driver file itself and sends only the files it calls, so it
+# prints the prompts itself: the apply log then names every file it runs
+# (">>> db/<schema>/<path>") or skips, as in SQLNET mode.
 function rest_driver_prompt() {
-  local line=$1
-  shopt -q nocasematch
-  local nocase=$?
+  local line=$1 rc=1 text
+  local nocase_was_set=NO
+  shopt -q nocasematch && nocase_was_set=YES
   shopt -s nocasematch
-  if [[ "${line}" =~ ^[[:space:]]*prompt([[:space:]]+(.*))?$ ]]; then
-    [[ ${nocase} -eq 0 ]] || shopt -u nocasematch
-    echo "${BASH_REMATCH[2]}"
-    return 0
+  if [[ "${line}" =~ ^[[:space:]]*pro(m(pt?)?)?([[:space:]]+(.*))?$ ]]; then
+    text="${BASH_REMATCH[4]}"
+    rc=0
   fi
-  [[ ${nocase} -eq 0 ]] || shopt -u nocasematch
-  return 1
+  [[ ${nocase_was_set} == "YES" ]] || shopt -u nocasematch
+  [[ ${rc} -eq 0 ]] && printf '%s\n' "${text}"
+  return ${rc}
 }
 
 function run_sql_file_rest() {
