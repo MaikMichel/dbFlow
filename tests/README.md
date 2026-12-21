@@ -29,6 +29,8 @@ bash tests/unit/rest_oauth_scripts.test.sh
 bash tests/unit/env_file_check.test.sh
 bash tests/unit/rest_url_wizard.test.sh
 bash tests/unit/rest_client_hardening.test.sh
+bash tests/unit/harness_rest.test.sh
+bash tests/unit/rest_driver_prompts.test.sh
 ```
 
 ## Docker test harness
@@ -57,12 +59,13 @@ alone takes about 2.5 GB. The DB needs about a minute to become healthy.
 | File | Purpose |
 |---|---|
 | `compose.yml` | services `db`, `ords`, `runner` from the pinned image set; the nginx service (profile `cdn`) comes with #67 |
-| `cases/<case>.env` | one file per test case, plain `KEY=value` lines: `PROJECT`, `PROJECT_MODE`, `CONN_MODE`, `SQLCLI` (REST: `REST_AUTH`, for #71), `DB_APP_USER`, `WORKSPACE`, `APP_ID` (the id of the fixture's app, which the renderer writes into the export; unique on the DB and outside 3000-8999, which APEX reserves; `APP_ID_MAP` is not used), `SMOKE`, `RELEASE`. The schema folders follow from `PROJECT_MODE` (`lib/fixture.sh`) |
+| `cases/<case>.env` | one file per test case, plain `KEY=value` lines: `PROJECT`, `PROJECT_MODE`, `CONN_MODE`, `SQLCLI` (REST: `REST_AUTH`, `oauth` for OAuth mode or `token` for token-only mode), `DB_APP_USER`, `WORKSPACE`, `APP_ID` (the id of the fixture's app, which the renderer writes into the export; unique on the DB and outside 3000-8999, which APEX reserves; `APP_ID_MAP` is not used), `SMOKE`, `RELEASE`. The schema folders follow from `PROJECT_MODE` (`lib/fixture.sh`) |
 | `run.sh` | starts the containers, runs the selected cases one after the other, prints a summary |
 | `lib/case.sh` | the steps of one case, run in the runner |
 | `lib/common.sh` | `case_value`, `log` and `file_mode`, shared by `run.sh`, `lib/case.sh` and the unit tests |
 | `lib/assert.sh` | the pass rule |
 | `lib/fixture.sh` | the fixture renderer: maps the tokens of a fixture version to the case's mode layout and makes it the project's `db/`, `apex/`, `rest/` (the fixture convention is in its header); `fixture_gentest` adds the path coverage of `gentest.sh` (below) |
+| `lib/rest.sh` | the REST cases' helpers: the installer of the case's mode, the values it prints for `apply.env`, the HTTP status, `api_level` and utPLSQL summary checks |
 | `lib/deploy_log.sh` | checks on an apply log: the file that raised an error, and the facts of a `patch_log.expect` |
 | `fixtures/v1`, `fixtures/v2` | the fixture versions (GLOSSARY.md: Fixture), each with its `checks.sql`; v2 also with the `patch_log.expect` of the patch v1 -> v2 |
 
@@ -96,7 +99,18 @@ Steps of every test case:
    their case files must expect it. The step checks `build.env`'s
    `WORKSPACE`, that `apply.env` has no `APP_ID_MAP` and that the install
    created the workspace. It REST-enables the app schema, as a project with
-   REST modules does in `db/_setup`
+   REST modules does in `db/_setup`.
+   **REST cases:** `setup.sh --install` is SQLNET only, so the schema and the
+   workspace come from the project's own `db/_setup` with `CONN_MODE=SQLNET`
+   and the connection given through the environment (ADR 0002). Then the
+   installer of the case's mode (`install.sql` for OAuth mode,
+   `install_no_oauth.sql` for token-only mode) runs non-interactively in the app
+   schema from the project's `db/_setup/rest_compile/` copy, and the client
+   token it prints (and in OAuth mode the OAuth client's `REST_OAUTH_BASIC_B64`)
+   goes into `apply.env`, with `REST_ALLOW_HTTP=TRUE` for the plain http of
+   `http://ords:8080/ords`. Steps 2-5 then deploy through REST. Both modes go
+   straight to ORDS until #67 puts the token-only case behind nginx
+   (`rest_ords_base` in `lib/case.sh`)
 2. fixture v1: `build.sh --init` and `apply.sh --init` on the empty schemas, without schema clearing
 3. fixture v2: `build.sh --patch` and `apply.sh --patch`; the patch's apply log must show
    the facts of `fixtures/v2/patch_log.expect`: `tables/t_item.sql` skipped,
@@ -105,6 +119,27 @@ Steps of every test case:
    raised by `tables/t_item.sql` (ADR 0004)
 5. `apply.sh --init` with `CLEAR_SCHEMA_ON_INIT=YES` must succeed
 6. only with `RELEASE=YES` (single-sqlnet-sqlplus): `release.sh --source develop --target master`
+
+The REST cases go on with (the failing drop_all step of #68 comes after step 5):
+
+6. the negative checks: `GET compile` with a wrong client token, with the
+   right one plus more characters and without one, and `POST compile` with a
+   wrong one and without one, must each get HTTP 401; `impapp` with another
+   `target-workspace` or `target-schema` must get HTTP 400. In OAuth mode every
+   request carries a valid access token, so the 401 comes from rest_compile. A
+   first `GET compile` with the right credentials must get 200. Any other
+   status fails the step
+7. the utPLSQL suite `rest_compile_test`, installed in the app schema for
+   this step only (the installer never installs it) and dropped afterwards.
+   Its output goes to `steps/7-utplsql.out`, not into the step log, as the
+   suite's test names quote errors such as ORA-24344; the step passes when the
+   suite's summary has tests and none failed or errored
+8. an upgrade (GLOSSARY.md: Upgrade): the installer runs again over the
+   installation. It must print no new client token, and in OAuth mode the same
+   `REST_OAUTH_BASIC_B64`; with the credentials in `apply.env` (the old client
+   token, in OAuth mode a new access token of the old OAuth client) `GET
+   compile` must get 200 and report the `api_level` of the submodule's
+   `rest_compile.pks`
 
 `apply.sh` runs in a separate instance folder, as in a real setup. A step
 passes when it exits 0 (step 4: non-zero with ORA-00955), when neither its
@@ -115,8 +150,7 @@ is checked only against what it expects), and when the fixture version's
 connected the way dbFlow connects (ADR 0007: SINGLE as `DB_APP_USER`, MULTI and
 FLEX with `DB_APP_USER` as proxy), so it needs no special privileges; it sees the
 data and logic parts through the fixture's grants to the app schema. After a failed step the later steps
-of the case do not run and are reported as `SKIP`. The REST cases are listed but
-skipped (`SKIP`) until the REST install and steps come with #71. A run whose
+of the case do not run and are reported as `SKIP`. A run whose
 selected cases were all skipped exits 77, not 0, so it does not pass in CI; a
 run with a skipped and a passed case (such as `--smoke`) exits 0.
 
@@ -131,7 +165,7 @@ it sets up the case's folder, the folder holds `case-exit.txt` and
 Environment: `IMAGE_PREFIX`, `HARNESS_OUT`, `HARNESS_PROJECT` (compose
 project name, default `dbflow-harness`), `HARNESS_KEEP=YES` (leave the
 containers running; the next run reuses them, and a case whose schemas exist
-already is installed with `setup.sh --install --force`), `DB_TIMEOUT`.
+already is installed with `setup.sh --install --force`; a REST case first ends the app schema's sessions, which ORDS keeps pooled), `DB_TIMEOUT`.
 
 The passwords the harness uses (`DB_SYS_PWD` from `versions.env`, and the
 `DB_APP_USER` password in `lib/case.sh`) are fixed test values, **not
