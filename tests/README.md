@@ -217,6 +217,11 @@ apply logs in `_log/`), the output of every step in `steps/`, and
 also on an `exit` or an unbound variable in a step; if `case.sh` ends before
 it sets up the case's folder, the folder holds `case-exit.txt` and
 `compose.log`. `run.sh` prints what the folder holds and exits 1.
+When the stack does not start (an image that can't be pulled, a DB that does
+not become healthy), each selected case gets a folder with `compose.log` and
+`run.txt` saying so. A run stopped by SIGINT or SIGTERM (Ctrl-C, CI's step
+timeout or a cancel) writes the same for the case it was running. The logs
+are taken before the containers are removed.
 
 Environment: `IMAGE_PREFIX`, `HARNESS_OUT`, `HARNESS_PROJECT` (compose
 project name, default `dbflow-harness`), `HARNESS_KEEP=YES` (leave the
