@@ -447,6 +447,26 @@ function expand_rest_sql_file() {
   return 0
 }
 
+# rest_driver_prompt <line>
+# Prints the text of a PROMPT line of a driver file (case ignored, leading
+# blanks allowed), as SQL*Plus prints it, and returns 0; returns 1 for any
+# other line. In REST mode apply.sh walks a driver file itself and sends only
+# the files it calls, so it prints the prompts itself: the apply log then names
+# every file it runs (">>> db/<schema>/<path>") or skips, as in SQLNET mode.
+function rest_driver_prompt() {
+  local line=$1
+  shopt -q nocasematch
+  local nocase=$?
+  shopt -s nocasematch
+  if [[ "${line}" =~ ^[[:space:]]*prompt([[:space:]]+(.*))?$ ]]; then
+    [[ ${nocase} -eq 0 ]] || shopt -u nocasematch
+    echo "${BASH_REMATCH[2]}"
+    return 0
+  fi
+  [[ ${nocase} -eq 0 ]] || shopt -u nocasematch
+  return 1
+}
+
 function run_sql_file_rest() {
   local targetschema=$1
   local sql_file=$2
@@ -481,7 +501,9 @@ function run_sql_file_rest() {
     include_base=$(dirname "${sql_file}")
 
     while IFS= read -r line; do
-      if [[ "${line}" =~ ^[[:space:]]*@@([^[:space:];]+) ]]; then
+      if rest_driver_prompt "${line}"; then
+        continue
+      elif [[ "${line}" =~ ^[[:space:]]*@@([^[:space:];]+) ]]; then
         include_file="${BASH_REMATCH[1]}"
         include_path="${include_base}/${include_file}"
 
