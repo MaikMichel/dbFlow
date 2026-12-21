@@ -87,6 +87,50 @@ assert_eq "no SMOKE=YES case: exits 2, no empty matrix" "2" "${rc}"
 assert_eq "no SMOKE=YES case: prints nothing" "" "${out}"
 
 #########################################
+# verdict.sh: the aggregate check harness
+#########################################
+
+# verdict <setup-result> <run> <cases-result> : sets $out and $rc
+verdict() {
+  out="$(bash "${CI_DIR}/verdict.sh" "$@" 2>&1)"
+  rc=$?
+}
+
+verdict success true success
+assert_eq "every case passed: green" "0" "${rc}"
+
+verdict success true failure
+assert_eq "a case failed: red" "1" "${rc}"
+
+verdict success true cancelled
+assert_eq "the cases were cancelled: red" "1" "${rc}"
+
+verdict success true skipped
+assert_eq "the cases were skipped although the run should test: red" "1" "${rc}"
+
+verdict failure "" skipped
+assert_eq "setup failed (no matrix): red" "1" "${rc}"
+
+verdict cancelled "" skipped
+assert_eq "setup cancelled: red" "1" "${rc}"
+
+verdict success false skipped
+assert_eq "a nightly with nothing new: cases skipped as decided, green" "0" "${rc}"
+case "${out}" in
+  *"nothing new"*) pass "a skipped nightly says why" ;;
+  *) fail "a skipped nightly says why" "${out}" ;;
+esac
+
+verdict success false success
+assert_eq "cases ran although setup said skip: red" "1" "${rc}"
+
+verdict success true ""
+assert_eq "no cases result: red" "1" "${rc}"
+
+verdict success maybe success
+assert_eq "an unknown run decision: red" "1" "${rc}"
+
+#########################################
 echo
 echo "${passes} passed, ${failures} failed"
 [[ ${failures} -eq 0 ]]
