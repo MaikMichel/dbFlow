@@ -34,6 +34,7 @@ bash tests/unit/harness_rest.test.sh
 bash tests/unit/harness_cdn.test.sh
 bash tests/unit/harness_hosted.test.sh
 bash tests/unit/rest_driver_prompts.test.sh
+bash tests/unit/harness_ci.test.sh
 ```
 
 ## Docker test harness
@@ -73,6 +74,7 @@ alone takes about 2.5 GB. The DB needs about a minute to become healthy.
 | `lib/steps.sh` | steps 2-5, shared by `lib/case.sh` and the hosted run; the caller brings its own `run_checks` |
 | `lib/deploy_log.sh` | checks on an apply log: the file that raised an error, the error of a failed schema clearing, and the facts of a `patch_log.expect` |
 | `lib/single.sh` | the SINGLE x SQLNET cases' helper: whether `apply.sh` or `exec-sql.sh` stopped on a leftover proxy setup before any step |
+| `ci/matrix.sh`, `ci/nightly.sh`, `ci/verdict.sh` | the logic of `.github/workflows/harness.yml` (CI below) |
 | `manual/hosted-rest.sh`, `lib/hosted.sh` | the hosted run (below) and its helpers |
 | `fixtures/v1`, `fixtures/v2` | the fixture versions (GLOSSARY.md: Fixture), each with its `checks.sql`; v2 also with the `patch_log.expect` of the patch v1 -> v2 |
 
@@ -228,6 +230,49 @@ The passwords the harness uses (`DB_SYS_PWD` from `versions.env`, and the
 `DB_APP_USER` password in `lib/case.sh`) are fixed test values, **not
 secret**; see [Passwords](#passwords) and the [Licence notice](#licence-notice)
 below, which covers the harness too.
+
+## CI: `harness.yml`
+
+`.github/workflows/harness.yml` runs the Docker harness on GitHub, one job per
+test case:
+
+| Trigger | Cases |
+|---|---|
+| push to `develop` | the **smoke run** (`SMOKE=YES`) |
+| pull request into `master` | the **full matrix** (the release gate) |
+| nightly, 03:00 UTC | the full matrix on `develop`, skipped when `develop` has not moved since the last green nightly |
+| `workflow_dispatch` | input `cases`: `smoke` (default), `all` or `<case>,<case>,...`, the values of `run.sh` |
+
+- A setup job picks the cases (`tests/ci/matrix.sh <event> [<cases>]`, which
+  asks `run.sh --list`, so CI and a local run select the same cases) and
+  builds the matrix from them; an unknown case or an empty selection fails it.
+- Each case job frees disk (dotnet, Android, GHC, ...), pulls the pinned
+  images (`TEST_IMAGES_TAG` of `versions.env`, `NGINX_TAG` of
+  `nginx/nginx.env`), runs `tests/run.sh <case>` and times out after 30
+  minutes. A case whose steps were all skipped fails its job (exit 77). On
+  failure it uploads the case's failure folder (above) as the artifact
+  `harness-failure-<case>`, kept for 7 days.
+- The aggregate job **`harness`** depends on the setup and every case job and
+  is red when setup failed or any case job failed, was cancelled or was
+  skipped although the run was to test (`tests/ci/verdict.sh`). It is the only
+  check to be required on `master`; the branch protection is set up with the
+  release mechanics.
+- A newer push or PR commit cancels the run it replaces; a nightly or a run
+  started by hand is never cancelled.
+- **Nightly:** a scheduled run starts on the default branch, so it only runs
+  once `harness.yml` is on `master`; it checks out `develop`. Its run on
+  `master` does not tell which `develop` commit it tested, so a green nightly
+  uploads a marker artifact `harness-nightly-<develop SHA>` (kept 90 days, an
+  expired one still counts). The next nightly (`tests/ci/nightly.sh`) takes the
+  newest marker of the last 10 green scheduled runs and skips when it names
+  `develop`'s current commit; with no marker, or when GitHub can't be asked,
+  it runs. A skipped nightly is green and carries the marker forward.
+  Failures are reported through GitHub's usual e-mail.
+- No secrets: the images are public, and the `GITHUB_TOKEN` needs only
+  `contents: read` and `actions: read` (for the nightly's lookup).
+
+The helpers in `tests/ci/` are plain bash (3.2 too) and unit-tested by
+`tests/unit/harness_ci.test.sh` (with a stubbed `gh`).
 
 ## Hosted run
 
