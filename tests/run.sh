@@ -79,8 +79,11 @@ select_cases() {
 # Docker
 
 # always with the profile cdn, so down also removes the nginx of a token-only
-# case; up starts only the services it is given
+# case; up starts only the services it is given. The nginx image's tag comes
+# from tests/nginx/nginx.env, not versions.env (which belongs to the test
+# images), through the environment: docker-compose 1.x takes one --env-file.
 compose() {
+  NGINX_TAG="$(case_value "${TESTS_DIR}/nginx/nginx.env" NGINX_TAG)" \
   "${COMPOSE[@]}" --project-name "${HARNESS_PROJECT}" --env-file "${TESTS_DIR}/versions.env" \
     --file "${TESTS_DIR}/compose.yml" --profile cdn "$@"
 }

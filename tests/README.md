@@ -61,7 +61,7 @@ alone takes about 2.5 GB. The DB needs about a minute to become healthy.
 
 | File | Purpose |
 |---|---|
-| `compose.yml` | services `db`, `ords`, `runner` from the pinned image set, and `nginx` (profile `cdn`, image pinned by `NGINX_TAG`), which `run.sh` starts only when a token-only case is selected |
+| `compose.yml` | services `db`, `ords`, `runner` from the pinned image set, and `nginx` (profile `cdn`, image pinned by `NGINX_TAG` in `nginx/nginx.env`), which `run.sh` starts only when a token-only case is selected |
 | `nginx/nginx.conf` | the cdn proxy: plain HTTP `proxy_pass` to ORDS with `underscores_in_headers off` and `ignore_invalid_headers on` (both nginx defaults, set explicitly), no TLS and no buffer or size tuning |
 | `cases/<case>.env` | one file per test case, plain `KEY=value` lines: `PROJECT`, `PROJECT_MODE`, `CONN_MODE`, `SQLCLI` (REST: `REST_AUTH`, `oauth` for OAuth mode or `token` for token-only mode), `DB_APP_USER`, `WORKSPACE`, `APP_ID` (the id of the fixture's app, which the renderer writes into the export; unique on the DB and outside 3000-8999, which APEX reserves; `APP_ID_MAP` is not used), `SMOKE`, `RELEASE`. The schema folders follow from `PROJECT_MODE` (`lib/fixture.sh`) |
 | `run.sh` | starts the containers, runs the selected cases one after the other, prints a summary |
@@ -286,10 +286,10 @@ The Docker test harness runs on a pre-built, paired set of images on GHCR
 The three are only used as a set, under the one tag `TEST_IMAGES_TAG`.
 
 - **`tests/versions.env`** pins every version, the shared tag and the test
-  passwords. Nothing else hard-codes a version. `NGINX_TAG` (the harness's cdn
-  proxy) is not part of the images, but any change of `versions.env`, even
-  of `NGINX_TAG` or a comment, starts `test-images.yml`, which refuses an
-  already published `TEST_IMAGES_TAG`: bump its `-rN` suffix with it.
+  passwords. Nothing else hard-codes a version. The nginx of the harness's
+  cdn proxy is no part of the images, so its tag (`NGINX_TAG`) is pinned in
+  `tests/nginx/nginx.env`, which `run.sh` hands to `compose.yml`: any change
+  of `versions.env` starts `test-images.yml`, which republishes the images.
 - **`tests/images/build.sh [all|db|ords|runner]`** builds the images locally
   from `versions.env` (`DRY_RUN=1` prints the commands only); `--push` pushes
   them.

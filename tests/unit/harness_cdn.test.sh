@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Unit tests for the cdn proxy of the Docker test harness (#67): the nginx in
 # front of ORDS (tests/nginx/nginx.conf), its compose service under the
-# profile cdn and its pinned image (tests/versions.env, ADR 0006).
+# profile cdn and its image, pinned in tests/nginx/nginx.env (not in
+# tests/versions.env, which belongs to the test images, ADR 0006).
 # No database and no Docker needed; that nginx really drops the underscore
 # header is what the canary step of the token-only case checks.
 #
@@ -11,6 +12,8 @@ DBFLOW_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 CONF="${DBFLOW_DIR}/tests/nginx/nginx.conf"
 COMPOSE="${DBFLOW_DIR}/tests/compose.yml"
 VERSIONS="${DBFLOW_DIR}/tests/versions.env"
+NGINX_ENV="${DBFLOW_DIR}/tests/nginx/nginx.env"
+RUN="${DBFLOW_DIR}/tests/run.sh"
 
 failures=0
 passes=0
@@ -49,21 +52,24 @@ assert_eq "no TLS, no buffer or size tuning" "" \
   "$(directives "${CONF}" | grep -E '^(ssl|listen .*ssl|proxy_buffer|client_max_body_size|client_body_buffer_size|large_client_header_buffers|proxy_request_buffering|proxy_http_version)')"
 
 #########################################
-# compose.yml and versions.env
+# compose.yml, tests/nginx/nginx.env and run.sh
 #########################################
 
 service="$(nginx_service)"
 assert_eq "compose.yml has an nginx service" "YES" "$([[ -n "${service}" ]] && echo YES || echo NO)"
 assert_eq "under the profile cdn" "1" "$(grep -cE '^    profiles: \[ ?"?cdn"? ?\]$' <<< "${service}")"
-assert_eq "its image pinned by NGINX_TAG of versions.env, with no default" "1" \
+assert_eq "its image pinned by NGINX_TAG, with no default" "1" \
   "$(grep -cE '^    image: nginx:\$\{NGINX_TAG:\?[^}]*\}$' <<< "${service}")"
 assert_eq "with tests/nginx/nginx.conf as its config, read-only" "1" \
   "$(grep -cE '^      - \./nginx/nginx\.conf:/etc/nginx/nginx\.conf:ro$' <<< "${service}")"
 assert_eq "it starts after ords" "1" "$(grep -cE '^      - ords$' <<< "${service}")"
-assert_eq "versions.env pins an exact nginx release" "1" \
-  "$(grep -cE '^NGINX_TAG=[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9]+)?$' "${VERSIONS}")"
-assert_eq "the versions.env header no longer promises a compose.yml to come" "" \
-  "$(grep -n 'will read it' "${VERSIONS}")"
+# a change of versions.env starts test-images.yml, which republishes the
+# images: the nginx of the harness is no part of them
+assert_eq "tests/nginx/nginx.env pins an exact nginx release" "1" \
+  "$(grep -cE '^NGINX_TAG=[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9]+)?$' "${NGINX_ENV}" 2> /dev/null)"
+assert_eq "run.sh hands it to compose" "1" \
+  "$(grep -c '^  NGINX_TAG="$(case_value "${TESTS_DIR}/nginx/nginx.env" NGINX_TAG)"' "${RUN}")"
+assert_eq "versions.env does not pin nginx" "" "$(grep -n 'NGINX' "${VERSIONS}")"
 
 #########################################
 

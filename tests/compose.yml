@@ -1,6 +1,7 @@
 # Docker test harness (#70): the paired test images (docs/adr/0006) as one
 # compose project. Started by tests/run.sh, which passes tests/versions.env as
-# --env-file, so TEST_IMAGES_TAG, NGINX_TAG and the passwords come from there.
+# --env-file, so TEST_IMAGES_TAG and the passwords come from there, and
+# NGINX_TAG from tests/nginx/nginx.env.
 #
 #   IMAGE_PREFIX  image name prefix, default ghcr.io/maikmichel/dbflow-test-
 #                 (images built locally with tests/images/build.sh: dbflow-test-)
@@ -45,7 +46,7 @@ services:
   # http://nginx/ords. It drops request headers with an underscore, like a CDN
   # (tests/nginx/nginx.conf). run.sh starts it only for a token-only case.
   nginx:
-    image: nginx:${NGINX_TAG:?run through tests/run.sh, which reads tests/versions.env}
+    image: nginx:${NGINX_TAG:?run through tests/run.sh, which reads tests/nginx/nginx.env}
     profiles: ["cdn"]
     depends_on:
       - ords
