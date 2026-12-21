@@ -280,6 +280,10 @@ It rewrites `db/_setup/rest_compile/` from the submodule for the mode in `REST_U
 
 Set it in `apply.env` (the wizard does not ask for it, and `setup.sh --apply` keeps it as one of your own variables) or in the environment, which wins ([ADR 0002](adr/0002-environment-overrides-apply-env.md)). The client token and the `Authorization` headers reach `curl` on its standard input (`--config -`), never on its command line, so they do not show up in the process list.
 
+### REST mode: secure operation
+
+Whoever holds the REST credentials of a target can run any SQL in its schema. Before using REST mode for a shared or production target, read "Secure operation" in rest_compile's readme ([on GitHub](https://github.com/MaikMichel/dbFlow/blob/master/scripts/setup/rest_compile/readme.md#secure-operation), or `db/_setup/rest_compile/readme.md` in your project). It covers a dedicated deployment schema with minimal privileges, why OAuth is preferred, one OAuth client per pipeline, taking the module offline when you are not deploying, debug artefacts that may contain secrets, `http://` only with `REST_ALLOW_HTTP`, and what the request log records.
+
 ### Install Project
 
 > When you fullfilled the steps in the previous section, you are ready to install the project with dependencies into your database
