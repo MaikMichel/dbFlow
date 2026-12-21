@@ -175,6 +175,8 @@ With `CONN_MODE=REST`, `apply.sh` asks rest_compile's health check (`GET compile
 - the server answers HTTP 401 or 403: the credentials are wrong. Check `REST_CLIENT_TOKEN`, and in OAuth mode `REST_OAUTH_BASIC_B64` and `REST_OAUTH_TOKEN_URL`.
 - the server reports an `api_level` below 4: rest_compile on the target is too old for this dbFlow. Refresh the copy of the install script with `.dbFlow/setup.sh --refresh-rest-setup` and run it again on the target (see [REST targets](setup.md#rest-targets-the-rest_compile-install-script)).
 
+Even before that, `apply.sh` stops when a REST URL uses `http://` and `REST_ALLOW_HTTP` is not `TRUE` (see [REST mode: https only](setup.md#rest-mode-https-only)).
+
 Any higher level is accepted. Before that check, `apply.sh` compares the `c_version` of the install script in `db/_setup/rest_compile/` with the one in the submodule and only warns, naming `.dbFlow/setup.sh --refresh-rest-setup`, when they differ.
 
 ### init

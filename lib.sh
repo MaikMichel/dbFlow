@@ -806,7 +806,7 @@ EOF
   if [[ $sql_output == *"connected as"* ]]; then
     timelog "Connection as ${DB_ADMIN_USER} is working" ${success}
   else
-    echo_fatal "Error to connect as ${DB_ADMIN_USER}/${DB_ADMIN_PWD}@${DB_TNS}${DBA_OPTION}"
+    echo_fatal "Error to connect as ${DB_ADMIN_USER}@${DB_TNS}${DBA_OPTION}"
     echo_error "${sql_output}"
     exit 2
   fi
@@ -827,7 +827,56 @@ function rest_curl() {
     proxy_args=( --proxy "${REST_PROXY}" )
   fi
 
-  curl "${proxy_args[@]}" "${browser_args[@]}" "$@"
+  # Secret headers (Authorization, x-dbflow-token) go to curl as a config on
+  # stdin (--config -), never as arguments: the process list shows arguments.
+  local -a args=() config=()
+  local header lower
+  while [[ $# -gt 0 ]]; do
+    if [[ "$1" == "--header" || "$1" == "-H" ]] && [[ $# -gt 1 ]]; then
+      header="$2"
+      lower=$(printf '%s' "${header}" | tr '[:upper:]' '[:lower:]')
+      if [[ "${lower}" == authorization:* ]] || [[ "${lower}" == x-dbflow-token:* ]]; then
+        header="${header//\\/\\\\}"
+        header="${header//\"/\\\"}"
+        config+=( "header = \"${header}\"" )
+      else
+        args+=( "$1" "$2" )
+      fi
+      shift 2
+    else
+      args+=( "$1" )
+      shift
+    fi
+  done
+
+  if [[ ${#config[@]} -gt 0 ]]; then
+    printf '%s\n' "${config[@]}" | curl --config - ${proxy_args[@]+"${proxy_args[@]}"} "${browser_args[@]}" ${args[@]+"${args[@]}"}
+  else
+    curl ${proxy_args[@]+"${proxy_args[@]}"} "${browser_args[@]}" ${args[@]+"${args[@]}"}
+  fi
+}
+
+# Succeeds when the REST URLs may be used: every URL dbFlow calls
+# (REST_SQL_URL, and REST_OAUTH_TOKEN_URL with OAuth, see rest_uses_oauth)
+# is https://, or REST_ALLOW_HTTP is TRUE (case ignored). http:// sends the
+# credentials in clear text, so it is refused by default, localhost too.
+# Prints an error naming REST_ALLOW_HTTP for every refused URL.
+function check_rest_urls_allowed() {
+  local name url refused=0
+  local -a names=( REST_SQL_URL )
+  if [[ "$(echo "${REST_ALLOW_HTTP:-FALSE}" | tr '[:lower:]' '[:upper:]')" == "TRUE" ]]; then
+    return 0
+  fi
+  rest_uses_oauth && names+=( REST_OAUTH_TOKEN_URL )
+
+  for name in "${names[@]}"; do
+    url="${!name:-}"
+    if [[ "$(echo "${url}" | tr '[:upper:]' '[:lower:]')" == http://* ]]; then
+      echo_error "${name} uses http://, which sends the credentials unencrypted: use https://, or set REST_ALLOW_HTTP=TRUE (apply.env or environment) to allow http://"
+      refused=1
+    fi
+  done
+  return ${refused}
 }
 
 # The minimum API level of rest_compile this dbFlow needs; any higher level
@@ -1230,7 +1279,8 @@ function rewrite_file() {
   local expr=$2
   local tmp_file="${file}.tmp"
 
-  if sed -e "${expr}" "${file}" > "${tmp_file}" && mv "${tmp_file}" "${file}"; then
+  # cp -p first: the new file keeps the mode of the old one (apply.env: 600)
+  if cp -p "${file}" "${tmp_file}" 2>/dev/null && sed -e "${expr}" "${file}" > "${tmp_file}" && mv "${tmp_file}" "${file}"; then
     return 0
   fi
 

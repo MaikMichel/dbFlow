@@ -1073,6 +1073,10 @@ function write_apply() {
   app_pwd_line=$(write_password DB_APP_PWD DB_APP_USER "${wiz_db_app_user:-}" "${wiz_db_app_pwd:-}")
   admin_pwd_line=$(write_password DB_ADMIN_PWD DB_ADMIN_USER "${wiz_db_admin_user:-}" "${wiz_db_admin_pwd:-}")
 
+  # apply.env holds secrets: only the owner may read it (mode 600), also
+  # when it already exists with another mode
+  ( umask 077; touch apply.env ) && chmod 600 apply.env
+
   # apply.env
   {
     echo "# Connection Mode"
@@ -1312,6 +1316,11 @@ function generate() {
   [[ -f .gitignore ]] || touch .gitignore
   write_line_if_not_exists "# dbFlow target infos" .gitignore
   write_line_if_not_exists "apply.env" .gitignore
+
+  # debug artefacts (DBFLOW_DEBUG) may hold secrets
+  if [[ ${wiz_logpath} != "/"* ]] && [[ ${wiz_logpath} != ".."* ]]; then
+    write_line_if_not_exists "${wiz_logpath%/}/debug_*" .gitignore
+  fi
 
   echo "" >> .gitignore
   write_line_if_not_exists "# static files" .gitignore
