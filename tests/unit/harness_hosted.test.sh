@@ -91,7 +91,16 @@ assert_eq "before any request" "" "${calls}"
 # the run's folder: only one the run makes, or an empty one, outside git.
 # Real git (the check needs it), a stub curl, so a refusal that fails sends nothing
 mkdir -p "${WORK}/bin-curl" "${WORK}/full"
-cp "${WORK}/bin/curl" "${WORK}/bin-curl/curl"
+# this one also records the headers rest_request gives it on stdin
+# (--config -), tab-separated in brackets before the arguments
+cat > "${WORK}/bin-curl/curl" <<EOF
+#!/usr/bin/env bash
+cfg=""
+case " \$* " in *" --config - "*) cfg="\$(tr '\n' '\t')" ;; esac
+echo "curl [\${cfg}] \$*" >> "${WORK}/calls"
+exit 0
+EOF
+chmod +x "${WORK}/bin-curl/curl"
 echo keep > "${WORK}/full/mine.txt"
 out="$(PATH="${WORK}/bin-curl:${PATH}" HOSTED_WORK="${WORK}/full" bash "${HOSTED}" --i-own-this-workspace "${WORK}/hosted.env" 2>&1 < /dev/null)"
 assert_eq "a HOSTED_WORK that is not empty exits 2" "2" "$?"
@@ -122,6 +131,25 @@ assert_eq "the user-agent probe sends the canary's POST compile, twice" "2" \
 # both variants send it and differ only in the headers
 assert_eq "both variants of the user-agent probe send --compressed" "2" \
   "$(grep -E -- '/answers/ua-(dbflow|browser)\.json ' "${WORK}/calls" | grep -c -- ' --compressed ')"
+
+# the canary requests and the APEX query send the browser headers of
+# rest_curl, as the probe's browser variant does: Akamai resets a request
+# with curl's user agent. The dbFlow/<version> variant does not (#146)
+# call_of <answer-name> : the stub's line of the request answered into it
+call_of() { grep -F -- "/answers/$1 " "${WORK}/calls"; }
+browser_headers="$(hosted_browser_headers "${DBFLOW_DIR}/lib.sh")"
+for answer in canary-underscore.json canary-hyphen.json apex-version.json ua-browser.json; do
+  call="$(call_of "${answer}")"
+  missing=""
+  while IFS= read -r header; do
+    [[ "${call}" == *"header = \"${header}\""* ]] || missing="${missing}${header}; "
+  done <<< "${browser_headers}"
+  assert_eq "the request answered into ${answer} is sent once" "1" "$(call_of "${answer}" | wc -l | tr -d ' ')"
+  assert_eq "it sends every browser header of rest_curl" "" "${missing}"
+done
+call="$(call_of ua-dbflow.json)"
+has "the dbFlow/<version> variant of the probe sends its own user agent" 'header = "User-Agent: dbFlow/' "${call}"
+assert_eq "and no browser header" "" "$(grep -F -- "$(head -n 1 <<< "${browser_headers}")" <<< "${call}")"
 
 #########################################
 # hosted_case_check <file> / hosted_case_value <file> <key>

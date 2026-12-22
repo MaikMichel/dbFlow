@@ -15,7 +15,8 @@
 #
 # In this order:
 #   1. scripts/setup/rest_compile/test_endpoints.sh
-#   2. the underscore canary (rest_canary, tests/lib/rest.sh)
+#   2. the underscore canary (rest_canary, tests/lib/rest.sh), with the
+#      browser headers apply.sh sends, as the APEX version query
 #   3. a user-agent probe: the canary's file-name request (POST compile)
 #      with an honest dbFlow/<version> user agent and with the browser
 #      headers apply.sh sends, reporting whether each passes the WAF (HTTP 200)
@@ -223,10 +224,25 @@ probe_env() {
   [[ -z "${H_REST_PROXY}" ]] || env_file_set "${INSTANCE_DIR}/apply.env" REST_PROXY "${H_REST_PROXY}"
 }
 
+# browser_headers : sets the array BROWSER_HEADERS to the browser headers
+# rest_curl in lib.sh sends (hosted_browser_headers). Akamai in front of
+# oracleapex.com resets a request with curl's user agent, so the canary and
+# the APEX query send them too (#146)
+browser_headers() {
+  local header
+  BROWSER_HEADERS=()
+  while IFS= read -r header; do
+    [[ -n "${header}" ]] && BROWSER_HEADERS+=("${header}")
+  done <<EOF
+$(hosted_browser_headers "${DBFLOW_DIR}/lib.sh")
+EOF
+}
+
 run_canary() {
   local out="${STEPS_DIR}/0-canary.log"
-  log "the underscore canary"
-  rest_canary "${WORK}/answers" "${H_REST_CLIENT_TOKEN}" > "${out}" 2>&1
+  log "the underscore canary (with the browser headers)"
+  browser_headers
+  rest_canary "${WORK}/answers" "${H_REST_CLIENT_TOKEN}" ${BROWSER_HEADERS[@]+"${BROWSER_HEADERS[@]}"} > "${out}" 2>&1
   local rc=$?
   grep -E '^(ok|FAIL)' "${out}"
   if [[ ${rc} -eq 0 ]]; then
@@ -252,25 +268,22 @@ ua_probe() {
 }
 
 run_ua_probe() {
-  local version headers=() header
+  local version
   version="$(hosted_dbflow_version "${DBFLOW_DIR}/CHANGELOG.md")"
   log "the user-agent probe"
   mkdir -p "${WORK}/answers"
   ua_probe "user agent dbFlow/${version}" "${WORK}/answers/ua-dbflow.json" "User-Agent: dbFlow/${version}"
-  while IFS= read -r header; do
-    [[ -n "${header}" ]] && headers+=("${header}")
-  done <<EOF
-$(hosted_browser_headers "${DBFLOW_DIR}/lib.sh")
-EOF
-  ua_probe "browser headers (as apply.sh sends them)" "${WORK}/answers/ua-browser.json" ${headers[@]+"${headers[@]}"}
+  browser_headers
+  ua_probe "browser headers (as apply.sh sends them)" "${WORK}/answers/ua-browser.json" ${BROWSER_HEADERS[@]+"${BROWSER_HEADERS[@]}"}
 }
 
 apex_version() {
   local payload="${WORK}/answers/apex-version.sql"
   mkdir -p "${WORK}/answers"
   printf '%s\n' "${HOSTED_APEX_PROBE}" > "${payload}"
+  browser_headers
   rest_request "${H_REST_CLIENT_TOKEN}" "${payload}" "${WORK}/answers/apex-version.json" POST compile \
-    "Content-Type: text/plain" "file-name: dbflow_apex_version.sql" > /dev/null
+    "Content-Type: text/plain" "file-name: dbflow_apex_version.sql" ${BROWSER_HEADERS[@]+"${BROWSER_HEADERS[@]}"} > /dev/null
   hosted_apex_version_of "${WORK}/answers/apex-version.json"
 }
 
