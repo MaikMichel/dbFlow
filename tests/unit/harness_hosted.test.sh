@@ -118,6 +118,11 @@ assert_eq "the probes' apply.env is written with env_file_set" 'REST_SQL_URL="ht
   "$(cat "${WORK}/run-full/probe/apply.env")"
 assert_eq "the user-agent probe sends the canary's POST compile, twice" "2" \
   "$(grep -E -- '/answers/ua-[a-z]+\.json .*-X POST --data-binary @[^ ]*/answers/canary\.sql [^ ]*/compile$' "${WORK}/calls" | wc -l | tr -d ' ')"
+# hosted_browser_headers reads only the --header lines of rest_curl, so
+# --compressed has to reach the probe another way (#144): both variants send
+# it and differ only in the headers
+assert_eq "both variants of the user-agent probe send --compressed" "2" \
+  "$(grep -E -- '/answers/ua-(dbflow|browser)\.json ' "${WORK}/calls" | grep -c -- ' --compressed ')"
 
 #########################################
 # hosted_case_check <file> / hosted_case_value <file> <key>
