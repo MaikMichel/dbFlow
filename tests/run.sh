@@ -7,9 +7,17 @@
 #   tests/run.sh --smoke | smoke      the cases with SMOKE=YES (smoke run)
 #   tests/run.sh --all | all          every case in tests/cases/ (full matrix)
 #   tests/run.sh --list <selection>   only print the selected cases
+#   tests/run.sh --host <selection>   the same cases and steps with dbFlow on
+#                                     the host (#79, tests/lib/host.sh)
 #
 # Needs only Docker (with compose) and bash, also the bash 3.2 of macOS: the
-# steps themselves run in the runner container (tests/lib/case.sh). One DB
+# steps themselves run in the runner container (tests/lib/case.sh). With
+# --host they run on the host, against the DB, ORDS and nginx of the compose
+# project through ports published on 127.0.0.1 (compose.host.yml); a
+# preflight first checks the host's tools (host_missing_tools) and exits 1,
+# naming what is missing, before anything starts. A host run ends with the
+# summary for the sign-off (host_summary), also written to
+# <HARNESS_OUT>/host-summary.md. One DB
 # serves every case of a run. Exits 0 when no case failed and at least one
 # passed, 1 when one failed, 2 on a usage error, and 77 when every selected
 # case was skipped, so a run that tested nothing does not pass in CI.
@@ -25,15 +33,22 @@
 #   HARNESS_KEEP=YES leave the containers running after the run (reused, and
 #                    left running, by the next run)
 #   DB_TIMEOUT       seconds to wait for the DB to become healthy, default 900
+#   HARNESS_WORK     --host: the cases' work folders, default
+#                    ${TMPDIR:-/tmp}/dbflow-harness-host (in the runner: /work)
 
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CASES_DIR="${TESTS_DIR}/cases"
 
 # shellcheck source=lib/common.sh
 source "${TESTS_DIR}/lib/common.sh"
+# shellcheck source=lib/host.sh
+source "${TESTS_DIR}/lib/host.sh"
+
+HOST_RUN=NO
 
 usage() {
-  echo "usage: $0 <case>[,<case>...] | --smoke | --all | --list <selection> | --help"
+  echo "usage: $0 [--list] [--host] <case>[,<case>...] | --smoke | --all"
+  echo "       $0 --help"
   echo
   echo "test cases:"
   all_cases | sed 's/^/  /'
@@ -85,9 +100,40 @@ select_cases() {
 # from tests/nginx/nginx.env, not versions.env (which belongs to the test
 # images), through the environment: docker-compose 1.x takes one --env-file.
 compose() {
+  local files=(--file "${TESTS_DIR}/compose.yml")
+  [[ ${HOST_RUN} == "YES" ]] && files+=(--file "${TESTS_DIR}/compose.host.yml")
   NGINX_TAG="$(case_value "${TESTS_DIR}/nginx/nginx.env" NGINX_TAG)" \
   "${COMPOSE[@]}" --project-name "${HARNESS_PROJECT}" --env-file "${TESTS_DIR}/versions.env" \
-    --file "${TESTS_DIR}/compose.yml" --profile cdn "$@"
+    "${files[@]}" --profile cdn "$@"
+}
+
+# host_port <service> <port> : 127.0.0.1:<published port> of the service's
+# port (compose.host.yml); fails when it publishes none, as in a stack a run
+# without --host started
+host_port() {
+  local published
+  published="$(compose port "$1" "$2" 2>/dev/null | tail -n 1)"
+  published="${published##*:}"
+  if [[ ! "${published}" =~ ^[0-9]+$ ]]; then
+    echo "run.sh: the $1 of ${HARNESS_PROJECT} publishes no port $2: it was started without --host." >&2
+    echo "run.sh: remove it (${COMPOSE[*]} --project-name ${HARNESS_PROJECT} down) or set another HARNESS_PROJECT" >&2
+    return 1
+  fi
+  echo "127.0.0.1:${published}"
+}
+
+# host_endpoints <case>... : the DB, ORDS and (token-only) nginx as the host
+# reaches them, exported for case.sh
+host_endpoints() {
+  local db ords cdn=""
+  db="$(host_port db 1521)" || return 1
+  ords="$(host_port ords 8080)" || return 1
+  if needs_cdn "$@"; then
+    cdn="$(host_port nginx 80)" || return 1
+  fi
+  export HARNESS_DB_TNS="${db}/FREEPDB1" HARNESS_ORDS_URL="http://${ords}/ords"
+  [[ -z "${cdn}" ]] || export HARNESS_CDN_URL="http://${cdn}/ords"
+  log "Host run: DB ${HARNESS_DB_TNS}, ORDS ${HARNESS_ORDS_URL}${cdn:+, cdn proxy ${HARNESS_CDN_URL}}"
 }
 
 # needs_cdn <case>... : 0 if one of the cases is a token-only REST case, which
@@ -125,8 +171,10 @@ service_running() {
 # In a stack it does not own, it owns the nginx it started (STARTED_NGINX):
 # stop_stack removes that one and keeps the rest.
 start_stack() {
-  local health="" svc missing=""
-  for svc in db runner; do
+  local health="" svc missing="" services="db runner"
+  # on the host the steps need no runner
+  [[ ${HOST_RUN} == "YES" ]] && services="db"
+  for svc in ${services}; do
     service_running "${svc}" || missing="${missing:+${missing} }${svc}"
   done
   if service_running db; then
@@ -166,6 +214,8 @@ start_stack() {
     STARTED_NGINX=YES
     compose up -d nginx || return 1
   fi
+  [[ ${HOST_RUN} == "YES" ]] || return 0
+  host_endpoints "$@"
 }
 
 stop_stack() {
@@ -202,7 +252,14 @@ failure_folder() {
 run_case() {
   local name=$1 rc
   rm -rf "${HARNESS_OUT:?}/${name}"
-  compose exec -T runner bash /dbflow/tests/lib/case.sh "${name}" < /dev/null
+  if [[ ${HOST_RUN} == "YES" ]]; then
+    # the bash first on the PATH runs case.sh and, through it, dbFlow
+    HARNESS_HOST_RUN=YES HARNESS_DBFLOW="$(cd "${TESTS_DIR}/.." && pwd)" HARNESS_CASE_OUT="${HARNESS_OUT}" \
+      DB_SYS_PWD="$(case_value "${TESTS_DIR}/versions.env" DB_SYS_PWD)" \
+      bash "${TESTS_DIR}/lib/case.sh" "${name}" < /dev/null
+  else
+    compose exec -T runner bash /dbflow/tests/lib/case.sh "${name}" < /dev/null
+  fi
   rc=$?
   if [[ ${rc} -ne 0 && ${rc} -ne 77 ]]; then
     failure_folder "${name}"
@@ -224,11 +281,34 @@ stopped() {
   exit "$2"
 }
 
+# host_os : the OS and its version (sw_vers on macOS) and uname -a
+host_os() {
+  if command -v sw_vers > /dev/null 2>&1; then
+    echo "$(sw_vers -productName) $(sw_vers -productVersion) ($(sw_vers -buildVersion)); $(uname -a)"
+  else
+    uname -a
+  fi
+}
+
+# host_sha : the commit of this checkout, and whether it has local changes
+host_sha() {
+  local sha
+  sha="$(git -C "${TESTS_DIR}/.." rev-parse HEAD 2>/dev/null)"
+  [[ -z "$(git -C "${TESTS_DIR}/.." status --porcelain 2>/dev/null)" ]] || sha="${sha} (with uncommitted changes)"
+  echo "${sha:-unknown}"
+}
+
 main() {
   local list_only=NO selection
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --list) list_only=YES; shift ;;
+      --host) HOST_RUN=YES; shift ;;
+      *) break ;;
+    esac
+  done
   case "${1:-}" in
     -h|--help) usage; return 0 ;;
-    --list) list_only=YES; shift ;;
     "") usage >&2; return 2 ;;
     -*) case "$1" in --smoke|--all) ;; *) echo "run.sh: unknown option $1" >&2; usage >&2; return 2 ;; esac ;;
   esac
@@ -244,6 +324,23 @@ main() {
     return 0
   fi
 
+  local name
+  if [[ ${HOST_RUN} == "YES" ]]; then
+    local missing files=""
+    for name in ${selection}; do files="${files} ${CASES_DIR}/${name}.env"; done
+    # shellcheck disable=SC2086 # a list of case files without spaces
+    missing="$(host_missing_tools ${files})"
+    if [[ -n "${missing}" ]]; then
+      echo "run.sh: --host: missing on this host: $(echo ${missing})" >&2
+      echo "run.sh: a host run needs rsync, curl, jq, zip, git, sqlplus and the cases' SQL client (tests/README.md)" >&2
+      return 1
+    fi
+    HARNESS_WORK=${HARNESS_WORK:-${TMPDIR:-/tmp}/dbflow-harness-host}
+    mkdir -p "${HARNESS_WORK}"
+    HARNESS_WORK="$(cd "${HARNESS_WORK}" && pwd)"
+    export HARNESS_WORK
+  fi
+
   IMAGE_PREFIX=${IMAGE_PREFIX:-${DEFAULT_IMAGE_PREFIX}}
   HARNESS_PROJECT=${HARNESS_PROJECT:-dbflow-harness}
   HARNESS_OUT=${HARNESS_OUT:-${TESTS_DIR}/out}
@@ -253,7 +350,6 @@ main() {
   HOST_GID="$(id -g)"
   export IMAGE_PREFIX HARNESS_OUT HOST_UID HOST_GID
 
-  local name
   find_compose || return 1
   trap stop_stack EXIT
   trap 'stopped INT 130' INT
@@ -287,6 +383,12 @@ main() {
   echo
   log "Summary"
   printf "%b" "${results}"
+  if [[ ${HOST_RUN} == "YES" ]]; then
+    echo
+    # shellcheck disable=SC2086 # selection is a list of case names
+    host_summary "${HARNESS_WORK}" "$(host_sha)" "$(host_os)" "$(bash --version | head -n 1)" \
+      "$(date -u '+%Y-%m-%d %H:%M UTC')" ${selection} | tee "${HARNESS_OUT}/host-summary.md"
+  fi
   if [[ ${failed} -eq 0 && ${passed} -eq 0 ]]; then
     echo "no test case ran: every selected case was skipped"
     return 77

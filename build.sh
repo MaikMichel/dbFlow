@@ -44,6 +44,9 @@ function usage() {
 # get required functions and vars
 source ./.dbFlow/lib.sh
 
+# agent skills installed by setup.sh --agents may be older than this dbFlow
+warn_stale_agent_skills
+
 # project settings (build.env) and target-env settings (apply.env), if exist
 # apply.env is only relevant to get depot_path... this var should
 # exist in both files

@@ -7,6 +7,7 @@
 - **dbFlow** is written completely in *==bash==* and requires an appropriate environment for this.
 - **dbFlow** uses *==Git==* to build the different releases and therefore requires a corresponding installation.
 - **dbFlow** uses either *==SQLplus==* or *==SQLcl==* to deploy the releases into the target database. Therefore one of the two tools must be available.
+- Depending on your platform and on the features you use, **dbFlow** needs a few more tools (GNU coreutils on Linux, `rsync` on macOS, `curl`, `jq` and `zip` in REST mode, ...). See [Requirements](setup.md#requirements).
 
 ## Get dbFLow
 
@@ -36,13 +37,13 @@ That's it. Now you have **dbFlow** successfully installed.
 
     If you call `.dbFlow/setup.sh` without arguments you will see the possible options as a help page.
 
-> More infos on using setup.sh [Setup](../setup)
+> More infos on using setup.sh [Setup](setup.md)
 
 ## Install the Project basement and dependencies
 
 ### 5. Review files, generated for you and make some adjustments
 
-After you run the setup process, **dbFlow** has created a very specific directory structure called [SmartFS](../concept/#smartfs) and a few scripts. The scripts used for the installation can be found in the `db/_setup` folder. You can modify them according to your needs or add new ones.
+After you run the setup process, **dbFlow** has created a very specific directory structure called [SmartFS](concept.md#smartfs) and a few scripts. The scripts used for the installation can be found in the `db/_setup` folder. You can modify them according to your needs or add new ones.
 
 !!! info
 

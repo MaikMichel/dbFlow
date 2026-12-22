@@ -2,7 +2,7 @@
 
 As already described in the [concept] dbFlow knows two types of releases. One is the initial release, which imports the complete product against empty schemas or clears them first, and the other is the patch release, which determines the delta of two commit levels and applies it on top to an existing installation.
 
-   [concept]: ../concept/#2-phase-deployment
+   [concept]: concept.md#2-phase-deployment
 
 ![](images/depot_and_flow.png)
 
@@ -14,7 +14,7 @@ A deployment can be divided into two steps. In the first step, the artifact is b
 
 !!! danger "Warning"
 
-    Remember, during an init, the target schemas are cleared at the beginning. All objects will be dropped!
+    Remember, an init deployment with `CLEAR_SCHEMA_ON_INIT=YES` clears the target schemas at the beginning. All objects will be dropped! See [Schema clearing](#schema-clearing).
 
 
 ## build
@@ -60,6 +60,10 @@ The release itself is created from the current branch. If you want to create a r
 - ***keepFolder***
 
 With the flag ``-k / --keepfolder`` the working directory, which is created in the depot to create the actual artifact, is not deleted. Especially in the beginning, when you don't have so much experience with dbFlow, this option is helpful. So after creating the artifact you can navigate to the corresponding directory and have a look at the created scripts and copied files.
+
+- ***oneFile***
+
+With the flag ``-o / --onefile`` every file the install files refer to is written into them (with the APEX install files too), so the artifact holds only these install files instead of the `db`, `apex`, `rest` and `reports` folders. Use it when you hand the release to someone who runs it with SQL*Plus or SQLcl by hand: `apply.sh` cannot deploy such an artifact, and `--apply` is refused with it.
 
 
 
@@ -146,10 +150,30 @@ The -l / --listfiles flag can be used to check which files would be included in 
 
 The -a / --apply flag can be used to apply the created artifact immediatly in to the current environment after building the patch.
 
+- ***oneFile***
+
+With the flag ``-o / --onefile`` every file the install files refer to is written into them (with the APEX install files too), so the artifact holds only these install files instead of the `db`, `apex`, `rest` and `reports` folders. Use it when you hand the release to someone who runs it with SQL*Plus or SQLcl by hand: `apply.sh` cannot deploy such an artifact, and `--apply` is refused with it.
+
 ### Option forceDDL
 
 Since version 3, **dbFlow** uses Git to check whether a table script is new in a branch. If this is the case, the table script is executed from the tables folder and any existing table_ddl files for the table of the same name are ignored. This is good because you may have to customise a new table much more often until it is finally imported to Prod. On Prod the table is of course new and it is sufficient to import the create-table script. On Test, this table may already be several partial release cycles old. Only the alter-table scripts need to be imported here.
 To switch off this behaviour, there is the --forceDDL option. This ensures that if the table_ddl files are present, they are always executed. (As before version 3).
+
+### Excluding paths
+
+Two arrays in `build.env` (see [Configuration](configuration.md#buildenv)) leave folders below the schema folders out of a release. Each entry is a folder path below `db/<schema>/`, such as `tests/packages`:
+
+| Variable | Used by | Effect |
+|----------|---------|--------|
+| `EXCLUDE_SCAN_DB_PATHES` | `build.sh` | The folder is not scanned: its files do not become part of the artifact. An entry must name a folder of the order lists above exactly |
+| `EXCLUDE_EXEC_DB_PATHES` | `apply.sh` | The files are in the artifact, but their lines in the install file are commented out, so they are not run. An entry matches the folder and everything below it |
+
+```bash
+# build.env: never ship the unit test packages
+EXCLUDE_SCAN_DB_PATHES=( tests/packages )
+```
+
+Because `apply.sh` reads the `build.env` that comes with the artifact, both take effect for every instance the release goes to.
 
 
 
@@ -164,20 +188,13 @@ The apply.sh command applies a release to the respective configured database. Th
 !!! info
 
     I recommend to create a corresponding instance directory for each database and to version it as well. This directory should also contain a .dbFlow - submodule. It is sufficient to copy the files apply.env and build.env into the directory and to adjust the database connection and the stage.
-    See: [../concept/#big-picture](../concept/#big-picture)
+    See: [Big picture](concept.md#big-picture)
 
 
 
-### REST mode: API level check
+### REST mode
 
-With `CONN_MODE=REST`, `apply.sh` asks rest_compile's health check (`GET compile`) once, with the same credentials as every other request, before it sends anything else. It stops with exit 2, before it changes anything on the target and also in [CI mode](#ci-mode), when:
-
-- the server answers HTTP 401 or 403: the credentials are wrong. Check `REST_CLIENT_TOKEN`, and in OAuth mode `REST_OAUTH_BASIC_B64` and `REST_OAUTH_TOKEN_URL`.
-- the server reports an `api_level` below 4: rest_compile on the target is too old for this dbFlow. Refresh the copy of the install script with `.dbFlow/setup.sh --refresh-rest-setup` and run it again on the target (see [REST targets](setup.md#rest-targets-the-rest_compile-install-script)).
-
-Even before that, `apply.sh` stops when a REST URL uses `http://` and `REST_ALLOW_HTTP` is not `TRUE` (see [REST mode: https only](setup.md#rest-mode-https-only)).
-
-Any higher level is accepted. Before that check, `apply.sh` compares the `c_version` of the install script in `db/_setup/rest_compile/` with the one in the submodule and only warns, naming `.dbFlow/setup.sh --refresh-rest-setup`, when they differ.
+With `CONN_MODE=REST`, `apply.sh` sends every file to rest_compile instead of running it with SQL*Plus or SQLcl, and checks the API level of the target before anything else. See [What a REST deployment does](rest-mode.md#what-a-rest-deployment-does).
 
 ### init
 
@@ -187,7 +204,7 @@ Any higher level is accepted. Before that check, `apply.sh` compares the `c_vers
 
 
 
-By specifying the ``-i/--init`` flag, an init release is retrieved from the depot and then applied. Schema clearing is opt-in and requires ``CLEAR_SCHEMA_ON_INIT=YES`` in ``apply.env`` or the environment. Schema clearing keeps the objects named ``REST_COMPILE``, ``REST_COMPILE_CONFIG`` and ``REST_COMPILE_LOGS`` (rest_compile, the endpoint of REST mode), in every connection mode: a project object of the same name is not dropped either. If no password is stored in the apply.env (this is recommended), it will be requested at the very beginning. Before an init release is applied, dbFlow asks you to confirm. In [CI mode](#ci-mode) this question is skipped.
+By specifying the ``-i/--init`` flag, an init release is retrieved from the depot and then applied. If no password is stored in the apply.env (this is recommended), it will be requested at the very beginning. Before an init release is applied, dbFlow asks you to confirm. In [CI mode](#ci-mode) this question is skipped.
 
 
 ```shell
@@ -196,8 +213,18 @@ $ .dbFlow/apply.sh --init --version 1.0.0
 
 !!! info "CI/CD"
 
-    All environment variables that are used in **dbFlow** by sourcing the files build.env and apply.env can also be provided from the outside, i.e. without the file system. Especially if you use tools like Jenkins and Co, you can influence the configuration of the targetstage. A variable in the environment wins over the same variable in `apply.env`, see [Environment overrides apply.env](#environment-overrides-applyenv).
+    Every variable of `apply.env` can also be provided from the outside, as an environment variable, and wins over the same variable in `apply.env`. See [Running in CI](#running-in-ci).
 
+#### Schema clearing
+
+Schema clearing drops every object in the project's schemas at the start of an init deployment, so that the release is built on empty schemas. It is **opt-in**: it happens only with `CLEAR_SCHEMA_ON_INIT=YES` (uppercase) in `apply.env` or the environment. With any other value, or none, the init deployment runs on the schemas as they are, and `apply.sh` says so in its log.
+
+- A failed schema clearing stops the deployment, with a non-zero exit, before any file of the release is run.
+- Tables tracked by a **flashback archive** are dropped too. That needs the FLASHBACK ARCHIVE ADMINISTER privilege; without it, clearing stops with ORA-20000 naming the privilege. It is a powerful privilege and not granted by default: uncomment `grant flashback archive administer` in the user scripts `setup.sh` writes to `db/_setup/users/`, only for schemas with flashback-archived tables, or let a DBA run `ALTER TABLE ... NO FLASHBACK ARCHIVE` before the init.
+- **AQ queue tables** cannot be dropped by schema clearing (ORA-24005): drop them by hand before an init.
+- The objects named `REST_COMPILE`, `REST_COMPILE_CONFIG` and `REST_COMPILE_LOGS` (rest_compile, see [REST mode](rest-mode.md)) are kept, in every connection mode: a project object of the same name is not dropped either.
+
+In [CI mode](#ci-mode) `apply.sh --init` does not ask to confirm, so `CLEAR_SCHEMA_ON_INIT=YES` is the only safeguard: set it only in the `apply.env` of instances that may lose their data.
 
 #### Additional arguments in init mode:
 
@@ -347,7 +374,11 @@ $ .dbFlow/release.sh --source develop --target master --build --apply ../instanc
 
 The ``-k/--keep`` option prevents the working folders in the depot directory from being deleted.
 
-## CI mode
+## Running in CI
+
+In a CI/CD pipeline nobody answers questions and secrets come from the pipeline, not from files. dbFlow handles this with CI mode and environment overrides.
+
+### CI mode
 
 A run is in **CI mode** when no one is at the keyboard: the environment variable `DBFLOW_JENKINS` is set (any value), or stdin is not a terminal (a CI/CD job, a coding agent, `</dev/null`, a pipe). In CI mode no dbFlow script waits for input. Each question either takes its default or stops the run with an error message and a non-zero exit code:
 
@@ -368,7 +399,7 @@ One check is not CI mode: when the depot is a git repository with a remote, `bui
 
 So in CI/CD, provide every value dbFlow would otherwise ask for (passwords, `DB_ADMIN_USER`, ...) as environment variables or in `apply.env`.
 
-### Environment overrides apply.env
+#### Environment overrides apply.env
 
 Every variable that exists in the environment when a dbFlow script starts wins over the variable of the same name in `apply.env`, **even when it is empty** ([ADR 0002](adr/0002-environment-overrides-apply-env.md)). A pipeline that exports `DB_APP_PWD` keeps its password, even if `apply.env` contains a blank `DB_APP_PWD=` line, and `export STAGE=` empties a `STAGE` set in `apply.env`.
 
@@ -379,15 +410,40 @@ Every variable that exists in the environment when a dbFlow script starts wins o
 - Passwords that came from the environment are never written to `apply.env`. Only passwords from `apply.env` itself are written back, base64 encoded behind a leading `!` (a stored password, not encryption). A value that refers to a variable, such as `DB_APP_PWD=${CI_SECRET}`, stays as it is.
 - The environment is the one the first dbFlow script started with. The feature scripts `setup.sh --install` runs reuse it, so variables `setup.sh` exports itself do not count as environment values, and the line is printed once. Only a script started directly by a script that sourced `lib.sh` reuses that script's environment. Any other script records its own, also one started from an interactive shell in which you once sourced `lib.sh`. `scripts/setup/rest_compile/test_endpoints.sh` follows the same rule when it loads `apply.env`.
 
+### Passwords in a pipeline
+
+Give the passwords as environment variables from the pipeline's secret store: `DB_APP_PWD` (and `DB_ADMIN_PWD` for `setup.sh --install`), or in REST mode `REST_CLIENT_TOKEN` and `REST_OAUTH_BASIC_B64`. In MULTI and FLEX, a `DBFLOW_<schema>_PWD` variable makes dbFlow connect directly as that schema instead of by proxy; the schema is the folder name without a number prefix, so `db/1_hr` uses `DBFLOW_hr_PWD`. When every schema being deployed has one, `DB_APP_PWD` is not needed. In SINGLE, dbFlow always connects as `DB_APP_USER`, and `DBFLOW_<schema>_PWD` is ignored.
+
+### Generating the env files in a pipeline
+
+To write `build.env` and `apply.env` without questions, export the `wiz_*` variables and run `setup.sh` with `--wizard` (`-w`), which does **not** start the wizard (see [Without wizard](setup.md#without-wizard)):
+
+```bash
+export wiz_project_mode=S wiz_conn_mode=SQLNET wiz_build_branch=build wiz_create_changelogs=N \
+       wiz_depot_path=_depot wiz_stage=test wiz_sqlcli=sqlplus wiz_logpath=_log \
+       wiz_clear_schema_on_init=NO wiz_db_tns=db:1521/freepdb1 wiz_db_admin_user=sys wiz_db_app_user=demo
+.dbFlow/setup.sh -g demo -w --envonly
+```
+
+Answers piped into the interactive wizard are not supported.
+
 !!! note "Not covered"
 
     `setup.sh --add_workspace` and the project wizard (`setup.sh --generate` without `-w`) are meant for development and still expect someone at the keyboard.
 
-## APEX targets over SQLNET
+## APEX import targets
 
-`APEX_WORKSPACE` in `apply.env` optionally overrides the workspace from
-`build.env` (`WORKSPACE`) or the FLEX application directory. An empty override
-uses the derived workspace. For example:
+`apply.sh` imports every APEX application of the release into a workspace, with a parsing schema and an application id. These come from the project and can be changed per instance in `apply.env` (see [Configuration](configuration.md#applyenv)):
+
+| | SQLNET, SINGLE | SQLNET, MULTI and FLEX | REST |
+|---|---|---|---|
+| Workspace | `APEX_WORKSPACE`, else `WORKSPACE` from `build.env` | `APEX_WORKSPACE`, else `WORKSPACE` (MULTI) or the workspace folder of the application (FLEX) | the workspace of the schema rest_compile is installed in (`REST_WORKSPACE`) |
+| Parsing schema | `DB_APP_USER` | the schema of the application's folder, without a number prefix | `REST_APP_SCHEMA` |
+| Application id | `APP_ID_MAP`, else the exported id plus `APP_OFFSET` | `APP_ID_MAP`, else the exported id plus `APP_OFFSET` | `APP_ID_MAP`, else the exported id |
+
+- `APP_ID_MAP` maps each exported id to its id on this instance, `source:target[,source:target]`, such as `APP_ID_MAP="1111:12120"`. When it is set, `APP_OFFSET` is ignored, and an application missing from the map stops the deployment.
+- `APP_OFFSET` is added to every exported id, for instances that host several copies of an application. The exported application alias is kept when it is free on the instance.
+- The folder under `db/` keeps its name; only the targets change. For example, a project with the folder `db/ati` deployed into a workspace of its own on a shared instance:
 
 ```bash
 APEX_WORKSPACE=APEX_DX
@@ -395,36 +451,6 @@ DB_APP_USER=WKSP_APEXDX
 APP_ID_MAP="1111:12120"
 ```
 
-The logical database folder remains unchanged (for example `db/ati`). In SINGLE,
-the APEX parsing schema is always `DB_APP_USER`, and dbFlow always connects as
-`DB_APP_USER` (`DBFLOW_<schema>_PWD` is ignored in SINGLE).
-In MULTI and FLEX, the parsing schema is the target schema of the proxy or
-explicit schema connection. Numeric directory-order prefixes are removed from
-schema names using the same rule as connection resolution. No `APEX_APP_SCHEMA`
-setting is needed. Import and application availability control share these rules.
+Before it changes anything (before the redo log, file deletions, setting the applications unavailable, or the hooks), `apply.sh` checks over SQLNET that each workspace exists and that its parsing schema is assigned to it, and resolves each application id. The application itself need not exist yet. A wrong assignment stops the deployment with exit 2: the log and the extracted artifact are kept, `version.md` is not written. Correct `apply.env` and run the same release again, with `--noextract` to reuse the extracted artifact. The import checks the assignment once more, so an import never falls back to the application's exported id.
 
-After artifact extraction reloads `build.env`, dbFlow resolves and logs each
-import target. Before redo processing, file deletion, availability changes or
-hooks, a read-only preflight checks the import targets' workspace and parsing
-schema assignment and resolves their application IDs. The application itself
-need not exist yet. A rejected preflight exits with status 2, keeps the deployment
-log and import artifacts for retry, and does not write `version.md` or run normal
-failure archival. Extraction and connection validation have already happened.
-Correct `apply.env` and retry the same release, using `--noextract` when reusing
-the extracted artifact.
-
-The import checks workspace/schema assignment again. SQL and OS error handling
-is enabled before its configuration block, so a configuration failure exits the
-SQL client before `@@install.sql`; the shell aborts without application post-hooks.
-This prevents an import from falling back to the application's exported ID.
-
-Only applications selected for import are preflighted. Availability control
-retains its existing handling of missing workspaces, including for applications
-outside the import list. REST keeps its existing parameters and behavior.
-
-Run the isolated SQL-client regressions without a database:
-
-```bash
-python3 .dbFlow/tests/test_apex_targets.py
-bash -n .dbFlow/apply.sh
-```
+Only the applications of the release are checked. In REST mode rest_compile always imports into its own workspace and schema (see [What a REST deployment does](rest-mode.md#what-a-rest-deployment-does)).

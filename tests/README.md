@@ -19,6 +19,7 @@ bash tests/unit/keep_apply_values.test.sh
 bash tests/unit/keep_stored_passwords.test.sh
 bash tests/unit/harness_assert.test.sh
 bash tests/unit/harness_run.test.sh
+bash tests/unit/harness_host.test.sh
 bash tests/unit/harness_fixture.test.sh
 bash tests/unit/harness_deploy_log.test.sh
 bash tests/unit/harness_single.test.sh
@@ -27,6 +28,7 @@ bash tests/unit/app_id_map_default.test.sh
 bash tests/unit/gentest.test.sh
 bash tests/unit/rest_client_contract.test.sh
 bash tests/unit/rest_oauth_scripts.test.sh
+bash tests/unit/rest_install_rerun.test.sh
 bash tests/unit/env_file_check.test.sh
 bash tests/unit/rest_url_wizard.test.sh
 bash tests/unit/rest_client_hardening.test.sh
@@ -35,6 +37,9 @@ bash tests/unit/harness_cdn.test.sh
 bash tests/unit/harness_hosted.test.sh
 bash tests/unit/rest_driver_prompts.test.sh
 bash tests/unit/harness_ci.test.sh
+bash tests/unit/release_template.test.sh
+bash tests/unit/agent_skills.test.sh
+bash tests/unit/release_docs.test.sh
 bash tests/unit/patch_hooks.test.sh
 ```
 
@@ -50,6 +55,7 @@ tests/run.sh multi-sqlnet-sql,flex-sqlnet-sql  # several, comma-separated
 tests/run.sh --smoke                           # the smoke run: cases with SMOKE=YES
 tests/run.sh --all                             # the full matrix: every case
 tests/run.sh --list --smoke                    # only print the selection
+tests/run.sh --host --smoke                    # the smoke run with dbFlow on this host (below)
 ```
 
 It needs only Docker with compose (`docker compose` or `docker-compose`) and
@@ -63,11 +69,13 @@ alone takes about 2.5 GB. The DB needs about a minute to become healthy.
 
 | File | Purpose |
 |---|---|
+| `compose.host.yml` | added by `run.sh --host`: publishes the ports of `db`, `ords` and `nginx` on `127.0.0.1`, each on a free port Docker picks |
 | `compose.yml` | services `db`, `ords`, `runner` from the pinned image set, and `nginx` (profile `cdn`, image pinned by `NGINX_TAG` in `nginx/nginx.env`), which `run.sh` starts only when a token-only case is selected |
 | `nginx/nginx.conf` | the cdn proxy: plain HTTP `proxy_pass` to ORDS with `underscores_in_headers off` and `ignore_invalid_headers on` (both nginx defaults, set explicitly), no TLS and no buffer or size tuning |
 | `cases/<case>.env` | one file per test case, plain `KEY=value` lines: `PROJECT`, `PROJECT_MODE`, `CONN_MODE`, `SQLCLI` (REST: `REST_AUTH`, `oauth` for OAuth mode or `token` for token-only mode), `DB_APP_USER`, `WORKSPACE`, `APP_ID` (the id of the fixture's app, which the renderer writes into the export; unique on the DB and outside 3000-8999, which APEX reserves; `APP_ID_MAP` is not used), `SMOKE`, `RELEASE`. The schema folders follow from `PROJECT_MODE` (`lib/fixture.sh`) |
 | `run.sh` | starts the containers, runs the selected cases one after the other, prints a summary |
-| `lib/case.sh` | the steps of one case, run in the runner |
+| `lib/case.sh` | the steps of one case, run in the runner (with `--host`: on the host) |
+| `lib/host.sh` | the host run's preflight (`host_missing_tools`) and its summary for the sign-off (`host_summary`) |
 | `lib/common.sh` | `case_value`, `log` and `file_mode`, shared by `run.sh`, `lib/case.sh` and the unit tests |
 | `lib/assert.sh` | the pass rule |
 | `lib/fixture.sh` | the fixture renderer: maps the tokens of a fixture version to the case's mode layout and makes it the project's `db/`, `apex/`, `rest/` (the fixture convention is in its header); `fixture_gentest` adds the path coverage of `gentest.sh` (below) |
@@ -236,6 +244,58 @@ The passwords the harness uses (`DB_SYS_PWD` from `versions.env`, and the
 `DB_APP_USER` password in `lib/case.sh`) are fixed test values, **not
 secret**; see [Passwords](#passwords) and the [Licence notice](#licence-notice)
 below, which covers the harness too.
+
+## Host run: `tests/run.sh --host`
+
+`tests/run.sh --host <case> | --smoke | --all` runs the same cases, steps and
+pass rule as the normal run (exit codes, the log scan without an allowlist,
+`checks.sql` after each deployment), but dbFlow runs **on the host**: its
+bash, its tools, its SQL client. Only `db` and `ords` (and `nginx` for the
+token-only case) run in Docker; `compose.host.yml` publishes their ports on
+`127.0.0.1`, on ports Docker picks, so other stacks don't clash. The
+token-only case reaches ORDS through nginx from the host, and its canary
+(step 13) runs as in CI. There are no host- or macOS-specific case files:
+the platform is not part of a test case. `--redolog` is not part of any step
+(it needs bash >= 4, #57).
+
+On macOS, `tests/run.sh --host --smoke` is the **smoke run** of the release
+checklist (GLOSSARY.md: Smoke run, Sign-off; decided on #76). Set-up:
+
+- `/bin/bash` (3.2) first on the `PATH`: `run.sh` runs `case.sh`, and through
+  it dbFlow, with the `bash` the `PATH` finds
+- BSD tools only: no Homebrew coreutils, grep, sed (or their `gnubin`) on the
+  `PATH`
+- `rsync`, `curl`, `jq`, `zip`, `git` (all in macOS's `/usr/bin`) and the
+  Instant Client `sqlplus` (the harness's own SQL uses it too); `sql`
+  (SQLcl) only for a SQLcl case
+- Docker with compose, with the test images (`IMAGE_PREFIX=dbflow-test-`
+  for images built locally)
+
+For example, with Docker's binaries linked into a folder of their own so
+that nothing else from Homebrew is on the `PATH`:
+
+```bash
+mkdir -p ~/dockerbin && ln -sf "$(command -v docker)" "$(command -v docker-compose)" ~/dockerbin/
+env -i HOME="$HOME" TMPDIR="$TMPDIR" \
+  PATH="/bin:/usr/bin:/usr/sbin:/sbin:/path/to/instantclient:$HOME/dockerbin" \
+  /bin/bash tests/run.sh --host --smoke
+```
+
+Before any step (and before Docker is touched) a preflight checks that the
+host has `rsync`, `curl`, `jq`, `zip`, `git`, `sqlplus` and the selected
+cases' SQL client; if one is missing, the run exits 1 and names it
+(`missing on this host: jq`). A `db` that runs already in the same compose
+project without published ports (started by a run without `--host`) stops
+the run with a message: remove it or set another `HARNESS_PROJECT`.
+
+The cases' work folders go to `HARNESS_WORK` (default
+`${TMPDIR:-/tmp}/dbflow-harness-host`), a failed case's folder to
+`HARNESS_OUT/<case>` as usual. At the end the run prints, after the usual
+summary, the summary to paste into the sign-off comment on the release PR,
+also written to `HARNESS_OUT/host-summary.md`: PASS/FAIL/SKIP per step of
+each case, the dbFlow commit (flagged when the checkout has uncommitted
+changes), the OS (`sw_vers`, `uname -a`), `bash --version` (first line) and
+the date. Any step that is not PASS makes it `Result: FAIL`.
 
 ## CI: `harness.yml`
 

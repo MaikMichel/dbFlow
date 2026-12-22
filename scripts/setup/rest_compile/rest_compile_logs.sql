@@ -1,7 +1,18 @@
 -- One row per call of a mutating endpoint (compile, compileschema, impapp,
 -- rmstaticfile), rejected calls included (#132). Metadata only: no column
 -- holds the script content or the payload.
-drop table if exists rest_compile_logs;
+-- An upgrade (re-running the installer) clears the log on purpose (#49): drop
+-- the table when it exists, the same on 19c, 21c and 23ai (#75)
+begin
+    execute immediate 'drop table rest_compile_logs purge';
+exception
+    when others then
+        -- ORA-00942: table or view does not exist
+        if sqlcode != -942 then
+            raise;
+        end if;
+end;
+/
 create table rest_compile_logs (
     rcl_id             number generated always as identity primary key,
     rcl_time           timestamp with time zone default systimestamp not null,

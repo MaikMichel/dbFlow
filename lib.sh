@@ -501,6 +501,66 @@ function echo_warning() {
   echo -e "${YELLOW}$prompt_text${NC}"
 }
 
+# Agent skills (GLOSSARY.md: Agent skill), installed by setup.sh --agents
+# as copies of .dbFlow/docs/agents/skills/<name>/. The agent targets, one
+# entry each: "<target> <skills folder> <routing file>".
+DBFLOW_AGENT_TARGETS=(
+  "claude .claude/skills CLAUDE.md"
+  "codex .agents/skills AGENTS.md"
+)
+
+# agent_target_skill_dir <target>: prints the skills folder of <target>
+# agent_target_routing_file <target>: prints its routing file
+function agent_target_skill_dir() { agent_target_field "$1" dir; }
+function agent_target_routing_file() { agent_target_field "$1" file; }
+
+# agent_target_field <target> <dir|file>
+function agent_target_field() {
+  local entry name dir file
+  for entry in "${DBFLOW_AGENT_TARGETS[@]}"; do
+    read -r name dir file <<< "${entry}"
+    if [[ ${name} == "$1" ]]; then
+      if [[ $2 == "dir" ]]; then echo "${dir}"; else echo "${file}"; fi
+      return 0
+    fi
+  done
+  return 1
+}
+
+# the skills folders of every target
+DBFLOW_AGENT_SKILL_DIRS=()
+for dbflow_agent_target in "${DBFLOW_AGENT_TARGETS[@]}"; do
+  DBFLOW_AGENT_SKILL_DIRS+=( "$(agent_target_skill_dir "${dbflow_agent_target%% *}")" )
+done
+unset dbflow_agent_target
+
+# agent_skill_version <SKILL.md>: prints the dbFlow version the skill carries
+# (metadata: dbflow-version in its frontmatter, at any indentation, quoted or
+# not), nothing when there is none
+function agent_skill_version() {
+  sed -n "s/^[[:space:]]*dbflow-version:[[:space:]]*[\"']\{0,1\}\([^\"']*\)[\"']\{0,1\}[[:space:]]*\$/\1/p" "$1" 2>/dev/null | head -n 1
+}
+
+# warn_stale_agent_skills: warns on stderr for every installed agent skill
+# whose version differs from the submodule's copy. Run from the project root.
+function warn_stale_agent_skills() {
+  local skill_file dir name current installed
+
+  for skill_file in ./.dbFlow/docs/agents/skills/*/SKILL.md; do
+    [[ -f "${skill_file}" ]] || continue
+    name=$(basename "$(dirname "${skill_file}")")
+    current=$(agent_skill_version "${skill_file}")
+    for dir in "${DBFLOW_AGENT_SKILL_DIRS[@]}"; do
+      [[ -f "${dir}/${name}/SKILL.md" ]] || continue
+      installed=$(agent_skill_version "${dir}/${name}/SKILL.md")
+      if [[ "${installed}" != "${current}" ]]; then
+        echo_warning "Agent skill ${dir}/${name} is from dbFlow ${installed:-unknown}, this is ${current}: run .dbFlow/setup.sh --agents to refresh it" >&2
+      fi
+    done
+  done
+  return 0
+}
+
 function echo_debug() {
   local prompt_text=$1
 

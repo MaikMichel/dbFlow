@@ -31,6 +31,7 @@ function load_environment() {
   fi
 
   source ./.dbFlow/lib.sh
+  warn_stale_agent_skills
 
   if [[ ! -e ./apply.env ]]; then
     echo_fatal "Missing required file ./apply.env"

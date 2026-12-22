@@ -34,7 +34,7 @@
 - Deploy patches to target instances
 - Copy configuration to other instances
 - Generate Test deployments as Insert Scripts
-- Bootstrap Codex `AGENTS.md` instructions with `.dbFlow/setup.sh --agents`
+- Install agent skills for Claude Code and Codex with `.dbFlow/setup.sh --agents`
 - Run targeted SQL and PL/SQL checks with `.dbFlow/exec-sql.sh`
 
 
@@ -124,13 +124,7 @@ $ .dbFlow/setup.sh --install
 
 ## Codex / AGENTS
 
-For Codex-based workflows you can generate or refresh the dbFlow managed `AGENTS.md` block with:
-
-```bash
-.dbFlow/setup.sh --agents
-```
-
-This installs a reusable instruction block that points agents to `.dbFlow/exec-sql.sh` for ad-hoc SQL, PL/SQL, and compile checks while keeping `.dbFlow/apply.sh` for full deployment flows.
+dbFlow installs agent skills for Claude Code and Codex with `.dbFlow/setup.sh --agents`. See [Working with coding agents](https://maikmichel.github.io/dbFlow/features/#working-with-coding-agents).
 
 ## Frequently Asked Question
 
