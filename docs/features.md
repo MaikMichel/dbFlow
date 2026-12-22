@@ -220,6 +220,8 @@ TEAMS_WEBHOOK_URL=https://url-to-your-incoming-teams-webhook
 
 ## Usage of environment variables
 
+This section is about handing variables to your hook scripts. How dbFlow itself takes its settings and passwords from the environment, for example in a pipeline, is described in [Running in CI](deployment.md#running-in-ci).
+
 In addition to the installation mode (`MODE`) and the currently installed version (`VERSION`), you can use your own environment variables within the global hook SQL scripts from dbFlow 3.2 onwards.
 To be able to use environment variables, these must exist and be made known to dbFlow. For this purpose, dbFlow reads the variable `VAR_LIST`. As of version 3.2, this is generated in the apply.env file or can be added manually.
 
@@ -258,4 +260,54 @@ The output would look something like this
 > ********************************************************************
 > ```
 
+## Working with coding agents
 
+Coding agents such as Claude Code or Codex can work in a **dbFlow** project with the same scripts you use. Two things help them do it the way dbFlow intends.
+
+### exec-sql.sh
+
+`.dbFlow/exec-sql.sh` runs a SQL file or an inline statement against the database of the project's `apply.env`, connecting exactly as `apply.sh` does: same stored passwords, same proxy and project mode rules, same [environment overrides](deployment.md#environment-overrides-applyenv). An agent (or you) uses it to compile a unit or run a query without building a `sqlplus` or `sql` command line:
+
+```bash
+$ .dbFlow/exec-sql.sh <schema> db/<schema>/sources/packages/my_package.pkb
+$ .dbFlow/exec-sql.sh <schema> "select count(*) from my_table;"
+```
+
+`<schema>` is a folder under `db/`. The exit code is the SQL client's. It works over SQL*Net only, not in REST mode. Without a terminal it runs in [CI mode](deployment.md#ci-mode), so it never waits for a password.
+
+### Installing the agent skills
+
+```bash
+$ .dbFlow/setup.sh --agents                # asks for the targets, default both
+$ .dbFlow/setup.sh --agents claude,codex   # claude, codex or both, without asking
+```
+
+It installs three **agent skills**, copied from `.dbFlow/docs/agents/skills/`:
+
+| Skill | For | Scripts |
+|-------|-----|---------|
+| `dbflow-exec-sql` | run SQL or PL/SQL, compile a unit, query the database | `exec-sql.sh` |
+| `dbflow-build` | list a patch's files, build an artifact, make a release | `build.sh`, `release.sh` |
+| `dbflow-apply` | deploy an artifact to the development database | `apply.sh` |
+
+The target decides where they go:
+
+| Target | Skills | Routing block |
+|--------|--------|---------------|
+| `claude` (Claude Code) | `.claude/skills/` | `CLAUDE.md` |
+| `codex` (Codex and other `AGENTS.md` agents) | `.agents/skills/` | `AGENTS.md` |
+
+The **routing block** is a short block between `<!-- dbFlow:BEGIN skills -->` and `<!-- dbFlow:END skills -->` that tells the agent which skill to use for which task. A missing `CLAUDE.md` or `AGENTS.md` is created; in an existing one only the block is replaced, the rest of the file stays as it is. When one file is a link to the other, the block is written once. In CI mode, `--agents` without a value installs both.
+
+The skills carry guardrails: `dbflow-apply` deploys only to the development database of the project's own `apply.env` and asks before any other instance, and before an init with `CLEAR_SCHEMA_ON_INIT=YES`. `dbflow-build` runs `release.sh` only after you said yes to that run, naming source, target and version, and never picks the version itself.
+
+Each skill carries the dbFlow version it came with. After updating the submodule, run `setup.sh --agents` again to refresh the copies; `build.sh` and `exec-sql.sh` warn while an installed copy is from another dbFlow version.
+
+### Removing the agent skills
+
+There is no uninstall command. To remove the skills by hand, in the project root:
+
+1. Delete the skill folders: `.claude/skills/dbflow-exec-sql`, `.claude/skills/dbflow-build`, `.claude/skills/dbflow-apply`, and the same three below `.agents/skills/`. Delete `.claude/skills/` or `.agents/skills/` only if nothing else is left in them.
+2. In `CLAUDE.md` and `AGENTS.md`, delete the lines from `<!-- dbFlow:BEGIN skills -->` to `<!-- dbFlow:END skills -->`, both included. Delete the file if nothing else is left in it.
+
+`build.sh` and `exec-sql.sh` warn only about installed skills, so nothing complains once they are gone.
