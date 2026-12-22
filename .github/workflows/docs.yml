@@ -8,8 +8,8 @@
 #                             (master between releases)
 #
 # The gh-pages branch, which GitHub Pages serves, gets one commit per deploy,
-# naming the commit it was built from. The mkdocs-material version is the one
-# mkdocs.sh pins (MKDOCS_MATERIAL_VERSION). No secrets beyond the GITHUB_TOKEN.
+# naming the commit it was built from. Both jobs install the mkdocs-material
+# version mkdocs.sh pins with ./mkdocs.sh --pip-install. No secrets beyond the GITHUB_TOKEN.
 name: docs
 
 on:
@@ -44,13 +44,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install the mkdocs-material version mkdocs.sh pins
-        run: |
-          version=$(sed -n 's/^MKDOCS_MATERIAL_VERSION=//p' mkdocs.sh)
-          if [[ -z "${version}" ]]; then
-            echo "::error file=mkdocs.sh::no MKDOCS_MATERIAL_VERSION= line in mkdocs.sh"
-            exit 1
-          fi
-          pip install "mkdocs-material==${version}"
+        run: ./mkdocs.sh --pip-install
 
       - name: Build
         run: mkdocs build --strict
@@ -77,13 +71,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install the mkdocs-material version mkdocs.sh pins
-        run: |
-          version=$(sed -n 's/^MKDOCS_MATERIAL_VERSION=//p' mkdocs.sh)
-          if [[ -z "${version}" ]]; then
-            echo "::error file=mkdocs.sh::no MKDOCS_MATERIAL_VERSION= line in mkdocs.sh"
-            exit 1
-          fi
-          pip install "mkdocs-material==${version}"
+        run: ./mkdocs.sh --pip-install
 
       - name: Deploy to gh-pages
         env:

@@ -247,6 +247,31 @@ p="$(make_project)"
 out="$(run_script "${p}" build.sh --help)"
 assert_not_contains "build.sh: no warning without installed skills" "setup.sh --agents" "${out}"
 
+echo "# setup.sh --agents with an empty skills folder in the submodule"
+
+# a .dbFlow whose docs/agents/skills/ exists but is empty
+p="$(mktemp -d "${WORK}/project.XXXXXX")"
+mkdir -p "${p}/.dbFlow/docs/agents/skills"
+for f in setup.sh lib.sh; do ln -s "${DBFLOW_DIR}/${f}" "${p}/.dbFlow/${f}"; done
+ln -s "${DBFLOW_DIR}/docs/agents/routing-block.md" "${p}/.dbFlow/docs/agents/routing-block.md"
+out="$(setup "${p}" --agents claude)"
+assert_contains "an empty skills folder stops setup.sh --agents" "rc=1" "${out}"
+assert_contains "and names the empty folder" "No agent skills in .dbFlow/docs/agents/skills" "${out}"
+assert_not_contains "without a cp error" "cp:" "${out}"
+
+echo "# agent_skill_version reads dbflow-version at any indentation"
+
+# skill_version <frontmatter line>: agent_skill_version of a SKILL.md with it
+skill_version() {
+  printf -- '---\nname: x\nmetadata:\n%s\n---\n' "$1" > "${WORK}/SKILL.md"
+  bash -c "source '${DBFLOW_DIR}/lib.sh'; agent_skill_version '${WORK}/SKILL.md'" 2>/dev/null
+}
+assert_eq "two spaces, quoted" "4.0.0" "$(skill_version '  dbflow-version: "4.0.0"')"
+assert_eq "four spaces, quoted" "4.0.0" "$(skill_version '    dbflow-version: "4.0.0"')"
+assert_eq "a tab, unquoted" "4.0.0" "$(skill_version "$(printf '\tdbflow-version: 4.0.0')")"
+assert_eq "single quotes" "4.0.0" "$(skill_version "  dbflow-version: '4.0.0'")"
+assert_eq "no version line: nothing" "" "$(skill_version '  other: 1')"
+
 echo "# the skills in the submodule"
 
 skills_dir="${DBFLOW_DIR}/docs/agents/skills"

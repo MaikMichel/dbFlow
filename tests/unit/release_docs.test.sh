@@ -102,6 +102,12 @@ MIGR="${DOCS}/migrating.md"
 assert_true "migrating.md: Upgrading to 4.0.0 comes first" in_order "${MIGR}" '^## Upgrading to 4\.0\.0' '^## Basic adjustments'
 assert_true "migrating.md: applies from any 3.3.x" file_has "${MIGR}" 'from any 3\.3\.x'
 assert_true "migrating.md: REST points link to the REST page" file_has "${MIGR}" '\(rest-mode\.md'
+# new in 4.0.0 are only the schema-level pre/<mode> hooks (e0dee10); the
+# global .hooks/pre/<mode> and db/.hooks/pre/<mode> ran in 3.3.1 already
+assert_true "migrating.md: the new pre/<mode> hooks are the schema's own" \
+  file_has "${MIGR}" 'db/<schema>/\.hooks/pre/init'
+assert_true "migrating.md: no claim that the global .hooks/pre/<mode> are new" \
+  file_lacks "${MIGR}" '^- Files in `\.hooks/pre/init`'
 
 # --- features.md / README ------------------------------------------------
 FEAT="${DOCS}/features.md"
@@ -140,6 +146,19 @@ for item in 'CLEAR_SCHEMA_ON_INIT=YES' 'DB_APP_USER' 'genchlog\.sh' 'setup\.sh -
   assert_true "CHANGELOG: a Breaking line on ${item} links to migrating.md" \
     bash -c "$(declare -f section_400); CHL='${CHL}'; section_400 | grep -E '^- Breaking:' | grep -- '${item}' | grep -q 'docs/migrating\.md'"
 done
+
+# --- docs.yml installs mkdocs-material once, through mkdocs.sh ------------
+WF="${DBFLOW_DIR}/.github/workflows/docs.yml"
+assert_true "docs.yml: no pip install of its own" file_lacks "${WF}" 'pip install'
+assert_true "docs.yml: both jobs install through ./mkdocs.sh --pip-install" \
+  test "$(grep -c 'run: \./mkdocs\.sh --pip-install$' "${WF}")" -eq 2
+pinned="$(sed -n 's/^MKDOCS_MATERIAL_VERSION=//p' "${DBFLOW_DIR}/mkdocs.sh")"
+stub="$(mktemp -d)"
+printf '#!/bin/sh\necho "pip $*"\n' > "${stub}/pip"
+chmod +x "${stub}/pip"
+assert_true "mkdocs.sh --pip-install installs the pinned mkdocs-material, without Docker" \
+  test "$(PATH="${stub}:${PATH}" bash "${DBFLOW_DIR}/mkdocs.sh" --pip-install)" == "pip install mkdocs-material==${pinned}"
+rm -rf "${stub}"
 
 echo
 echo "${passes} passed, ${failures} failed"

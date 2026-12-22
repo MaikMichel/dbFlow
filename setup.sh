@@ -661,13 +661,13 @@ function ask4agent_targets() {
 
 # install_agent_skills <dir>: replaces every skill in <dir> by a fresh copy
 function install_agent_skills() {
-  local dir=$1 source name
+  local dir=$1 skill_dir name
 
   mkdir -p "${dir}"
-  for source in "${DBFLOW_AGENT_SKILLS_SOURCE}"/*/; do
-    name=$(basename "${source}")
+  for skill_dir in "${DBFLOW_AGENT_SKILLS_SOURCE}"/*/; do
+    name=$(basename "${skill_dir}")
     rm -rf "${dir:?}/${name}"
-    cp -R "${source%/}" "${dir}/${name}"
+    cp -R "${skill_dir%/}" "${dir}/${name}"
   done
   echo_success "Installed dbFlow agent skills to ${dir}/"
 }
@@ -742,10 +742,16 @@ function write_routing_block() {
 # manage_agents <value>: installs the skills and routing block for the targets
 # in <value> (claude, codex, claude,codex); asks when <value> is empty
 function manage_agents() {
-  local value=$1 target targets written=()
+  local value=$1 target targets file done_file skip skill_dirs written=()
 
   if [[ ! -d "${DBFLOW_AGENT_SKILLS_SOURCE}" ]] || [[ ! -f "${DBFLOW_ROUTING_BLOCK}" ]]; then
     echo_error "Missing agent skills in ${DBFLOW_AGENT_SKILLS_SOURCE} or ${DBFLOW_ROUTING_BLOCK}"
+    exit 1
+  fi
+  skill_dirs=( "${DBFLOW_AGENT_SKILLS_SOURCE}"/*/ )
+  # without nullglob, an empty folder leaves the pattern itself
+  if [[ ${#skill_dirs[@]} -eq 0 || ! -d "${skill_dirs[0]}" ]]; then
+    echo_error "No agent skills in ${DBFLOW_AGENT_SKILLS_SOURCE}: update the dbFlow submodule"
     exit 1
   fi
 
@@ -759,18 +765,13 @@ function manage_agents() {
   targets=$(agent_targets_from "${value}") || exit 1
 
   for target in ${targets}; do
-    if [[ ${target} == "claude" ]]; then
-      install_agent_skills ".claude/skills"
-    else
-      install_agent_skills ".agents/skills"
-    fi
+    install_agent_skills "$(agent_target_skill_dir "${target}")"
   done
 
   # the routing block, once per file, also when one is a link to the other
   for target in ${targets}; do
-    local file="AGENTS.md"
-    [[ ${target} == "claude" ]] && file="CLAUDE.md"
-    local done_file skip="NO"
+    file=$(agent_target_routing_file "${target}")
+    skip="NO"
     for done_file in "${written[@]+"${written[@]}"}"; do
       if [[ "${file}" -ef "${done_file}" ]]; then
         skip="YES"

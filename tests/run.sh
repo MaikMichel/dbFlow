@@ -254,7 +254,7 @@ run_case() {
   rm -rf "${HARNESS_OUT:?}/${name}"
   if [[ ${HOST_RUN} == "YES" ]]; then
     # the bash first on the PATH runs case.sh and, through it, dbFlow
-    HARNESS_DBFLOW="${TESTS_DIR}/.." HARNESS_CASE_OUT="${HARNESS_OUT}" \
+    HARNESS_HOST_RUN=YES HARNESS_DBFLOW="$(cd "${TESTS_DIR}/.." && pwd)" HARNESS_CASE_OUT="${HARNESS_OUT}" \
       DB_SYS_PWD="$(case_value "${TESTS_DIR}/versions.env" DB_SYS_PWD)" \
       bash "${TESTS_DIR}/lib/case.sh" "${name}" < /dev/null
   else

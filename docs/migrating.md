@@ -43,7 +43,7 @@ CLEAR_SCHEMA_ON_INIT=YES
 
 - With `APP_OFFSET`, the exported application alias is kept when it is free on the instance; there is no forced `<id>_<offset>` alias any more.
 - A wrong workspace or parsing schema assignment of an APEX import now stops the deployment with exit 2 before anything changes (see [APEX import targets](deployment.md#apex-import-targets)).
-- Files in `.hooks/pre/init` and `.hooks/pre/patch` now run.
+- Files in a schema's own `db/<schema>/.hooks/pre/init` and `db/<schema>/.hooks/pre/patch` now run, in their mode, after `db/<schema>/.hooks/pre`. Before, dbFlow ignored them. The global `.hooks/pre/<mode>` and `db/.hooks/pre/<mode>` folders ran already in 3.3.
 - `build.env` and `apply.env` may only assign values to variables ([Env files hold only assignments](setup.md#env-files-hold-only-assignments)): a command in either file stops every script.
 - Older versions of the `setup.sh` wizard offered an `APP_ID_MAP` built from the `apex/f*` folders, e.g. `APP_ID_MAP="100:100,200:200"`. If you accepted it, this identity map is still in your `apply.env`, and while it is set `APP_OFFSET` is ignored. Remove such a line by hand; the wizard no longer writes it.
 
