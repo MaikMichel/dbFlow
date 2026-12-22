@@ -31,6 +31,31 @@ has() {
   if [[ "$3" == *"$2"* ]]; then pass "$1"; else fail "$1" "'$2' not in: $3"; fi
 }
 
+# call_of <answer-name> : the stub curl's line of the request answered into
+# .../answers/<answer-name>
+call_of() { grep -F -- "/answers/$1 " "${WORK}/calls"; }
+
+# the browser headers rest_curl in lib.sh sends, as HOSTED_BROWSER_HEADERS
+hosted_load_browser_headers "${DBFLOW_DIR}/lib.sh"
+
+# browser_headers_in <call> : the browser headers the stub's line of a
+# request carries, "; "-separated; missing_browser_headers <call> : those
+# it lacks
+browser_headers_in() {
+  local header found=""
+  for header in ${HOSTED_BROWSER_HEADERS[@]+"${HOSTED_BROWSER_HEADERS[@]}"}; do
+    [[ "$1" == *"header = \"${header}\""* ]] && found="${found}${header}; "
+  done
+  echo "${found}"
+}
+missing_browser_headers() {
+  local header missing=""
+  for header in ${HOSTED_BROWSER_HEADERS[@]+"${HOSTED_BROWSER_HEADERS[@]}"}; do
+    [[ "$1" == *"header = \"${header}\""* ]] || missing="${missing}${header}; "
+  done
+  echo "${missing}"
+}
+
 #########################################
 # the guard: no request without --i-own-this-workspace
 #########################################
@@ -135,21 +160,14 @@ assert_eq "both variants of the user-agent probe send --compressed" "2" \
 # the canary requests and the APEX query send the browser headers of
 # rest_curl, as the probe's browser variant does: Akamai resets a request
 # with curl's user agent. The dbFlow/<version> variant does not (#146)
-# call_of <answer-name> : the stub's line of the request answered into it
-call_of() { grep -F -- "/answers/$1 " "${WORK}/calls"; }
-browser_headers="$(hosted_browser_headers "${DBFLOW_DIR}/lib.sh")"
 for answer in canary-underscore.json canary-hyphen.json apex-version.json ua-browser.json; do
   call="$(call_of "${answer}")"
-  missing=""
-  while IFS= read -r header; do
-    [[ "${call}" == *"header = \"${header}\""* ]] || missing="${missing}${header}; "
-  done <<< "${browser_headers}"
   assert_eq "the request answered into ${answer} is sent once" "1" "$(call_of "${answer}" | wc -l | tr -d ' ')"
-  assert_eq "it sends every browser header of rest_curl" "" "${missing}"
+  assert_eq "it sends every browser header of rest_curl" "" "$(missing_browser_headers "${call}")"
 done
 call="$(call_of ua-dbflow.json)"
 has "the dbFlow/<version> variant of the probe sends its own user agent" 'header = "User-Agent: dbFlow/' "${call}"
-assert_eq "and no browser header" "" "$(grep -F -- "$(head -n 1 <<< "${browser_headers}")" <<< "${call}")"
+assert_eq "and none of the browser headers" "" "$(browser_headers_in "${call}")"
 
 # a run against a stub curl that answers every request with HTTP 200 and
 # success, so apply.sh passes and steps 2 and 3 reach checks.sql: the checks
@@ -171,11 +189,7 @@ PATH="${WORK}/bin-ok:${PATH}" HOSTED_WORK="${WORK}/run-ok" bash "${HOSTED}" --i-
 for version in v1 v2; do
   call="$(grep -F -- "/steps/checks-${version}.json " "${WORK}/calls-ok")"
   assert_eq "the checks of fixture ${version} are sent" "YES" "$([[ -n "${call}" ]] && echo YES || echo NO)"
-  missing=""
-  while IFS= read -r header; do
-    [[ "${call}" == *"header = \"${header}\""* ]] || missing="${missing}${header}; "
-  done <<< "${browser_headers}"
-  assert_eq "they send every browser header of rest_curl" "" "${missing}"
+  assert_eq "they send every browser header of rest_curl" "" "$(missing_browser_headers "${call}")"
 done
 
 #########################################
@@ -264,6 +278,10 @@ has "and its sec-fetch headers" "sec-fetch-mode: navigate" "${headers}"
 assert_eq "one header per line, as many as rest_curl sends" \
   "$(sed -n '/^function rest_curl()/,/^}/p' "${DBFLOW_DIR}/lib.sh" | sed -n '/browser_args=(/,/^  )$/p' | grep -c -- '--header')" \
   "$(grep -c ': ' <<< "${headers}")"
+# hosted_load_browser_headers: the same headers, one array element each
+assert_eq "hosted_load_browser_headers: one element per header" \
+  "$(grep -c ': ' <<< "${headers}")" "${#HOSTED_BROWSER_HEADERS[@]}"
+assert_eq "the first is the browser user agent" "$(head -n 1 <<< "${headers}")" "${HOSTED_BROWSER_HEADERS[0]}"
 
 #########################################
 # hosted_apex_version_of <json-file>

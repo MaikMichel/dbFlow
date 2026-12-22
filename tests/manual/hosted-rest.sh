@@ -183,6 +183,12 @@ export GIT_COMMITTER_NAME="${GIT_AUTHOR_NAME}" GIT_COMMITTER_EMAIL="${GIT_AUTHOR
 export GIT_CONFIG_GLOBAL="${WORK}/gitconfig"
 unset DBFLOW_JENKINS CLEAR_SCHEMA_ON_INIT
 
+# the browser headers rest_curl in lib.sh sends: Akamai in front of
+# oracleapex.com resets a request with curl's user agent, so the canary, the
+# browser variant of the user-agent probe, the APEX query and the checks send
+# them too (#146)
+hosted_load_browser_headers "${DBFLOW_DIR}/lib.sh"
+
 # record <judged|info> <pass|fail> <label>
 record() {
   echo "$1|$2|$3" >> "${RESULTS}"
@@ -224,25 +230,10 @@ probe_env() {
   [[ -z "${H_REST_PROXY}" ]] || env_file_set "${INSTANCE_DIR}/apply.env" REST_PROXY "${H_REST_PROXY}"
 }
 
-# browser_headers : sets the array BROWSER_HEADERS to the browser headers
-# rest_curl in lib.sh sends (hosted_browser_headers). Akamai in front of
-# oracleapex.com resets a request with curl's user agent, so the canary and
-# the APEX query send them too (#146)
-browser_headers() {
-  local header
-  BROWSER_HEADERS=()
-  while IFS= read -r header; do
-    [[ -n "${header}" ]] && BROWSER_HEADERS+=("${header}")
-  done <<EOF
-$(hosted_browser_headers "${DBFLOW_DIR}/lib.sh")
-EOF
-}
-
 run_canary() {
   local out="${STEPS_DIR}/0-canary.log"
   log "the underscore canary (with the browser headers)"
-  browser_headers
-  rest_canary "${WORK}/answers" "${H_REST_CLIENT_TOKEN}" ${BROWSER_HEADERS[@]+"${BROWSER_HEADERS[@]}"} > "${out}" 2>&1
+  rest_canary "${WORK}/answers" "${H_REST_CLIENT_TOKEN}" ${HOSTED_BROWSER_HEADERS[@]+"${HOSTED_BROWSER_HEADERS[@]}"} > "${out}" 2>&1
   local rc=$?
   grep -E '^(ok|FAIL)' "${out}"
   if [[ ${rc} -eq 0 ]]; then
@@ -273,17 +264,15 @@ run_ua_probe() {
   log "the user-agent probe"
   mkdir -p "${WORK}/answers"
   ua_probe "user agent dbFlow/${version}" "${WORK}/answers/ua-dbflow.json" "User-Agent: dbFlow/${version}"
-  browser_headers
-  ua_probe "browser headers (as apply.sh sends them)" "${WORK}/answers/ua-browser.json" ${BROWSER_HEADERS[@]+"${BROWSER_HEADERS[@]}"}
+  ua_probe "browser headers (as apply.sh sends them)" "${WORK}/answers/ua-browser.json" ${HOSTED_BROWSER_HEADERS[@]+"${HOSTED_BROWSER_HEADERS[@]}"}
 }
 
 apex_version() {
   local payload="${WORK}/answers/apex-version.sql"
   mkdir -p "${WORK}/answers"
   printf '%s\n' "${HOSTED_APEX_PROBE}" > "${payload}"
-  browser_headers
   rest_request "${H_REST_CLIENT_TOKEN}" "${payload}" "${WORK}/answers/apex-version.json" POST compile \
-    "Content-Type: text/plain" "file-name: dbflow_apex_version.sql" ${BROWSER_HEADERS[@]+"${BROWSER_HEADERS[@]}"} > /dev/null
+    "Content-Type: text/plain" "file-name: dbflow_apex_version.sql" ${HOSTED_BROWSER_HEADERS[@]+"${HOSTED_BROWSER_HEADERS[@]}"} > /dev/null
   hosted_apex_version_of "${WORK}/answers/apex-version.json"
 }
 
@@ -338,9 +327,8 @@ run_checks() {
   echo "--- checks.sql of fixture $1, through REST"
   hosted_checks_script "$(fixture_checks "$1")" \
     "${CASE_DATA}" "${CASE_LOGIC}" "${CASE_APP}" "${H_APP_ID}" "${H_WORKSPACE}" > "${script}" || return 1
-  browser_headers
   status="$(rest_request "$(rest_env REST_CLIENT_TOKEN)" "${script}" "${answer}" POST compile \
-    "Content-Type: text/plain" "file-name: checks_$1.sql" ${BROWSER_HEADERS[@]+"${BROWSER_HEADERS[@]}"})"
+    "Content-Type: text/plain" "file-name: checks_$1.sql" ${HOSTED_BROWSER_HEADERS[@]+"${HOSTED_BROWSER_HEADERS[@]}"})"
   if [[ "${status}" == "200" && "$(rest_json_field "${answer}" success)" == "true" ]]; then
     echo "checks of fixture $1 passed"
     return 0
