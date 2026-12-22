@@ -15,8 +15,10 @@
 #
 # In this order:
 #   1. scripts/setup/rest_compile/test_endpoints.sh
-#   2. the underscore canary (rest_canary, tests/lib/rest.sh), with the
-#      browser headers apply.sh sends, as the APEX version query
+#   2. the underscore canary (rest_canary, tests/lib/rest.sh). Both canary
+#      requests, the checks.sql requests of step 4 and the APEX version query
+#      send the browser headers apply.sh sends (rest_curl in lib.sh): Akamai
+#      resets a request with curl's user agent
 #   3. a user-agent probe: the canary's file-name request (POST compile)
 #      with an honest dbFlow/<version> user agent and with the browser
 #      headers apply.sh sends, reporting whether each passes the WAF (HTTP 200)
