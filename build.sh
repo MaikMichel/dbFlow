@@ -559,25 +559,7 @@ function copy_files {
     fi
 
     ## and we need all hooks
-    for schema in "${SCHEMAS[@]}"
-    do
-      # yes, so copy it...
-      if [[ $(uname) == "Darwin" ]]; then
-        rsync -Rr "${sourcepath}/db/${schema}/.hooks" "${targetpath}"
-      else
-        if [[ -d "${sourcepath}/db/${schema}/.hooks" ]]; then
-          cp --parents -Rf "${sourcepath}/db/${schema}/.hooks" "${targetpath}"
-        fi
-      fi
-    done
-
-    if [[ $(uname) == "Darwin" ]]; then
-      rsync -Rr "${sourcepath}/.hooks" "${targetpath}"
-    else
-      if [[ -d "${sourcepath}/.hooks" ]]; then
-        cp --parents -Rf "${sourcepath}/.hooks" "${targetpath}"
-      fi
-    fi
+    copy_hooks "${sourcepath}" "${targetpath}" "${SCHEMAS[@]}"
 
     # if there are table scripts that are new in this delta and there are also table_ddl scripts
     # for these new table scripts, we leave out the table_ddl scripts

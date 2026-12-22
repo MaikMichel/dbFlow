@@ -1199,6 +1199,36 @@ function write_line_if_not_exists () {
   fi
 }
 
+# Copies the .hooks folder of each given schema (db/<schema>/.hooks) and the
+# project-wide .hooks folder from sourcepath into targetpath, keeping their
+# relative paths, as the patch build needs them.
+#   copy_hooks <sourcepath> <targetpath> <schema>...
+function copy_hooks() {
+  local sourcepath=$1
+  local targetpath=$2
+  shift 2
+  local schema hooks_folder
+  local hook_folders=()
+
+  for schema in "$@"
+  do
+    hook_folders+=("${sourcepath}/db/${schema}/.hooks")
+  done
+  hook_folders+=("${sourcepath}/.hooks")
+
+  # a missing .hooks folder is skipped, on every platform (#129)
+  for hooks_folder in "${hook_folders[@]}"
+  do
+    if [[ -d "${hooks_folder}" ]]; then
+      if [[ $(uname) == "Darwin" ]]; then
+        rsync -Rr "${hooks_folder}" "${targetpath}"
+      else
+        cp --parents -Rf "${hooks_folder}" "${targetpath}"
+      fi
+    fi
+  done
+}
+
 create_merged_report_file() {
   local source_file=$1
   local template_file=$2

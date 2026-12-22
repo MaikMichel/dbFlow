@@ -40,6 +40,7 @@ bash tests/unit/harness_ci.test.sh
 bash tests/unit/release_template.test.sh
 bash tests/unit/agent_skills.test.sh
 bash tests/unit/release_docs.test.sh
+bash tests/unit/patch_hooks.test.sh
 ```
 
 ## Docker test harness
