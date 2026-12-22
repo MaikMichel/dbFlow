@@ -383,12 +383,38 @@ assert_eq "with REST_ALLOW_HTTP=true (case ignored) it is sent" "0 200" "${req_r
 request 'REST_SQL_URL="https://apex.example.com/ords/t_x/dbflow/deploy"'
 assert_eq "https:// needs no REST_ALLOW_HTTP" "0 200" "${req_rc} ${req_status}"
 assert_eq "without REST_PROXY no proxy" "" "$(grep -i proxy <<< "${req_call}")"
+assert_eq "it asks for a compressed answer, as rest_curl does (#144)" "YES" \
+  "$([[ " $(tail -n 1 <<< "${req_call}") " == *" --compressed "* ]] && echo YES || echo "${req_call}")"
 
 request 'REST_SQL_URL="https://apex.example.com/ords/t_x/dbflow/deploy"
 REST_PROXY="http://user:s3cret@proxy.example.com:3128"'
 assert_eq "REST_PROXY goes to curl in the config on stdin" \
   'proxy = "http://user:s3cret@proxy.example.com:3128"' "$(grep '^proxy = ' <<< "${req_call}")"
 assert_eq "never as an argument, which the process list shows" "1" "$(grep -c 's3cret' <<< "${req_call}")"
+
+#########################################
+# rest_access_token of tests/lib/case.sh: the OAuth token request
+#########################################
+
+# case.sh runs its steps when sourced, so only rest_access_token is taken
+eval "$(sed -n '/^rest_access_token()/,/^}/p' "${DBFLOW_DIR}/tests/lib/case.sh")"
+mkdir -p "${WORK}/token-stub/bin" "${WORK}/token-stub/calls" "${WORK}/token-instance"
+cat > "${WORK}/token-stub/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+cat > "${STUB_DIR}/config"
+printf '%s\n' "$@" > "${STUB_DIR}/args"
+printf '{"access_token":"acc123"}'
+STUB
+chmod +x "${WORK}/token-stub/bin/curl"
+printf 'REST_OAUTH_BASIC_B64="b64client"\nREST_OAUTH_TOKEN_URL="https://apex.example.com/ords/t_x/oauth/token"\n' \
+  > "${WORK}/token-instance/apply.env"
+token="$(PATH="${WORK}/token-stub/bin:${PATH}" STUB_DIR="${WORK}/token-stub/calls" CASE_REST_AUTH=oauth \
+  INSTANCE_DIR="${WORK}/token-instance" rest_access_token)"
+assert_eq "rest_access_token: the access token of the answer" "acc123" "${token}"
+assert_eq "rest_access_token: the OAuth client goes on stdin" 'header = "Authorization: Basic b64client"' \
+  "$(cat "${WORK}/token-stub/calls/config")"
+assert_eq "rest_access_token: it asks for a compressed answer, as rest_curl does (#144)" "1" \
+  "$(grep -cx -- '--compressed' "${WORK}/token-stub/calls/args")"
 
 #########################################
 # the step numbers of tests/lib/case.sh

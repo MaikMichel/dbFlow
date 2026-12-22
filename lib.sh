@@ -873,6 +873,10 @@ EOF
 }
 
 function rest_curl() {
+  # The arguments of every request. --compressed sends accept-encoding and
+  # decodes the answer: Akamai in front of oracleapex.com answers a request
+  # without accept-encoding with 403 (#144)
+  local -a curl_args=( --compressed )
   local -a proxy_args=()
   local -a browser_args=(
     --header "user-agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36"
@@ -916,9 +920,9 @@ function rest_curl() {
   done
 
   if [[ ${#secret_headers[@]} -gt 0 ]]; then
-    printf '%s\n' "${secret_headers[@]}" | curl --config - ${proxy_args[@]+"${proxy_args[@]}"} "${browser_args[@]}" ${args[@]+"${args[@]}"}
+    printf '%s\n' "${secret_headers[@]}" | curl --config - "${curl_args[@]}" ${proxy_args[@]+"${proxy_args[@]}"} "${browser_args[@]}" ${args[@]+"${args[@]}"}
   else
-    curl ${proxy_args[@]+"${proxy_args[@]}"} "${browser_args[@]}" ${args[@]+"${args[@]}"}
+    curl "${curl_args[@]}" ${proxy_args[@]+"${proxy_args[@]}"} "${browser_args[@]}" ${args[@]+"${args[@]}"}
   fi
 }
 

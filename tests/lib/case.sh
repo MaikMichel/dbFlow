@@ -374,7 +374,7 @@ rest_install() {
 rest_access_token() {
   [[ ${CASE_REST_AUTH} == "oauth" ]] || return 0
   printf 'header = "Authorization: Basic %s"\n' "$(rest_env REST_OAUTH_BASIC_B64)" \
-    | curl -sS --config - -X POST --data "grant_type=client_credentials" "$(rest_env REST_OAUTH_TOKEN_URL)" \
+    | curl -sS --config - --compressed -X POST --data "grant_type=client_credentials" "$(rest_env REST_OAUTH_TOKEN_URL)" \
     | jq -r '.access_token // empty'
 }
 
