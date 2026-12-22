@@ -248,17 +248,19 @@ rest_canary_request() {
     "Content-Type: text/plain" "${name}: ${REST_CANARY_FILE}" "$@"
 }
 
-# rest_canary <answers-dir> <client-token> : the underscore canary against the
-# REST_SQL_URL of the instance's apply.env (with REST_BEARER in OAuth mode):
-# rest_canary_request once with file_name and once with file-name; the answers
-# go to <answers-dir>/canary-{underscore,hyphen}.json. Prints and returns what
-# rest_canary_verdict decides.
+# rest_canary <answers-dir> <client-token> [<header>...] : the underscore
+# canary against the REST_SQL_URL of the instance's apply.env (with
+# REST_BEARER in OAuth mode): rest_canary_request once with file_name and once
+# with file-name, both with the <header>s (the hosted run adds the browser
+# headers); the answers go to <answers-dir>/canary-{underscore,hyphen}.json.
+# Prints and returns what rest_canary_verdict decides.
 rest_canary() {
   local dir=$1 token=$2 u_status h_status
+  shift 2
   echo "--- POST compile with only the legacy header file_name: ${REST_CANARY_FILE}"
-  u_status="$(rest_canary_request "${dir}" "${token}" "${dir}/canary-underscore.json" file_name)"
+  u_status="$(rest_canary_request "${dir}" "${token}" "${dir}/canary-underscore.json" file_name "$@")"
   echo "--- POST compile with only the header file-name: ${REST_CANARY_FILE}"
-  h_status="$(rest_canary_request "${dir}" "${token}" "${dir}/canary-hyphen.json" file-name)"
+  h_status="$(rest_canary_request "${dir}" "${token}" "${dir}/canary-hyphen.json" file-name "$@")"
   rest_canary_verdict "${u_status}" "${dir}/canary-underscore.json" \
     "${h_status}" "${dir}/canary-hyphen.json" "${REST_CANARY_FILE}"
 }

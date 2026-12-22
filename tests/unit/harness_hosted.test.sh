@@ -31,6 +31,31 @@ has() {
   if [[ "$3" == *"$2"* ]]; then pass "$1"; else fail "$1" "'$2' not in: $3"; fi
 }
 
+# call_of <answer-name> : the stub curl's line of the request answered into
+# .../answers/<answer-name>
+call_of() { grep -F -- "/answers/$1 " "${WORK}/calls"; }
+
+# the browser headers rest_curl in lib.sh sends, as HOSTED_BROWSER_HEADERS
+hosted_load_browser_headers "${DBFLOW_DIR}/lib.sh"
+
+# browser_headers_in <call> : the browser headers the stub's line of a
+# request carries, "; "-separated; missing_browser_headers <call> : those
+# it lacks
+browser_headers_in() {
+  local header found=""
+  for header in ${HOSTED_BROWSER_HEADERS[@]+"${HOSTED_BROWSER_HEADERS[@]}"}; do
+    [[ "$1" == *"header = \"${header}\""* ]] && found="${found}${header}; "
+  done
+  echo "${found}"
+}
+missing_browser_headers() {
+  local header missing=""
+  for header in ${HOSTED_BROWSER_HEADERS[@]+"${HOSTED_BROWSER_HEADERS[@]}"}; do
+    [[ "$1" == *"header = \"${header}\""* ]] || missing="${missing}${header}; "
+  done
+  echo "${missing}"
+}
+
 #########################################
 # the guard: no request without --i-own-this-workspace
 #########################################
@@ -91,7 +116,16 @@ assert_eq "before any request" "" "${calls}"
 # the run's folder: only one the run makes, or an empty one, outside git.
 # Real git (the check needs it), a stub curl, so a refusal that fails sends nothing
 mkdir -p "${WORK}/bin-curl" "${WORK}/full"
-cp "${WORK}/bin/curl" "${WORK}/bin-curl/curl"
+# this one also records the headers rest_request gives it on stdin
+# (--config -), tab-separated in brackets before the arguments
+cat > "${WORK}/bin-curl/curl" <<EOF
+#!/usr/bin/env bash
+cfg=""
+case " \$* " in *" --config - "*) cfg="\$(tr '\n' '\t')" ;; esac
+echo "curl [\${cfg}] \$*" >> "${WORK}/calls"
+exit 0
+EOF
+chmod +x "${WORK}/bin-curl/curl"
 echo keep > "${WORK}/full/mine.txt"
 out="$(PATH="${WORK}/bin-curl:${PATH}" HOSTED_WORK="${WORK}/full" bash "${HOSTED}" --i-own-this-workspace "${WORK}/hosted.env" 2>&1 < /dev/null)"
 assert_eq "a HOSTED_WORK that is not empty exits 2" "2" "$?"
@@ -122,6 +156,41 @@ assert_eq "the user-agent probe sends the canary's POST compile, twice" "2" \
 # both variants send it and differ only in the headers
 assert_eq "both variants of the user-agent probe send --compressed" "2" \
   "$(grep -E -- '/answers/ua-(dbflow|browser)\.json ' "${WORK}/calls" | grep -c -- ' --compressed ')"
+
+# the canary requests and the APEX query send the browser headers of
+# rest_curl, as the probe's browser variant does: Akamai resets a request
+# with curl's user agent. The dbFlow/<version> variant does not (#146)
+for answer in canary-underscore.json canary-hyphen.json apex-version.json ua-browser.json; do
+  call="$(call_of "${answer}")"
+  assert_eq "the request answered into ${answer} is sent once" "1" "$(call_of "${answer}" | wc -l | tr -d ' ')"
+  assert_eq "it sends every browser header of rest_curl" "" "$(missing_browser_headers "${call}")"
+done
+call="$(call_of ua-dbflow.json)"
+has "the dbFlow/<version> variant of the probe sends its own user agent" 'header = "User-Agent: dbFlow/' "${call}"
+assert_eq "and none of the browser headers" "" "$(browser_headers_in "${call}")"
+
+# a run against a stub curl that answers every request with HTTP 200 and
+# success, so apply.sh passes and steps 2 and 3 reach checks.sql: the checks
+# requests send the browser headers too (#146)
+mkdir -p "${WORK}/bin-ok"
+cat > "${WORK}/bin-ok/curl" <<EOF
+#!/usr/bin/env bash
+answer='{"success":true,"message":"ok","api_level":99}'
+cfg="" out="" prev=""
+case " \$* " in *" --config - "*) cfg="\$(tr '\n' '\t')" ;; esac
+echo "curl [\${cfg}] \$*" >> "${WORK}/calls-ok"
+for arg in "\$@"; do [[ "\${prev}" == "-o" ]] && out="\${arg}"; prev="\${arg}"; done
+[[ -n "\${out}" ]] && printf '%s' "\${answer}" > "\${out}"
+case " \$* " in *" -w "*) printf 200 ;; *) [[ -n "\${out}" ]] || printf '%s' "\${answer}" ;; esac
+exit 0
+EOF
+chmod +x "${WORK}/bin-ok/curl"
+PATH="${WORK}/bin-ok:${PATH}" HOSTED_WORK="${WORK}/run-ok" bash "${HOSTED}" --i-own-this-workspace "${WORK}/hosted.env" > /dev/null 2>&1 < /dev/null
+for version in v1 v2; do
+  call="$(grep -F -- "/steps/checks-${version}.json " "${WORK}/calls-ok")"
+  assert_eq "the checks of fixture ${version} are sent" "YES" "$([[ -n "${call}" ]] && echo YES || echo NO)"
+  assert_eq "they send every browser header of rest_curl" "" "$(missing_browser_headers "${call}")"
+done
 
 #########################################
 # hosted_case_check <file> / hosted_case_value <file> <key>
@@ -209,6 +278,10 @@ has "and its sec-fetch headers" "sec-fetch-mode: navigate" "${headers}"
 assert_eq "one header per line, as many as rest_curl sends" \
   "$(sed -n '/^function rest_curl()/,/^}/p' "${DBFLOW_DIR}/lib.sh" | sed -n '/browser_args=(/,/^  )$/p' | grep -c -- '--header')" \
   "$(grep -c ': ' <<< "${headers}")"
+# hosted_load_browser_headers: the same headers, one array element each
+assert_eq "hosted_load_browser_headers: one element per header" \
+  "$(grep -c ': ' <<< "${headers}")" "${#HOSTED_BROWSER_HEADERS[@]}"
+assert_eq "the first is the browser user agent" "$(head -n 1 <<< "${headers}")" "${HOSTED_BROWSER_HEADERS[0]}"
 
 #########################################
 # hosted_apex_version_of <json-file>

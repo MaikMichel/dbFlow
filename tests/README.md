@@ -381,7 +381,10 @@ substitution; any other line stops the run with exit 2. **The run clears the sch
 In this order:
 
 1. `scripts/setup/rest_compile/test_endpoints.sh`
-2. the underscore canary (as in step 13 above)
+2. the underscore canary (as in step 13 above). Both canary requests, the
+   `checks.sql` requests of step 4 and the APEX version query send the
+   browser headers `apply.sh` sends (`rest_curl` in `lib.sh`): Akamai resets
+   a request with curl's user agent
 3. a user-agent probe: the canary's `file-name` request (`POST compile`,
    `rest_canary_request`) with an honest `User-Agent: dbFlow/<version>` and
    with the browser headers `apply.sh` sends (`rest_curl` in `lib.sh`),

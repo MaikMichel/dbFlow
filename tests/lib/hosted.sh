@@ -108,6 +108,19 @@ hosted_browser_headers() {
     | sed -n 's/^[[:space:]]*--header "\(.*\)"[[:space:]]*$/\1/p'
 }
 
+# hosted_load_browser_headers <lib.sh> : sets the array HOSTED_BROWSER_HEADERS
+# to the browser headers of hosted_browser_headers, one header an element, to
+# pass on as ${HOSTED_BROWSER_HEADERS[@]+"${HOSTED_BROWSER_HEADERS[@]}"}
+hosted_load_browser_headers() {
+  local header
+  HOSTED_BROWSER_HEADERS=()
+  while IFS= read -r header; do
+    [[ -n "${header}" ]] && HOSTED_BROWSER_HEADERS+=("${header}")
+  done <<EOF
+$(hosted_browser_headers "$1")
+EOF
+}
+
 # The APEX version probe: rest_compile returns no dbms_output, so the block
 # raises the version as its error, which comes back in the answer's message.
 # It leaves nothing behind; the request log records it as a failed compile.

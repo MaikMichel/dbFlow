@@ -167,6 +167,13 @@ check_schema() {
     "raise_application_error(-20002" "$(cat "${hook}")"
   [[ -f "${project}/.hooks/pre/dbflow_test_${schema}.sql" ]] && pass "${label}: pre hook creates dbflow_test in ${schema}" \
     || fail "${label}: pre hook .hooks/pre/dbflow_test_${schema}.sql written"
+  # on a RAC each instance takes identity values from its own cache, so the
+  # post hook's sort only follows the call order with ORDER (#146)
+  assert_eq "${label}: the pre hook of ${schema} creates dft_id as an ordered identity" "1" \
+    "$(grep -cE '^[[:space:]]*dft_id[[:space:]]+number[[:space:]]+generated[[:space:]]+always[[:space:]]+as[[:space:]]+identity[[:space:]]*\(order\)' \
+      "${project}/.hooks/pre/dbflow_test_${schema}.sql" 2> /dev/null)"
+  assert_contains "${label}: the post hook of ${schema} sorts the calls by dft_id" \
+    "order by dft_id;" "$(cat "${hook}")"
 
   expected="$(expected_files "${hook}")"
   called="$(called_files "${build}" "${build_mode}" "${folder}" "${rest}")"
