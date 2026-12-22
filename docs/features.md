@@ -15,14 +15,7 @@ TICKET_MATCH="[A-Z]\+-[0-9]\+"
 TICKET_URL="https://[your-jira-url]/browse"
 ```
 
-| Name            | Meaning                                               |
-|-----------------|-------------------------------------------------------|
-|CHANGELOG_SCHEMA | With this scheme the changelog is processed by the reports directory |
-|INTENT_PREFIXES  | The commit messages are grouped with this array of prefixes |
-|INTENT_NAMES     | This array holds the labels of the prefixes, which then appear as headings in the actual changelog |
-|INTENT_ELSE      | All messages not handled by the prefixes appear here |
-|TICKET_MATCH     | RegularExpression to get the ticket number from the commit message |
-|TICKET_URL       | URL to which the ticket number is appended |
+Their meaning and defaults are listed in [Configuration](configuration.md#buildenv).
 
 
 A template.sql file is stored in the ``reports/changelog`` directory by default. This file contains the code you have to change to upload this changelog as a clob to a target table.
