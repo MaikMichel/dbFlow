@@ -915,10 +915,12 @@ function rest_curl() {
     fi
   done
 
+  # --compressed sends accept-encoding and decodes the answer: Akamai in front
+  # of oracleapex.com blocks a request without accept-encoding (#144)
   if [[ ${#secret_headers[@]} -gt 0 ]]; then
-    printf '%s\n' "${secret_headers[@]}" | curl --config - ${proxy_args[@]+"${proxy_args[@]}"} "${browser_args[@]}" ${args[@]+"${args[@]}"}
+    printf '%s\n' "${secret_headers[@]}" | curl --config - --compressed ${proxy_args[@]+"${proxy_args[@]}"} "${browser_args[@]}" ${args[@]+"${args[@]}"}
   else
-    curl ${proxy_args[@]+"${proxy_args[@]}"} "${browser_args[@]}" ${args[@]+"${args[@]}"}
+    curl --compressed ${proxy_args[@]+"${proxy_args[@]}"} "${browser_args[@]}" ${args[@]+"${args[@]}"}
   fi
 }
 
