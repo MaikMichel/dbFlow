@@ -28,6 +28,7 @@ bash tests/unit/app_id_map_default.test.sh
 bash tests/unit/gentest.test.sh
 bash tests/unit/rest_client_contract.test.sh
 bash tests/unit/rest_oauth_scripts.test.sh
+bash tests/unit/rest_install_rerun.test.sh
 bash tests/unit/env_file_check.test.sh
 bash tests/unit/rest_url_wizard.test.sh
 bash tests/unit/rest_client_hardening.test.sh

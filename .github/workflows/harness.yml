@@ -7,7 +7,8 @@
 #                            has not moved since the last green nightly
 #   workflow_dispatch        cases=smoke|all|<case>,<case>,... as for run.sh
 #
-# The aggregate job `harness` is the only check to be required on master. The
+# Of this workflow, only the aggregate job `harness` is a required check on
+# master (with drift-check.yml and docs.yml, #77). The
 # logic lives in tests/ci/ (matrix.sh, nightly.sh, verdict.sh, images.sh),
 # unit-tested by tests/unit/harness_ci.test.sh. No secrets beyond the
 # GITHUB_TOKEN.
