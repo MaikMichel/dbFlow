@@ -383,6 +383,8 @@ assert_eq "with REST_ALLOW_HTTP=true (case ignored) it is sent" "0 200" "${req_r
 request 'REST_SQL_URL="https://apex.example.com/ords/t_x/dbflow/deploy"'
 assert_eq "https:// needs no REST_ALLOW_HTTP" "0 200" "${req_rc} ${req_status}"
 assert_eq "without REST_PROXY no proxy" "" "$(grep -i proxy <<< "${req_call}")"
+assert_eq "it asks for a compressed answer, as rest_curl does (#144)" "YES" \
+  "$([[ " $(tail -n 1 <<< "${req_call}") " == *" --compressed "* ]] && echo YES || echo "${req_call}")"
 
 request 'REST_SQL_URL="https://apex.example.com/ords/t_x/dbflow/deploy"
 REST_PROXY="http://user:s3cret@proxy.example.com:3128"'
