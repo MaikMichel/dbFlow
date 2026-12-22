@@ -124,13 +124,7 @@ $ .dbFlow/setup.sh --install
 
 ## Codex / AGENTS
 
-For coding agents you can install or refresh the dbFlow agent skills with:
-
-```bash
-.dbFlow/setup.sh --agents [claude,codex]
-```
-
-This copies the skills `dbflow-exec-sql`, `dbflow-build` and `dbflow-apply` to `.claude/skills/` (Claude Code) and/or `.agents/skills/` (Codex and other `AGENTS.md` agents), and writes a short routing block into `CLAUDE.md` and/or `AGENTS.md` that says which skill to use for which task.
+dbFlow installs agent skills for Claude Code and Codex with `.dbFlow/setup.sh --agents`. See [Working with coding agents](https://maikmichel.github.io/dbFlow/features/#working-with-coding-agents).
 
 ## Frequently Asked Question
 

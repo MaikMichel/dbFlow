@@ -39,6 +39,7 @@ bash tests/unit/rest_driver_prompts.test.sh
 bash tests/unit/harness_ci.test.sh
 bash tests/unit/release_template.test.sh
 bash tests/unit/agent_skills.test.sh
+bash tests/unit/release_docs.test.sh
 ```
 
 ## Docker test harness
