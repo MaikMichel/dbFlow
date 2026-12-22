@@ -6,15 +6,7 @@
 
 In practice, `rest_compile` acts as a remote execution endpoint for deployment artifacts. A client such as dbFlow can upload a script to the REST service, and the package executes the contained statements inside the target schema.
 
-## What it is used for
-
-`rest_compile` is intended for restricted environments such as:
-
-- Oracle APEX workspaces
-- ORDS-based environments with web access but without direct database connectivity
-- customer environments where opening SQL*Net access is not possible or not approved
-
-This makes it possible to deploy selected database changes through a controlled REST interface. It is especially useful for setup, patching, and object compilation scenarios in environments that can only be reached through ORDS.
+This readme describes the module itself and the [Client contract](#client-contract) that clients implement against. How to use it with dbFlow (installing, OAuth mode or token-only mode, `apply.env`, proxies, upgrading, rotating the client token, secure operation, troubleshooting) is described on the docs page **[REST mode](https://maikmichel.github.io/dbFlow/rest-mode/)**.
 
 ## What the installation provides
 
@@ -82,17 +74,7 @@ The script content and the payload are never stored: to check which file was dep
 
 `GET /dbflow/deploy/compile` returns the installed package `version` and an `api_level`. The `api_level` is the contract with clients, see [Client contract](#client-contract). The `version` (`c_version` in `rest_compile.pks`) is only informational: it names the dbFlow release that last changed rest_compile (4.0.0 for `api_level` 4).
 
-Upgrading means updating the dbFlow submodule first and then re-running the install script of your mode (`install.sql` or `install_no_oauth.sql`) in the target schema (all objects are created with `create or replace`, the ORDS module definition is re-applied). Every script of both install scripts is safe to re-run: the role and the OAuth client are created only when missing, and the client gets the role back whenever it lacks it. The client token and the OAuth client are kept. An upgrade clears the request log on purpose: re-running the install script drops and recreates the `rest_compile_logs` table (on 19c, 21c and 23ai alike), so previously logged requests are lost. Export them first if you need them.
-
-To switch from token only mode back to OAuth mode, run `install.sql` again after `disable_oauth_protection.sql` (or after `install_no_oauth.sql`): it recreates the role and the privilege, and creates the OAuth client or grants the role to the existing one. Then set `REST_USES_OAUTH=TRUE` and the printed OAuth lines in `apply.env`.
-
-In a dbFlow project the script to upload lives in `db/_setup/rest_compile/`, a copy that `setup.sh` takes from `.dbFlow/scripts/setup/rest_compile/` (the SQL Workshop upload dialog does not show the hidden `.dbFlow/` folder). `setup.sh --generate` copies only the script of the project's mode, plus this readme. After a submodule update, or after changing `REST_USES_OAUTH`, refresh the copy with:
-
-```bash
-.dbFlow/setup.sh --refresh-rest-setup
-```
-
-It rewrites `db/_setup/rest_compile/` from the submodule for the mode in `REST_USES_OAUTH` (from `apply.env`, or the environment, which wins) and removes the other mode's script. In REST mode `apply.sh` warns, naming this command, when the copy's `c_version` differs from the submodule's or the copy is the other mode's script. It never rewrites the copy itself, so commit the refreshed files yourself.
+Upgrading means re-running the install script of your mode (`install.sql` or `install_no_oauth.sql`) in the target schema. Every script of both install scripts is safe to re-run: all objects are created with `create or replace`, the ORDS module definition is re-applied, the role and the OAuth client are created only when missing, and the client gets the role back whenever it lacks it. The client token and the OAuth client are kept. The request log is not: `rest_compile_logs` is dropped and created again empty (on 19c, 21c and 23ai alike). In a dbFlow project, refresh the copy in `db/_setup/rest_compile/` first; see [Upgrading rest_compile](https://maikmichel.github.io/dbFlow/rest-mode/#upgrading-rest_compile).
 
 ## Client contract
 
@@ -155,57 +137,7 @@ Every request must send the client token in the `x-dbflow-token` header, with OA
 - When `rest_compile_config` is missing or invalid (dropped, or an installation stopped before the token was created), every request is rejected. Run `exec rest_compile.rotate_client_token` to create a new token.
 - Clients read the token from `REST_CLIENT_TOKEN`: dbFlow (`apply.sh`, `test_endpoints.sh`) from `apply.env` or the environment, where an environment variable wins. Keep `apply.env` private (`chmod 600 apply.env`), or provide the token as an environment variable in CI. Other clients, such as dbFlux, send the same token in the same header.
 
-## Secure operation
-
-Whoever holds the credentials of an installation can run any SQL and PL/SQL in its schema over the network, with that schema's privileges. Run it like any other deployment access to production:
-
-**A dedicated deployment schema with minimal privileges.** rest_compile runs every statement with the privileges of the schema that owns it (definer's rights), and `impapp` imports only into that schema and its APEX workspace. Install it only into the application schema you deploy to, and give that schema only what the application needs: no DBA role, no `... ANY ...` system privileges, no grants on other schemas' objects it does not use. Use a schema that belongs to exactly one APEX workspace (see [Import target](#client-contract)). Do not install rest_compile into a schema that holds data or privileges for more than this application.
-
-**Prefer OAuth.** With `install.sql` every request needs an OAuth access token (client credentials flow; the token expires) and the client token, and ORDS rejects a request without a valid access token before rest_compile runs. With `install_no_oauth.sql` the client token is the only protection. Use token only mode only where an OAuth client cannot be used.
-
-**One OAuth client per pipeline.** The install script creates one OAuth client, `DBFLOW_REST_COMPILE_API_CLIENT`. Give every pipeline (and everyone who deploys by hand) a client of its own: the request log then names who called (`rcl_client`), and deleting one client cuts off one pipeline without touching the others. Create one in the target schema, with a name of your choice:
-
-```sql
-begin
-  oauth.create_client(
-    p_name            => 'DBFLOW_PIPELINE_PROD',
-    p_grant_type      => 'client_credentials',
-    p_description     => 'dbFlow pipeline prod',
-    p_support_email   => 'deploy@example.com',
-    p_privilege_names => 'DBFLOW_REST_COMPILE_API_PRIV');
-  oauth.grant_client_role(
-    p_client_name => 'DBFLOW_PIPELINE_PROD',
-    p_role_name   => 'DBFLOW_REST_COMPILE_API_ROLE');
-  commit;
-end;
-/
-select client_id, client_secret from user_ords_clients where name = 'DBFLOW_PIPELINE_PROD';
-```
-
-That pipeline's `REST_OAUTH_BASIC_B64` is `<client_id>:<client_secret>` in base64 on one line (`printf '%s' '<client_id>:<client_secret>' | base64 | tr -d '\n'`). Revoke it with `exec oauth.delete_client(p_name => 'DBFLOW_PIPELINE_PROD')` followed by `commit`. The client token is one per installation and shared by all clients; see [Client token](#client-token) to rotate it. `disable_oauth_protection.sql` deletes only `DBFLOW_REST_COMPILE_API_CLIENT`: delete the clients you created yourself.
-
-**Take the module offline when you are not deploying.** The endpoints answer only while the ORDS module `com.dbflow.deploy` is published. Where deployments are rare, unpublish it after a deployment and publish it again right before the next one, in the target schema:
-
-```sql
-begin
-  ords.publish_module(p_module_name => 'com.dbflow.deploy', p_status => 'NOT_PUBLISHED');  -- 'PUBLISHED' to take it online again
-  commit;
-end;
-/
-```
-
-`apply.sh` does not do this for you. When a target is no longer deployed through REST at all, delete the module (`exec ords.delete_module(p_module_name => 'com.dbflow.deploy')`, then `commit`) and run `disable_oauth_protection.sql` to delete the OAuth client, the privilege and the role. Re-running the install script brings it back, with the same client token and a new OAuth client (see [Versioning and upgrades](#versioning-and-upgrades) for what it resets).
-
-**Debug artefacts may contain secrets.** With `DBFLOW_DEBUG` set (`1`, `TRUE` or `YES`), `apply.sh` keeps a copy of everything it sends in `<LOG_PATH>/debug_<version>/`: the expanded SQL files with their defines substituted, the ZIP payloads and the APEX import files. They contain whatever the deployed scripts contain, such as passwords in a `create user` or values of defines. `DEBUG` (in `build.env` or the environment) traces every command with its values, the client token and the access token included. Use both only for troubleshooting, not in a pipeline whose output others can read, and delete the debug folder afterwards. Projects generated by dbFlow 4.0.0 or later list `<LOG_PATH>/debug_*` in `.gitignore` when `LOG_PATH` lies inside the project; for older projects add that line yourself.
-
-**`http://` only with `REST_ALLOW_HTTP`.** Over `http://` the client token and the OAuth credentials travel unencrypted, so `apply.sh` refuses `http://` URLs unless `REST_ALLOW_HTTP=TRUE` (see [Client contract](#client-contract), Transport). Set it only for a local test instance without TLS, never for a target reached over a network you do not control. Keep `apply.env` private (`setup.sh` writes it with mode 600; for an older file run `chmod 600 apply.env`), or provide the secrets as environment variables in CI.
-
-**What the log records.** `rest_compile_logs` gets one row for every request to an endpoint that changes the database (`compile`, `compileschema`, `impapp`, `rmstaticfile`), also when it is rejected: time, endpoint, file name, payload size and SHA-256, result, HTTP status, OAuth client name and remote address (see [Request log](#request-log)). It never stores the script content, the payload or any credential. Keep in mind:
-
-- the read-only endpoints (`GET compile` and the exports) are not logged;
-- `rcl_remote_ip` is the address ORDS sees: behind a reverse proxy or load balancer it is that of the proxy, so use the proxy's access log to find the caller;
-- in token only mode `rcl_client` is empty, so the log cannot tell callers apart;
-- the table lives in the deployment schema, so a deployment can change it too, and re-running the install script recreates it empty: copy rows you need to keep (e.g. for an audit) to a place outside the schema, and clean up old rows yourself.
+How to run an installation safely (a dedicated schema, one OAuth client per pipeline, taking the module offline, debug artefacts, what the log records) is described in [Secure operation](https://maikmichel.github.io/dbFlow/rest-mode/#secure-operation).
 
 ## Testing the installation
 
@@ -227,17 +159,3 @@ TEST_MODULE_NAME=api TEST_TABLE_NAME=EMPLOYEES ./test_endpoints.sh
 ```
 
 Nothing is imported, removed, or changed in the target schema; the only executed payload is a `begin null; end;` block sent to `POST compile`. The script exits with the number of failed tests (`0` = all green). Against an installation below `api_level` 4 it stops at the version check with a hint to re-run the install script, as dbFlow's `apply.sh` does.
-
-## Scope and intended use
-
-`rest_compile` is designed to support controlled remote compilation and deployment of database artifacts when conventional database connections are not available. It is not intended to replace full-access deployment pipelines in environments where standard dbFlow deployment via SQL*Net is possible.
-
-The component is best suited for:
-
-- remote installation of SQL and PL/SQL objects
-- controlled delivery of single-file deployment artifacts
-- integration with dbFlow-based deployment workflows in web-only environments
-
-## Deliverable note
-
-This `readme.md` is intended to be distributed together with `install.sql`. The SQL script installs the technical runtime; this document explains its purpose, operating model, and typical use case from a customer perspective.
