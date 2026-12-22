@@ -15,7 +15,7 @@ end;
 /
 
 create table dbflow_test (
-  dft_id         number generated always as identity,
+  dft_id         number generated always as identity (order),
   dft_mode       varchar2(2000 char) not null,
   dft_mainfolder varchar2(2000 char) not null,
   dft_schema     varchar2(2000 char) not null,
