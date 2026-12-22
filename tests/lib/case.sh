@@ -6,6 +6,7 @@
 #
 # or, by tests/run.sh --host (#79), on the host with dbFlow running in the
 # host's bash and tools, with these set (each defaults to the runner's value):
+#   HARNESS_HOST_RUN  YES: case.sh runs on the host (NO)
 #   HARNESS_DBFLOW    the dbFlow checkout (/dbflow)
 #   HARNESS_WORK      the folder of the cases' work folders (/work)
 #   HARNESS_CASE_OUT  where a failed case's folder goes (/out)
@@ -83,6 +84,8 @@ TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CASE_FILE="${TESTS_DIR}/cases/${CASE}.env"
 DBFLOW="${HARNESS_DBFLOW:-/dbflow}"
 OUT_DIR="${HARNESS_CASE_OUT:-/out}"
+# YES when tests/run.sh --host started case.sh, else the runner container
+HOST_RUN="${HARNESS_HOST_RUN:-NO}"
 WORK="${HARNESS_WORK:-/work}/${CASE}"
 PROJECT_DIR="${WORK}/project"
 INSTANCE_DIR="${WORK}/instance"
@@ -121,7 +124,7 @@ collect_failure() {
   mkdir -p "${OUT_DIR}/${CASE}"
   if [[ ${WORK_READY} == "YES" ]]; then
     log "Copying ${WORK} to ${OUT_DIR}/${CASE}"
-    if [[ -n "${HARNESS_CASE_OUT:-}" ]]; then
+    if [[ ${HOST_RUN} == "YES" ]]; then
       # on the host (BSD cp too): the host's own owner, symlinks as symlinks
       cp -R "${WORK}/." "${OUT_DIR}/${CASE}/"
     else
@@ -134,7 +137,7 @@ collect_failure() {
     echo "case.sh ended with exit $1 before ${WORK} was set up; its output is in the run's output" \
       > "${OUT_DIR}/${CASE}/case-exit.txt"
   fi
-  [[ -n "${HARNESS_CASE_OUT:-}" ]] || chown -R "${HOST_UID:-0}:${HOST_GID:-0}" "${OUT_DIR}/${CASE}" 2> /dev/null || true
+  [[ ${HOST_RUN} == "YES" ]] || chown -R "${HOST_UID:-0}:${HOST_GID:-0}" "${OUT_DIR}/${CASE}" 2> /dev/null || true
 }
 
 # however case.sh ends (a failed step, an exit or an unbound variable), a
@@ -845,8 +848,13 @@ main() {
       "${STEPS_DIR}/12-single-schema-pwd.log" step_single_schema_pwd_ignored || rc=1
   fi
 
-  echo "--- ${CASE}: ${ASSERT_RESULTS[*]}"
-  printf '%s\n' "${ASSERT_RESULTS[@]}" > "${STEPS_DIR}/results.txt"
+  # guarded: an empty array is unbound under nounset in bash 3.2
+  echo "--- ${CASE}: ${ASSERT_RESULTS[*]+"${ASSERT_RESULTS[*]}"}"
+  : > "${STEPS_DIR}/results.txt"
+  local result
+  for result in ${ASSERT_RESULTS[@]+"${ASSERT_RESULTS[@]}"}; do
+    echo "${result}" >> "${STEPS_DIR}/results.txt"
+  done
   return "${rc}"
 }
 

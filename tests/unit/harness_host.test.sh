@@ -135,6 +135,41 @@ for tool in jq rsync sqlplus; do
 done
 
 #########################################
+# case.sh on the host: a sandbox tests/ with case.sh and the real common.sh,
+# every other lib a stub whose steps record nothing (the bash 3.2 nounset
+# guard for an empty ASSERT_RESULTS) and fail (the failure folder)
+#########################################
+
+sandbox="${ROOT}/sandbox/tests"
+mkdir -p "${sandbox}/lib" "${sandbox}/cases"
+cp "${DBFLOW_DIR}/tests/lib/case.sh" "${DBFLOW_DIR}/tests/lib/common.sh" "${sandbox}/lib/"
+printf 'ASSERT_RESULTS=()\nassert_next() { return 1; }\nassert_step() { return 1; }\n' > "${sandbox}/lib/assert.sh"
+printf 'fixture_schemas() { echo "d l a"; }\n' > "${sandbox}/lib/fixture.sh"
+for lib in deploy_log rest single steps; do : > "${sandbox}/lib/${lib}.sh"; done
+printf 'PROJECT=demo\nPROJECT_MODE=MULTI\nCONN_MODE=SQLNET\nSQLCLI=sqlplus\nRELEASE=NO\n' > "${sandbox}/cases/stub.env"
+
+for shell in bash /bin/bash; do
+  rm -rf "${ROOT}/work" "${ROOT}/caseout"
+  out="$(HARNESS_HOST_RUN=YES HARNESS_WORK="${ROOT}/work" HARNESS_CASE_OUT="${ROOT}/caseout" \
+    "${shell}" "${sandbox}/lib/case.sh" stub 2>&1 < /dev/null)"
+  rc=$?
+  assert_eq "case.sh (${shell}): a failed step exits 1" "1" "${rc}"
+  assert_eq "case.sh (${shell}): no step recorded is no unbound variable" "" \
+    "$(echo "${out}" | grep 'unbound variable')"
+  assert_eq "case.sh (${shell}): results.txt is written, empty" "YES" \
+    "$([[ -f "${ROOT}/work/stub/steps/results.txt" && ! -s "${ROOT}/work/stub/steps/results.txt" ]] && echo YES || echo NO)"
+  assert_eq "case.sh (${shell}): the host run copies the work folder to the failure folder" "YES" \
+    "$([[ -d "${ROOT}/caseout/stub/steps" ]] && echo YES || echo NO)"
+done
+
+assert_eq "run.sh --host tells case.sh it runs on the host" "1" \
+  "$(grep -c 'HARNESS_HOST_RUN=YES' "${RUN}")"
+assert_eq "case.sh tells the host run by HARNESS_HOST_RUN, not by HARNESS_CASE_OUT" "0" \
+  "$(grep -c 'n "${HARNESS_CASE_OUT' "${DBFLOW_DIR}/tests/lib/case.sh")"
+assert_eq "run.sh --host passes a normalised HARNESS_DBFLOW" "0" \
+  "$(grep -c 'HARNESS_DBFLOW="${TESTS_DIR}/.."' "${RUN}")"
+
+#########################################
 echo
 echo "${passes} passed, ${failures} failed"
 [[ ${failures} -eq 0 ]]
