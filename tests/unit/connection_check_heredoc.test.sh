@@ -31,15 +31,19 @@ assert_not_contains() {
   if [[ "${haystack}" != *"${needle}"* ]]; then pass "${name}"; else fail "${name}" "did not expect '${needle}' in: ${haystack}"; fi
 }
 
-# A SQLCLI stub: saves its stdin to $WORK/stdin, prints $1 and exits with $2.
+# A SQLCLI stub in its own file per case, so no running stub is ever rewritten.
+# The script is fixed text; it reads its message and exit code from <stub>.msg
+# and <stub>.rc and saves its stdin to <stub>.stdin.
 make_stub() {
-  local stub="${WORK}/sqlcli_stub"
-  cat > "${stub}" <<STUB
+  local stub="${WORK}/$1"
+  cat > "${stub}" <<'STUB'
 #!/usr/bin/env bash
-cat > "${WORK}/stdin"
-printf '%s\n' "$1"
-exit $2
+cat > "$0.stdin"
+cat "$0.msg"
+exit "$(cat "$0.rc")"
 STUB
+  printf '%s\n' "$2" > "${stub}.msg"
+  printf '%s\n' "$3" > "${stub}.rc"
   chmod +x "${stub}"
   echo "${stub}"
 }
@@ -49,7 +53,7 @@ STUB
 # to $WORK/out and $WORK/err, the exit code to $WORK/rc.
 run_check() {
   local stub=$1
-  rm -f "${WORK}/stdin"
+  rm -f "${stub}.stdin"
   (cd "${WORK}" && SQLCLI="${stub}" bash -c "
     source '${DBFLOW_DIR}/lib.sh'
     CONN_MODE=SQLNET
@@ -62,28 +66,52 @@ run_check() {
   echo $? > "${WORK}/rc"
 }
 
+# Prints the captured stderr when the case that started at failure count $1 failed.
+show_err_on_failure() {
+  if [[ ${failures} -gt $1 ]]; then
+    if [[ -s "${WORK}/err" ]]; then
+      echo "       stderr of this case:"
+      sed 's/^/       | /' "${WORK}/err"
+    else
+      echo "       stderr of this case: (empty)"
+    fi
+  fi
+}
+
 #########################################
 # connection works
 #########################################
 
-run_check "$(make_stub "connected to schema HR" 0)"
+before=${failures}
+stub="$(make_stub sqlcli_ok "connected to schema HR" 0)"
+run_check "${stub}"
 assert_eq "a working connection exits 0" "0" "$(cat "${WORK}/rc")"
 assert_not_contains "bash prints no here-document warning" "here-document" "$(cat "${WORK}/err")"
-assert_eq "SQLCLI gets exactly the select line and the exit line, no EOF line" \
-  "select 'connected to schema '||user t from dual;|exit" \
-  "$(paste -sd '|' - < "${WORK}/stdin")"
-assert_not_contains "SQLCLI gets no EOF line" "EOF" "$(cat "${WORK}/stdin")"
+if [[ -f "${stub}.stdin" ]]; then
+  pass "SQLCLI was called"
+  assert_eq "SQLCLI gets exactly the select line and the exit line, no EOF line" \
+    "select 'connected to schema '||user t from dual;|exit" \
+    "$(paste -sd '|' - < "${stub}.stdin")"
+  assert_not_contains "SQLCLI gets no EOF line" "EOF" "$(cat "${stub}.stdin")"
+else
+  fail "SQLCLI was called" "the stub never ran: ${stub}.stdin is missing"
+fi
 assert_contains "the success message is printed" "Connection to schema hr is working" "$(cat "${WORK}/out")"
+show_err_on_failure "${before}"
 
 #########################################
 # connection fails
 #########################################
 
-run_check "$(make_stub "ORA-01017: invalid credential" 1)"
+before=${failures}
+stub="$(make_stub sqlcli_fail "ORA-01017: invalid credential" 1)"
+run_check "${stub}"
 assert_eq "a failing connection exits 2" "2" "$(cat "${WORK}/rc")"
+if [[ -f "${stub}.stdin" ]]; then pass "SQLCLI was called on failure"; else fail "SQLCLI was called on failure" "the stub never ran: ${stub}.stdin is missing"; fi
 assert_contains "the fatal error names the schema" "Error to connect to schema hr" "$(cat "${WORK}/out")$(cat "${WORK}/err")"
 assert_contains "the SQLCLI output is printed" "ORA-01017: invalid credential" "$(cat "${WORK}/out")$(cat "${WORK}/err")"
 assert_not_contains "no here-document warning on failure either" "here-document" "$(cat "${WORK}/err")"
+show_err_on_failure "${before}"
 
 #########################################
 echo
