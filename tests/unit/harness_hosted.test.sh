@@ -151,6 +151,33 @@ call="$(call_of ua-dbflow.json)"
 has "the dbFlow/<version> variant of the probe sends its own user agent" 'header = "User-Agent: dbFlow/' "${call}"
 assert_eq "and no browser header" "" "$(grep -F -- "$(head -n 1 <<< "${browser_headers}")" <<< "${call}")"
 
+# a run against a stub curl that answers every request with HTTP 200 and
+# success, so apply.sh passes and steps 2 and 3 reach checks.sql: the checks
+# requests send the browser headers too (#146)
+mkdir -p "${WORK}/bin-ok"
+cat > "${WORK}/bin-ok/curl" <<EOF
+#!/usr/bin/env bash
+answer='{"success":true,"message":"ok","api_level":99}'
+cfg="" out="" prev=""
+case " \$* " in *" --config - "*) cfg="\$(tr '\n' '\t')" ;; esac
+echo "curl [\${cfg}] \$*" >> "${WORK}/calls-ok"
+for arg in "\$@"; do [[ "\${prev}" == "-o" ]] && out="\${arg}"; prev="\${arg}"; done
+[[ -n "\${out}" ]] && printf '%s' "\${answer}" > "\${out}"
+case " \$* " in *" -w "*) printf 200 ;; *) [[ -n "\${out}" ]] || printf '%s' "\${answer}" ;; esac
+exit 0
+EOF
+chmod +x "${WORK}/bin-ok/curl"
+PATH="${WORK}/bin-ok:${PATH}" HOSTED_WORK="${WORK}/run-ok" bash "${HOSTED}" --i-own-this-workspace "${WORK}/hosted.env" > /dev/null 2>&1 < /dev/null
+for version in v1 v2; do
+  call="$(grep -F -- "/steps/checks-${version}.json " "${WORK}/calls-ok")"
+  assert_eq "the checks of fixture ${version} are sent" "YES" "$([[ -n "${call}" ]] && echo YES || echo NO)"
+  missing=""
+  while IFS= read -r header; do
+    [[ "${call}" == *"header = \"${header}\""* ]] || missing="${missing}${header}; "
+  done <<< "${browser_headers}"
+  assert_eq "they send every browser header of rest_curl" "" "${missing}"
+done
+
 #########################################
 # hosted_case_check <file> / hosted_case_value <file> <key>
 #########################################

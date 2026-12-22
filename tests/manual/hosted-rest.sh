@@ -331,14 +331,16 @@ step_generate() {
 }
 
 # run_checks <version> : the fixture version's checks.sql through REST (POST
-# compile), as the schema; it must answer HTTP 200 with success:true
+# compile), as the schema, with the browser headers; it must answer HTTP 200
+# with success:true
 run_checks() {
   local script="${STEPS_DIR}/checks-$1.sql" answer="${STEPS_DIR}/checks-$1.json" status
   echo "--- checks.sql of fixture $1, through REST"
   hosted_checks_script "$(fixture_checks "$1")" \
     "${CASE_DATA}" "${CASE_LOGIC}" "${CASE_APP}" "${H_APP_ID}" "${H_WORKSPACE}" > "${script}" || return 1
+  browser_headers
   status="$(rest_request "$(rest_env REST_CLIENT_TOKEN)" "${script}" "${answer}" POST compile \
-    "Content-Type: text/plain" "file-name: checks_$1.sql")"
+    "Content-Type: text/plain" "file-name: checks_$1.sql" ${BROWSER_HEADERS[@]+"${BROWSER_HEADERS[@]}"})"
   if [[ "${status}" == "200" && "$(rest_json_field "${answer}" success)" == "true" ]]; then
     echo "checks of fixture $1 passed"
     return 0
