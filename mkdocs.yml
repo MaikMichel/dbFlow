@@ -3,7 +3,9 @@ nav:
     - Start: start.md
     - Concept: concept.md
     - Setup: setup.md
+    - Configuration: configuration.md
     - How to deploy: deployment.md
+    - REST mode: rest-mode.md
     - Features: features.md
     - FAQ: faq.md
     - Migrating from previous: migrating.md
