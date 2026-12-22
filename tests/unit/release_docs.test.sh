@@ -102,6 +102,12 @@ MIGR="${DOCS}/migrating.md"
 assert_true "migrating.md: Upgrading to 4.0.0 comes first" in_order "${MIGR}" '^## Upgrading to 4\.0\.0' '^## Basic adjustments'
 assert_true "migrating.md: applies from any 3.3.x" file_has "${MIGR}" 'from any 3\.3\.x'
 assert_true "migrating.md: REST points link to the REST page" file_has "${MIGR}" '\(rest-mode\.md'
+# new in 4.0.0 are only the schema-level pre/<mode> hooks (e0dee10); the
+# global .hooks/pre/<mode> and db/.hooks/pre/<mode> ran in 3.3.1 already
+assert_true "migrating.md: the new pre/<mode> hooks are the schema's own" \
+  file_has "${MIGR}" 'db/<schema>/\.hooks/pre/init'
+assert_true "migrating.md: no claim that the global .hooks/pre/<mode> are new" \
+  file_lacks "${MIGR}" '^- Files in `\.hooks/pre/init`'
 
 # --- features.md / README ------------------------------------------------
 FEAT="${DOCS}/features.md"
