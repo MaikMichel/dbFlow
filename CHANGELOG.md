@@ -51,6 +51,7 @@
   - Upd: The generated `.gitignore` lists `<LOG_PATH>/debug_*` (debug artefacts of `DBFLOW_DEBUG`, which may contain secrets); add that line to existing projects #134
   - Fix: A failing admin connection (`setup.sh --install`) no longer prints the password (docs/setup.md), and the `setup.sh` wizard no longer shows the stored `REST_OAUTH_BASIC_B64` as the default of its question #134
   - Fix: `apply.sh` sends the `file-name` and `target-app-id` headers in their hyphen form, as the client contract asks #135
+- Fix: `build.sh --patch` on macOS no longer stops with exit 23 (`rsync: (l)stat: No such file or directory`) when a schema or the project root has no `.hooks` folder. A missing `.hooks` folder is now skipped on every platform, as it already was on Linux; an existing one is still copied into the patch with its relative path. The hook copy moved to `copy_hooks` in `lib.sh` #129
 
 ## [3.3.2 - 2025-06-22]
 - Fix: Looking for folder changes after extracting the tarball #30
