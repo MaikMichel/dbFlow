@@ -1147,7 +1147,7 @@ function copy_hooks() {
   local sourcepath=$1
   local targetpath=$2
   shift 2
-  local schema hooks
+  local schema hooks_folder
   local hook_folders=()
 
   for schema in "$@"
@@ -1157,13 +1157,13 @@ function copy_hooks() {
   hook_folders+=("${sourcepath}/.hooks")
 
   # a missing .hooks folder is skipped, on every platform (#129)
-  for hooks in "${hook_folders[@]}"
+  for hooks_folder in "${hook_folders[@]}"
   do
-    if [[ -d "${hooks}" ]]; then
+    if [[ -d "${hooks_folder}" ]]; then
       if [[ $(uname) == "Darwin" ]]; then
-        rsync -Rr "${hooks}" "${targetpath}"
+        rsync -Rr "${hooks_folder}" "${targetpath}"
       else
-        cp --parents -Rf "${hooks}" "${targetpath}"
+        cp --parents -Rf "${hooks_folder}" "${targetpath}"
       fi
     fi
   done

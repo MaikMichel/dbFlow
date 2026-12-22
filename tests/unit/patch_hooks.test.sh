@@ -7,6 +7,10 @@
 # build.sh does. Works with GNU (Linux) and BSD (macOS) tools. No database
 # needed.
 #
+# Coverage limits: on macOS only the rsync branch runs, since BSD cp has no
+# --parents. On Linux both branches run, the macOS one through a uname stub,
+# but only when rsync is installed; otherwise it is skipped with an info line.
+#
 #   bash tests/unit/patch_hooks.test.sh
 
 DBFLOW_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -52,7 +56,13 @@ printf '#!/bin/sh\necho Darwin\n' > "${DARWIN}/uname"
 chmod +x "${DARWIN}/uname"
 
 flavours=(native)
-if [[ "$(uname)" != "Darwin" ]] && command -v rsync >/dev/null; then flavours+=(darwin); fi
+if [[ "$(uname)" != "Darwin" ]]; then
+  if command -v rsync >/dev/null; then
+    flavours+=(darwin)
+  else
+    echo "info - rsync not installed, the macOS (rsync) branch is skipped"
+  fi
+fi
 
 for flavour in "${flavours[@]}"; do
   path="${PATH}"
