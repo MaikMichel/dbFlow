@@ -41,6 +41,7 @@ bash tests/unit/release_template.test.sh
 bash tests/unit/agent_skills.test.sh
 bash tests/unit/release_docs.test.sh
 bash tests/unit/patch_hooks.test.sh
+bash tests/unit/connection_check_heredoc.test.sh
 ```
 
 ## Docker test harness
