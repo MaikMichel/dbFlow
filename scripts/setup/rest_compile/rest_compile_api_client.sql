@@ -1,5 +1,5 @@
 declare
-  C_CLIENT_NAME   varchar2(100) := 'DBFLOW_REST_COMPILE_API_CLIENT';
+  C_CLIENT_NAME   constant varchar2(100) := 'DBFLOW_REST_COMPILE_API_CLIENT';
   C_ROLE_NAME     constant varchar2(100) := 'DBFLOW_REST_COMPILE_API_ROLE';
   l_client_row    user_ords_clients%rowtype;
   l_exists        number;

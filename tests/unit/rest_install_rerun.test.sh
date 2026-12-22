@@ -79,12 +79,16 @@ assert_matches "rest_compile_logs.sql: then creates the table" \
   "end; / create table rest_compile_logs" "${logs}"
 
 role="$(flat "${RC_DIR}/rest_compile_api_role.sql")"
+assert_matches "rest_compile_api_role.sql: names the role once, in a constant C_ROLE_NAME" \
+  "c_role_name constant varchar2\(100\) := 'dbflow_rest_compile_api_role';" "${role}"
 assert_matches "rest_compile_api_role.sql: looks the role up in user_ords_roles" \
-  "from user_ords_roles where name = 'dbflow_rest_compile_api_role'" "${role}"
+  "from user_ords_roles where name = c_role_name" "${role}"
 assert_matches "rest_compile_api_role.sql: creates the role only when it is missing" \
-  "if l_exists = 0 then ords\.create_role\(" "${role}"
+  "if l_exists = 0 then ords\.create_role\( p_role_name => c_role_name" "${role}"
 
 client="$(flat "${RC_DIR}/rest_compile_api_client.sql")"
+assert_matches "rest_compile_api_client.sql: C_CLIENT_NAME is a constant" \
+  "c_client_name constant varchar2\(100\) := 'dbflow_rest_compile_api_client';" "${client}"
 assert_matches "rest_compile_api_client.sql: looks the grant up in user_ords_client_roles" \
   "from user_ords_client_roles where client_name = c_client_name and role_name = c_role_name" "${client}"
 assert_matches "rest_compile_api_client.sql: grants the role after the client block, on every run when missing" \
