@@ -2,7 +2,7 @@
 
 As already described in the [concept] dbFlow knows two types of releases. One is the initial release, which imports the complete product against empty schemas or clears them first, and the other is the patch release, which determines the delta of two commit levels and applies it on top to an existing installation.
 
-   [concept]: ../concept/#2-phase-deployment
+   [concept]: concept.md#2-phase-deployment
 
 ![](images/depot_and_flow.png)
 
@@ -164,7 +164,7 @@ The apply.sh command applies a release to the respective configured database. Th
 !!! info
 
     I recommend to create a corresponding instance directory for each database and to version it as well. This directory should also contain a .dbFlow - submodule. It is sufficient to copy the files apply.env and build.env into the directory and to adjust the database connection and the stage.
-    See: [../concept/#big-picture](../concept/#big-picture)
+    See: [Big picture](concept.md#big-picture)
 
 
 

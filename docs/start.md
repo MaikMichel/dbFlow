@@ -37,13 +37,13 @@ That's it. Now you have **dbFlow** successfully installed.
 
     If you call `.dbFlow/setup.sh` without arguments you will see the possible options as a help page.
 
-> More infos on using setup.sh [Setup](../setup)
+> More infos on using setup.sh [Setup](setup.md)
 
 ## Install the Project basement and dependencies
 
 ### 5. Review files, generated for you and make some adjustments
 
-After you run the setup process, **dbFlow** has created a very specific directory structure called [SmartFS](../concept/#smartfs) and a few scripts. The scripts used for the installation can be found in the `db/_setup` folder. You can modify them according to your needs or add new ones.
+After you run the setup process, **dbFlow** has created a very specific directory structure called [SmartFS](concept.md#smartfs) and a few scripts. The scripts used for the installation can be found in the `db/_setup` folder. You can modify them according to your needs or add new ones.
 
 !!! info
 

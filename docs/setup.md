@@ -158,9 +158,9 @@ You will be asked the following questions when creating the project:
 | Enter restful Moduls (comma separated) you wish to use initialy (api,test,...) | Here you can already specify the REST modules that **dbFlow** should initially take care of |
 
 
-  [changelog]: ../changelog/#configuration
-  [project-types]: ../concept/#project-types
-  [depot]: ../concept/#depot
+  [changelog]: features.md#generating-changelogs
+  [project-types]: concept.md#project-types
+  [depot]: concept.md#depot
 
 After answering all the questions, your project structure is created with some SQL and bash files inside. You can now modifiy these files and / or put some files of your own into the corresponding folders.
 
@@ -324,4 +324,3 @@ During the installation **dbFlow** will execute every SQL or bash file in alphab
 1. workspaces
 1. acls
 
-[How to make a release]: ../release

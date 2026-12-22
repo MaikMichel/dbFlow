@@ -149,7 +149,7 @@ sources[develop]$: .dbFlow/setup.sh --generate todo
 
 **dbFlow** has now created the complete directory structure for us. Additionally, we can see the files `build.env` and `apply.env`. The `build.env` file stores project-specific settings, while the `apply.env` file stores environment-specific settings. Therefore, **dbFlow** automatically adds `apply.env` to the `.gitignore` list. Later, when deploying to another environment, this configuration will be adapted to the target system accordingly.
 
-**dbFlow** creates a folder `db/_setup`. Here we will find the scripts necessary to create the schema and the workspace for APEX. All files can be edited as required. **dbFlow** will install all existing files in the appropriate order. See: [install project](../setup/#install-project)
+**dbFlow** creates a folder `db/_setup`. Here we will find the scripts necessary to create the schema and the workspace for APEX. All files can be edited as required. **dbFlow** will install all existing files in the appropriate order. See: [install project](setup.md#install-project)
 
 ## 03. Install project definition (setup) to database
 
@@ -233,7 +233,7 @@ sources[develop]$: git commit -m "Version 1 of ToDo App"
 
 ### Deploy Application
 
-We have now completed version 1 and want to deploy it to the production environment immediately. To do this, we will build our first deployment, the initial patch. The concept behind **dbFlow** assumes that there is a corresponding branch for each target environment. (See: [Concept](../concept/#git-flow-to-db))
+We have now completed version 1 and want to deploy it to the production environment immediately. To do this, we will build our first deployment, the initial patch. The concept behind **dbFlow** assumes that there is a corresponding branch for each target environment. (See: [Concept](concept.md#git-flow-to-db))
 
 Therefore we now merge our current state in the branch `develop` to the `master` branch, our target branch.
 
