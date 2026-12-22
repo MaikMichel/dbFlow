@@ -91,9 +91,8 @@ rest_env() {
 # REST_ALLOW_HTTP and REST_PROXY of the instance's apply.env: an http://
 # REST_SQL_URL is refused before any request (return 1) unless
 # REST_ALLOW_HTTP is TRUE, and REST_PROXY goes to curl in the config on stdin
-# too, as it may hold credentials. Like rest_curl it sends --compressed
-# (accept-encoding, the answer decoded): Akamai on oracleapex.com blocks a
-# request without it (#144).
+# too, as it may hold credentials. It sends --compressed, as rest_curl does
+# (#144).
 rest_request() {
   local token=$1 payload=$2 answer=$3 method=$4 endpoint=$5 header url proxy allow
   shift 5

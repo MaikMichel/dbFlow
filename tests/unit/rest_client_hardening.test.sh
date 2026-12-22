@@ -184,8 +184,7 @@ assert_eq "rest_curl: a secret header with \" and \\ is sent" "0" "${rc}"
 assert_contains "rest_curl: \" and \\ of a secret header are escaped in the curl config" \
   'header = "x-dbflow-token: a\"b\\c"' "$(cat "${WORK}/stdin.log")"
 
-# every request asks for a compressed answer (#144): Akamai in front of
-# oracleapex.com blocks one without accept-encoding, and curl decodes it
+# every request asks for a compressed answer, see rest_curl (#144)
 rest_curl_stub --silent --header "x-dbflow-token: ${SECRET_CLIENT_TOKEN}" https://stub/ords/app/dbflow/deploy
 assert_eq "rest_curl: with a secret header on stdin, --compressed is passed" "1" "$(grep -cx -- '--compressed' "${WORK}/args.log")"
 assert_contains "rest_curl: and the secret header still goes on stdin" "x-dbflow-token: ${SECRET_CLIENT_TOKEN}" "$(cat "${WORK}/stdin.log")"
