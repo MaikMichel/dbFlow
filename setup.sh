@@ -10,7 +10,7 @@ function usage() {
   printf "  ${0} --generate <project-name> [--envonly]\n"
   printf "  ${0} --install [--force]\n"
   printf "  ${0} --copyto <target-path>\n"
-  printf "  ${0} --agents\n"
+  printf "  ${0} --agents [claude,codex]\n"
   printf "  ${0} --refresh-rest-setup\n"
   echo
   printf "${BWHITE}Options${NC}\n"
@@ -31,7 +31,9 @@ function usage() {
   printf "  -a | --apply                   - Generate and write apply.env only\n"
   printf "     └─[ -w | --wizard ]         - do NOT start with a wizard questionare, import from env\n"
   printf "\n"
-  printf "  --agents                       - create or refresh the dbFlow managed block in AGENTS.md\n"
+  printf "  --agents [claude,codex]        - install or refresh the dbFlow agent skills and the routing block\n"
+  printf "                                   claude: .claude/skills/ and CLAUDE.md, codex: .agents/skills/ and AGENTS.md\n"
+  printf "                                   without a value it asks (default both), in CI mode it takes both\n"
   printf "\n"
   printf "  --refresh-rest-setup           - rewrite db/_setup/rest_compile/ from .dbFlow for the mode in REST_USES_OAUTH\n"
   printf "                                   (install.sql or install_no_oauth.sql, plus readme.md)\n"
@@ -45,6 +47,7 @@ function usage() {
   printf "  ${0} --install\n"
   printf "  ${0} --copyto \"../instances/build\"\n"
   printf "  ${0} --agents\n"
+  printf "  ${0} --agents claude\n"
   echo
   echo
   exit $1
@@ -71,9 +74,13 @@ basepath=$(pwd)
 
 # array of subdirectories inside $targetpath to scan for executables (sh/sql)
 array=( tablespaces directories users features workspaces acls )
-DBFLOW_AGENTS_START="<!-- dbFlow:BEGIN exec-sql -->"
-DBFLOW_AGENTS_END="<!-- dbFlow:END exec-sql -->"
-DBFLOW_AGENTS_SNIPPET=".dbFlow/docs/agents/exec-sql.md"
+DBFLOW_AGENT_SKILLS_SOURCE=".dbFlow/docs/agents/skills"
+DBFLOW_ROUTING_BLOCK=".dbFlow/docs/agents/routing-block.md"
+DBFLOW_ROUTING_START="<!-- dbFlow:BEGIN skills -->"
+DBFLOW_ROUTING_END="<!-- dbFlow:END skills -->"
+# the markers of the AGENTS.md block before 4.0.0, replaced by the routing block
+DBFLOW_AGENTS_OLD_START="<!-- dbFlow:BEGIN exec-sql -->"
+DBFLOW_AGENTS_OLD_END="<!-- dbFlow:END exec-sql -->"
 
 function notify() {
     [[ ${1} = 0 ]] || echo ❌ EXIT "${1}"
@@ -601,37 +608,96 @@ function copytopath() {
   fi
 }
 
-function manage_agents_file() {
-  local agents_file="AGENTS.md"
-  local tmp_file="${agents_file}.tmp"
-  local block_file=""
+# Agent skills (GLOSSARY.md: Agent skill, Routing block), issue #61.
+# setup.sh --agents [claude,codex] copies every skill from
+# .dbFlow/docs/agents/skills/ to the chosen targets and writes the routing
+# block into the target's instructions file:
+#   claude -> .claude/skills/<name>/, CLAUDE.md
+#   codex  -> .agents/skills/<name>/, AGENTS.md
+# Without a value it asks; in CI mode it takes both.
 
-  if [[ ! -f "${DBFLOW_AGENTS_SNIPPET}" ]]; then
-    echo_error "Missing AGENTS snippet ${DBFLOW_AGENTS_SNIPPET}"
-    exit 1
+# agent_targets_from <value>: prints the targets of a --agents value, one per
+# line in the order claude, codex, or fails on an unknown one
+function agent_targets_from() {
+  local value=${1// /} target claude="NO" codex="NO"
+  local -a targets=()
+
+  IFS=',' read -r -a targets <<< "${value}"
+  if [[ ${#targets[@]} -eq 0 ]]; then
+    echo_error "--agents needs claude, codex or claude,codex" >&2
+    return 1
   fi
+  for target in "${targets[@]}"; do
+    case "$(toLowerCase "${target}")" in
+      claude) claude="YES" ;;
+      codex)  codex="YES" ;;
+      *)
+        echo_error "Unknown agent target '${target}': use claude, codex or claude,codex" >&2
+        return 1
+        ;;
+    esac
+  done
+  [[ ${claude} == "NO" ]] || echo "claude"
+  [[ ${codex} == "NO" ]] || echo "codex"
+}
+
+# ask4agent_targets: asks which targets to install to, prints the value
+function ask4agent_targets() {
+  local choice
+  {
+    printf "Install the dbFlow agent skills for:\n"
+    printf "  1) Claude Code               (.claude/skills/, CLAUDE.md)\n"
+    printf "  2) Codex / AGENTS.md agents  (.agents/skills/, AGENTS.md)\n"
+    printf "  3) both\n"
+  } >&2
+  read -r -p "Choice [3]: " choice
+  case "${choice:-3}" in
+    1) echo "claude" ;;
+    2) echo "codex" ;;
+    3) echo "claude,codex" ;;
+    *) echo_error "Unknown choice '${choice}'" >&2; return 1 ;;
+  esac
+}
+
+# install_agent_skills <dir>: replaces every skill in <dir> by a fresh copy
+function install_agent_skills() {
+  local dir=$1 source name
+
+  mkdir -p "${dir}"
+  for source in "${DBFLOW_AGENT_SKILLS_SOURCE}"/*/; do
+    name=$(basename "${source}")
+    rm -rf "${dir:?}/${name}"
+    cp -R "${source%/}" "${dir}/${name}"
+  done
+  echo_success "Installed dbFlow agent skills to ${dir}/"
+}
+
+# write_routing_block <file>: creates or updates the routing block in <file>.
+# A block from an earlier dbFlow is replaced in place. Writes through a
+# symlink, so CLAUDE.md -> AGENTS.md stays a link.
+function write_routing_block() {
+  local file=$1 block_file new_file
 
   block_file=$(mktemp)
   {
-    printf "%s\n" "${DBFLOW_AGENTS_START}"
-    cat "${DBFLOW_AGENTS_SNIPPET}"
-    printf "%s\n" "${DBFLOW_AGENTS_END}"
+    printf "%s\n" "${DBFLOW_ROUTING_START}"
+    cat "${DBFLOW_ROUTING_BLOCK}"
+    printf "%s\n" "${DBFLOW_ROUTING_END}"
   } > "${block_file}"
 
-  if [[ ! -f "${agents_file}" ]]; then
-    {
-      printf "# Repository Guidelines\n\n"
-      cat "${block_file}"
-      printf "\n"
-    } > "${agents_file}"
+  if [[ ! -e "${file}" ]]; then
+    cat "${block_file}" > "${file}"
     rm -f "${block_file}"
-    echo_success "Created ${agents_file} with dbFlow managed AGENTS block"
+    echo_success "Created ${file} with the dbFlow routing block"
     return 0
   fi
 
+  new_file=$(mktemp)
   awk \
-    -v start="${DBFLOW_AGENTS_START}" \
-    -v end="${DBFLOW_AGENTS_END}" \
+    -v start="${DBFLOW_ROUTING_START}" \
+    -v end="${DBFLOW_ROUTING_END}" \
+    -v old_start="${DBFLOW_AGENTS_OLD_START}" \
+    -v old_end="${DBFLOW_AGENTS_OLD_END}" \
     -v block_file="${block_file}" \
     '
       function print_block() {
@@ -644,7 +710,7 @@ function manage_agents_file() {
         in_block = 0
         replaced = 0
       }
-      $0 == start {
+      $0 == start || $0 == old_start {
         if (replaced == 0) {
           print_block()
           replaced = 1
@@ -652,7 +718,7 @@ function manage_agents_file() {
         in_block = 1
         next
       }
-      $0 == end {
+      $0 == end || $0 == old_end {
         in_block = 0
         next
       }
@@ -667,10 +733,54 @@ function manage_agents_file() {
           print_block()
         }
       }
-    ' "${agents_file}" > "${tmp_file}" && mv "${tmp_file}" "${agents_file}"
+    ' "${file}" > "${new_file}" && cat "${new_file}" > "${file}"
 
-  rm -f "${block_file}"
-  echo_success "Updated ${agents_file} with dbFlow managed AGENTS block"
+  rm -f "${block_file}" "${new_file}"
+  echo_success "Updated ${file} with the dbFlow routing block"
+}
+
+# manage_agents <value>: installs the skills and routing block for the targets
+# in <value> (claude, codex, claude,codex); asks when <value> is empty
+function manage_agents() {
+  local value=$1 target targets written=()
+
+  if [[ ! -d "${DBFLOW_AGENT_SKILLS_SOURCE}" ]] || [[ ! -f "${DBFLOW_ROUTING_BLOCK}" ]]; then
+    echo_error "Missing agent skills in ${DBFLOW_AGENT_SKILLS_SOURCE} or ${DBFLOW_ROUTING_BLOCK}"
+    exit 1
+  fi
+
+  if [[ -z "${value}" ]]; then
+    if is_ci_mode; then
+      value="claude,codex"
+    else
+      value=$(ask4agent_targets) || exit 1
+    fi
+  fi
+  targets=$(agent_targets_from "${value}") || exit 1
+
+  for target in ${targets}; do
+    if [[ ${target} == "claude" ]]; then
+      install_agent_skills ".claude/skills"
+    else
+      install_agent_skills ".agents/skills"
+    fi
+  done
+
+  # the routing block, once per file, also when one is a link to the other
+  for target in ${targets}; do
+    local file="AGENTS.md"
+    [[ ${target} == "claude" ]] && file="CLAUDE.md"
+    local done_file skip="NO"
+    for done_file in "${written[@]+"${written[@]}"}"; do
+      if [[ "${file}" -ef "${done_file}" ]]; then
+        skip="YES"
+      fi
+    done
+    if [[ ${skip} == "NO" ]]; then
+      write_routing_block "${file}"
+      written+=( "${file}" )
+    fi
+  done
 }
 
 
@@ -1583,6 +1693,7 @@ function check_params_and_run_command() {
   wizard_option="NO"
   apply_option="NO"
   agents_option="NO"
+  agents_argument=""
   refresh_rest_option="NO"
   add_workspace_option="NO"
   add_schema_option="NO"
@@ -1625,6 +1736,12 @@ function check_params_and_run_command() {
               ;;
           'agents')
               agents_option="YES"
+              # an optional value: the next argument, unless it is an option
+              agents_argument=""
+              if [[ ${OPTIND} -le $# ]] && [[ ${!OPTIND} != -* ]]; then
+                agents_argument="${!OPTIND}"
+                OPTIND=$(( OPTIND + 1 ))
+              fi
               ;;
           'refresh-rest-setup')
               refresh_rest_option="YES"
@@ -1705,7 +1822,7 @@ function check_params_and_run_command() {
   fi
 
   if [[ ${agents_option} == "YES" ]]; then
-    manage_agents_file
+    manage_agents "${agents_argument}"
     exit 0
   fi
 
