@@ -1,362 +1,306 @@
-# Deployment
+# How to deploy { #deployment }
 
-As already described in the [concept] dbFlow knows two types of releases. One is the initial release, which installs the complete product into empty schemas, and the other is the patch release, which determines the delta of two commit levels and applies it on top to an existing installation.
+A deployment has two steps:
 
-   [concept]: concept.md#2-phase-deployment
-
-![](images/depot_and_flow.png)
-
-
-A deployment can be divided into two steps. In the first step, the artifact is built. This is done by the script `.dbFlow/build.sh`. In the second step the artifact is applied to the target environment. This is done by calling the script `.dbFlow/apply.sh.`
-
-- Step 1: **build** - This is where the artifact is created.
-- Step 2: **apply** - This is where the artifact is deployed to the respective target environment.
-
-!!! danger "Warning"
-
-    Remember, an init deployment with `CLEAR_SCHEMA_ON_INIT=YES` clears the target schemas at the beginning. All objects will be dropped! See [Schema clearing](#schema-clearing).
-
-
-## build
-
-The build.sh script is used to create the so-called build file or artifact. This is used to create the actual release based on the state of the files in the directory tree / Git repo.
-As with any dbFlow script, you can display the possible parameters by omitting the parameters or explicitly with the ``--help`` parameter.
-
-The build.sh script creates a tar ball with all relevant files and stores it in the depot. The location of the depot is determined in the file apply.env.
-
-
-### init
-
-Example: `.dbFlow/build.sh --init --version 1.0.0`
-
-In an **init**ial release, all files from the database directories are determined and imported in a specific order.
-
-By using the flag ``-i/--init`` an **init**ial release is created. Additionally you need the target version of the release. With the flag ``-v/--version`` you name the version of the release.
-The files from the directories ``\*/[ddl|dml]/patch/\*`` and ``\*/tables/tables_ddl`` are ignored.
-The release itself is created from the current branch. If you want to create a release from another branch, you have to switch there with Git first.
-
-
-The folders are applied in a fixed order, see [Installation sequence](concept.md#init).
-
-> If you use the flag -a/--apply then the release will be directly applied to the current environment.
-
-
-#### Additional arguments in init mode:
-
-- ***keepFolder***
-
-With the flag ``-k / --keepfolder`` the working directory, which is created in the depot to create the actual artifact, is not deleted. Especially in the beginning, when you don't have so much experience with dbFlow, this option is helpful. So after creating the artifact you can navigate to the corresponding directory and have a look at the created scripts and copied files.
-
-- ***oneFile***
-
-With the flag ``-o / --onefile`` every file the install files refer to is written into them (with the APEX install files too), so the artifact holds only these install files instead of the `db`, `apex`, `rest` and `reports` folders. Use it when you hand the release to someone who runs it with SQL*Plus or SQLcl by hand: `apply.sh` cannot deploy such an artifact, and `--apply` is refused with it.
-
-
-
-### patch
-
-Example: `.dbFlow/build.sh --patch --version 1.1.0`
-
-By using the flag ``-p/--patch`` a patch release is created. Additionally you need the target version of the release. With the flag ``-v/--version`` you name the version of the release.
-
-In a **patch** release all changed files are determined. These files then become part of the deployment. Which files are considered as modified is determined by Git. With the parameters ``-s/--start`` (defaults to ORIG_HEAD) and ``-e/--end`` (defaults to HEAD) one can set these parameters explicitly. Which files become part of the **patch** can be output by using the ``-l/--listfiles`` flag.
-
-> Start should always be at least one commit prior to the end commit.
-
-The files from the directories ``\*/[ddl|dml]/init/\*`` are ignored. Additionally there is the import switch, which says, that if the table to be changed exists in the ``tables`` folder **AND** in the ``tables/tables_ddl`` folder, **ONLY** the files with the same name from the ``tables_ddl`` folder are imported.
-
-
-The folders are applied in a fixed order, see [Installation sequence](concept.md#patch).
-
-```shell
-$ .dbFlow/build.sh --patch --version 1.1.0
-$ .dbFlow/build.sh --patch --version 1.2.0 --start 1.0.0
-$ .dbFlow/build.sh --patch --version 1.3.0 --start 71563f65 --end ba12010a
-$ .dbFlow/build.sh --patch --version 1.4.0 --start ORIG_HEAD --end HEAD
-```
-
-For example, by using stage branches, you can merge the current state of the develop branch into the test branch and build the release by implicitly using the Git variables HEAD and ORIG_HEAD.
-
-```shell
-# make shure you have all changes
-@develop$ git pull
-
-# goto branch mapped to test-Stage
-@develop$ git checkout test
-
-# again: make shure you have all changes
-@test$ git pull
-
-# merge all chages from develop
-@test$ git merge develop
-
-# build the relase artifact
-@test$ .dbFlow/build.sh --patch --version 1.2.0
-```
-
-#### Repair
-
-If you want to put something only in a certain stage, for example because something went wrong in a release, so you want to clean it up, you can put these scripts in the directories `ddl/patch/pre_${branch}` or `dml/patch/pre_${branch}`. Since the concept is that branches are assigned to stages, these scripts will only be executed in those stages.
-
-
-#### Additional arguments in patch mode:
-
-- ***keepFolder***
-
-With the flag ``-k / --keepfolder`` the working directory, which is created in the depot to create the actual artifact, is not deleted. Especially in the beginning, when you don't have so much experience with **dbFlow**, this option is helpful. So after creating the artifact you can navigate to the corresponding directory and have a look at the created scripts and copied files.
-
-- ***transferAll***
-
-In order to always transsper/copy all files, you can specify the ``-t / --transferall`` flag. In this case not only the changed files but all files will be included in the patch. During the deployment only the changed files will be applied within the DB directory.
-
-- ***cached***
-
-With the flag ``-c / --cached`` the patch consists of the staged files (`git add`) instead of the difference between two commits. Use it on your development environment, to try changes before you commit them. It cannot be combined with ``--start`` and ``--end``.
-
-- ***forceddl***
-
-The -f / --forceddl flag can be used to force the execution of table_ddl files wheater the specific table file is new in the target branch or not.
-
-- ***listFiles***
-
-The -l / --listfiles flag can be used to check which files would be included in the artifact. With this option no actual build takes place.
-
-- ***apply***
-
-The -a / --apply flag can be used to apply the created artifact immediatly in to the current environment after building the patch.
-
-- ***oneFile***
-
-With the flag ``-o / --onefile`` every file the install files refer to is written into them (with the APEX install files too), so the artifact holds only these install files instead of the `db`, `apex`, `rest` and `reports` folders. Use it when you hand the release to someone who runs it with SQL*Plus or SQLcl by hand: `apply.sh` cannot deploy such an artifact, and `--apply` is refused with it.
-
-### Option forceDDL
-
-Since version 3, **dbFlow** uses Git to check whether a table script is new in a branch. If this is the case, the table script is executed from the tables folder and any existing table_ddl files for the table of the same name are ignored. This is good because you may have to customise a new table much more often until it is finally imported to Prod. On Prod the table is of course new and it is sufficient to import the create-table script. On Test, this table may already be several partial release cycles old. Only the alter-table scripts need to be imported here.
-To switch off this behaviour, there is the --forceDDL option. This ensures that if the table_ddl files are present, they are always executed. (As before version 3).
-
-### Excluding paths
-
-Two arrays in `build.env` (see [Configuration](configuration.md#buildenv)) leave folders below the schema folders out of a release. Each entry is a folder path below `db/<schema>/`, such as `tests/packages`:
-
-| Variable | Used by | Effect |
-|----------|---------|--------|
-| `EXCLUDE_SCAN_DB_PATHES` | `build.sh` | The folder is not scanned: its files do not become part of the artifact. An entry must name a folder of the [order lists](concept.md#init) exactly |
-| `EXCLUDE_EXEC_DB_PATHES` | `apply.sh` | The files are in the artifact, but their lines in the install file are commented out, so they are not run. An entry matches the folder and everything below it |
+1. **build**: `build.sh` packs the files of a release into an artifact and puts it into the [depot](concept.md#depot).
+2. **apply**: `apply.sh` gets the artifact from the depot and runs it on the target database.
 
 ```bash
-# build.env: never ship the unit test packages
+# in the project, on the branch of the target
+.dbFlow/build.sh --patch --version 1.1.0
+
+# in the instance directory of the target
+.dbFlow/apply.sh --patch --version 1.1.0
+```
+
+A third script, [`release.sh`](#release), does the merge, the build and the tag in one go.
+
+![Artifacts go from the branches into the depot and from there to the instances](images/depot_and_flow.png)
+
+New here? [Init and patch](concept.md#2-phase-deployment) explains the two kinds of deployment.
+
+## build { #build }
+
+`build.sh` always builds from the branch you are on. The version is your choice, we recommend [semantic versioning](https://semver.org/).
+
+### Build an init release { #init }
+
+```bash
+.dbFlow/build.sh --init --version 1.0.0
+```
+
+An init release contains all files of the project, except the ones in `ddl/patch`, `dml/patch` and `tables/tables_ddl`. They run in [this order](concept.md#init).
+
+<span id="additional-arguments-in-init-mode"></span>
+
+### Build a patch { #patch }
+
+```bash
+.dbFlow/build.sh --patch --version 1.1.0
+```
+
+A patch contains only the files that changed between two commits. They run in [this order](concept.md#patch). Without further options, these are the commits before and after your last merge. That fits the usual way, where you merge into the branch of the target and build there:
+
+```bash
+git checkout test
+git pull
+git merge develop
+.dbFlow/build.sh --patch --version 1.2.0
+```
+
+You can also name the two commits, as a hash or a tag. The start must be older than the end:
+
+```bash
+.dbFlow/build.sh --patch --version 1.2.0 --start 1.1.0
+.dbFlow/build.sh --patch --version 1.3.0 --start 71563f65 --end ba12010a
+```
+
+**Check first what a patch would contain.** This builds nothing:
+
+```bash
+.dbFlow/build.sh --patch --version 1.2.0 --start 1.1.0 --listfiles
+```
+
+### All options of build.sh { #additional-arguments-in-patch-mode }
+
+| Option | For | What it does |
+|---|---|---|
+| `-v`, `--version <label>` | both | the version of the release. Required |
+| `-s`, `--start <hash or tag>` | patch | the older commit, by default `ORIG_HEAD`, the state before the last merge |
+| `-e`, `--end <hash or tag>` | patch | the newer commit, by default `HEAD` |
+| `-c`, `--cached` | patch | takes the staged files (`git add`) instead of two commits, to try changes on your own database before you commit them. Not together with `--start` or `--end` |
+| `-l`, `--listfiles` | patch | only lists the files |
+| `-a`, `--apply` | both | applies the release to the current environment right after the build |
+| `-f`, `--forceddl` | patch | runs the scripts in `tables_ddl` also for new tables, see [below](#option-forceddl) |
+| `-t`, `--transferall` | patch | puts all files into the artifact. In the database, still only the changed ones are run |
+| `-k`, `--keepfolder` | both | keeps the unpacked artifact in the depot, so that you can look at the generated scripts |
+| `-o`, `--onefile` | both | writes all files into the install scripts, for someone who runs them by hand with SQL*Plus or SQLcl. `apply.sh` cannot deploy such an artifact, so it cannot be combined with `--apply` |
+
+On `master` or `main`, `build.sh` asks whether to commit and push the version and tag it `V<version>`. Answer `N` if you want to do that yourself. In [CI mode](#ci-mode) it does not ask and does not tag.
+
+### Scripts for one stage only { #repair }
+
+Sometimes one database needs a script that no other one needs, for example to clean up after a failed release. Put it into one of these folders, with the name of the branch at the end:
+
+```
+db/demo/ddl/patch/pre_test/010_drop_leftover_table.sql
+db/demo/dml/patch/pre_test/020_fix_wrong_rows.sql
+```
+
+These two run only in patches built on the branch `test`.
+
+### New tables and forceddl { #option-forceddl }
+
+For every table in a patch, dbFlow checks whether its `create table` script was added between the two commits:
+
+- **New table:** the `create table` script runs, and its scripts in `tables_ddl` are ignored.
+- **Known table:** its changed scripts in `tables_ddl` run, and the `create table` script is skipped.
+
+So the same table can be changed several times on `test`, while production later gets it in one step with its final structure. With `--forceddl`, the scripts in `tables_ddl` run for new tables too, and the `create table` script is skipped.
+
+!!! warning "Do not forget the alter script"
+
+    If you change only the `create table` script of a known table, there is nothing to skip it for. The patch runs it, and the deployment stops with ORA-00955, because the table already exists.
+
+### Leaving out folders { #excluding-paths }
+
+Two lists in `build.env` leave out folders of all schemas. Each entry is a path below `db/<schema>/`:
+
+```bash
+# never ship the unit test packages
 EXCLUDE_SCAN_DB_PATHES=( tests/packages )
 ```
 
-Because `apply.sh` reads the `build.env` that comes with the artifact, both take effect for every instance the release goes to.
+| Variable | Effect |
+|---|---|
+| `EXCLUDE_SCAN_DB_PATHES` | `build.sh` skips the folder, its files are not installed. An entry must name a folder of the [order lists](concept.md#init) exactly |
+| `EXCLUDE_EXEC_DB_PATHES` | The files are in the artifact, but `apply.sh` does not run them. An entry also covers everything below the folder |
 
+`apply.sh` uses the `build.env` from the artifact, so both lists apply to every instance.
 
+## apply { #apply }
 
-## apply
+`apply.sh` runs in the **instance directory** of a database. Two values in its `apply.env` decide where it gets the artifact:
 
-The apply.sh command applies a release to the respective configured database. The artifact is fetched from the depot and unpacked into the appropriate directory. Afterwards the installation scripts are executed. The environment variable STAGE, from the file apply.env, is used to determine the source directory of a release. The build script stores the artifacts in a directory in a depot that contains the current branch name. The naming of the variable STAGE is now used to get the artifact matching the stage / database connection.
-
-![](images/depot_and_flow.png)
-
-> With this method there can be n instances, which all point to the same depot directory.
-
-!!! info
-
-    I recommend to create a corresponding instance directory for each database and to version it as well. This directory should also contain a .dbFlow - submodule. It is sufficient to copy the files apply.env and build.env into the directory and to adjust the database connection and the stage.
-    See: [Big picture](concept.md#big-picture)
-
-
-
-### REST mode
-
-With `CONN_MODE=REST`, `apply.sh` sends every file to rest_compile instead of running it with SQL*Plus or SQLcl, and checks the API level of the target before anything else. See [What a REST deployment does](rest-mode.md#what-a-rest-deployment-does).
-
-### init
-
-!!! danger "Warning"
-
-    With `CLEAR_SCHEMA_ON_INIT=YES`, an init release drops every object in the target schemas, tables and their data included. See [Schema clearing](#schema-clearing).
-
-
-
-By specifying the ``-i/--init`` flag, an init release is retrieved from the depot and then applied. If no password is stored in the apply.env (this is recommended), it will be requested at the very beginning. Before an init release is applied, dbFlow asks you to confirm. In [CI mode](#ci-mode) this question is skipped.
-
-
-```shell
-$ .dbFlow/apply.sh --init --version 1.0.0
+```bash
+DEPOT_PATH=../../_depot   # where the depot is
+STAGE=test                # the branch: the subfolder of the depot
 ```
 
-!!! info "CI/CD"
+With these, `apply.sh --patch --version 1.1.0` installs `../../_depot/test/patch_1.1.0.tar.gz`.
 
-    Every variable of `apply.env` can also be provided from the outside, as an environment variable, and wins over the same variable in `apply.env`. See [Running in CI](#running-in-ci).
+### What happens during a deployment { #what-happens }
 
-#### Schema clearing
+1. dbFlow unpacks the artifact, checks the connections and the [APEX targets](#apex-import-targets).
+2. It deletes files that were removed in the release from the instance directory.
+3. APEX applications are set to unavailable, and REST modules are unpublished.
+4. An init clears the schemas, if [schema clearing](#schema-clearing) is switched on.
+5. Hooks, schemas, applications and REST modules are installed.
+6. Changelog and release notes are processed.
+7. Applications and REST modules are available again.
+8. The logs are moved to `<LOG_PATH>/success/<version>`.
 
-Schema clearing drops every object in the project's schemas at the start of an init deployment, so that the release is built on empty schemas. It is **opt-in**: it happens only with `CLEAR_SCHEMA_ON_INIT=YES` (uppercase) in `apply.env` or the environment. With any other value, or none, the init deployment runs on the schemas as they are, and `apply.sh` says so in its log.
+**If an SQL error occurs**, the deployment stops at once with a non-zero exit code, and the logs go to `<LOG_PATH>/failure/<version>`. Objects that are created with compilation errors only cause a warning ([ADR 0004](adr/0004-stop-on-errors-not-on-compile-errors.md)). dbFlow does not undo anything. See [Continue after an error](#continue-after-an-error).
 
-- A failed schema clearing stops the deployment, with a non-zero exit, before any file of the release is run.
-- Tables tracked by a **flashback archive** are dropped too. That needs the FLASHBACK ARCHIVE ADMINISTER privilege; without it, clearing stops with ORA-20000 naming the privilege. It is a powerful privilege and not granted by default: uncomment `grant flashback archive administer` in the user scripts `setup.sh` writes to `db/_setup/users/`, only for schemas with flashback-archived tables, or let a DBA run `ALTER TABLE ... NO FLASHBACK ARCHIVE` before the init.
-- **AQ queue tables** cannot be dropped by schema clearing (ORA-24005): drop them by hand before an init.
-- The objects named `REST_COMPILE`, `REST_COMPILE_CONFIG` and `REST_COMPILE_LOGS` (rest_compile, see [REST mode](rest-mode.md)) are kept, in every connection mode: a project object of the same name is not dropped either.
+If the instance directory is a Git repository on `master` or `main`, and `STAGE` is neither `develop` nor `build`, a successful deployment is also committed and tagged there.
 
-In [CI mode](#ci-mode) `apply.sh --init` does not ask to confirm, so `CLEAR_SCHEMA_ON_INIT=YES` is the only safeguard: set it only in the `apply.env` of instances that may lose their data.
+### Apply an init release { #init_1 }
 
-#### Additional arguments in init mode:
-
-- ***noExtract***
-
-When using ``-n/--noextract`` flag, dbFlow will not not move and extract then artifact from depot. This option can be used to extract files manually or use a already extracted artifact.
-
-
-### patch
-
-By specifying the ``-p/--patch`` flag, a patch release is imported from the depot and then applied. If no password is stored in the apply.env (this is recommended), it will be requested at the very beginning.
-
-```shell
-$ .dbFlow/apply.sh --patch --version 1.1.0
+```bash
+.dbFlow/apply.sh --init --version 1.0.0
 ```
 
-After the installation of a release, all resulting log and installation files are stored in the configured `LOG_PATH` under a version directory and *success* or *failure*. Failure of course only if the installation was aborted due to an error.
+dbFlow asks you to confirm, except in [CI mode](#ci-mode). If a password is missing in `apply.env`, it asks for it at the start.
 
-#### Additional arguments in patch mode:
+#### Schema clearing { #schema-clearing }
 
-- ***noExtract***
+An init release needs empty schemas. dbFlow can empty them for you, but only if you switch it on:
 
-When using ``-n/--noextract`` flag, dbFlow will not not move and extract then artifact from depot. This option can be used to extract files manually or use a already extracted artifact.
-
-- ***redoLog***
-
-Now it can happen that you want to continue the installation after an interruption at the same place. For this the parameter ``-r/--redolog`` is used. If you specify the log file of the previous installation, it will be analyzed and continued with the step that leads to an abort.
-
-```shell
-$ # get and copy the failed patch to instance folder
-$ cp ../depot/test/failure/patch_1.1.0.tar.gz ./
-$
-$ # apply patch by installing only the uncalled db scripts
-$ .dbFlow/apply.sh --patch --version 1.1.0 --redolog ./_log_path/test/failure/20230613121314_dpl_patch_1.1.0.log
+```bash
+# apply.env of an instance that may lose its data
+CLEAR_SCHEMA_ON_INIT=YES
 ```
 
+!!! danger "This deletes all data"
 
-### Interactive Execution
+    With `YES` (uppercase), every object in the schemas of the project is dropped at the start of **every** init deployment, tables and data included. In CI mode nobody is asked. Never set it for production.
 
-By using the option `-s/--stepwise` you are able to run the execution stepwise. Before each section of execution you will be asked to proceed.
-In [CI mode](#ci-mode) no one can answer, so `apply.sh -s` stops with an error before anything is deployed.
+With any other value, nothing is dropped, and the log says so.
 
+Good to know:
 
-!!! note "Note"
+- If the clearing fails, the deployment stops before any file of the release has run.
+- **Flashback archive:** dropping a table that is tracked by one needs the privilege FLASHBACK ARCHIVE ADMINISTER. Without it, the clearing stops with ORA-20000 and names the privilege. Either uncomment `grant flashback archive administer` in the script of that schema in `db/_setup/users/`, or let a DBA run `ALTER TABLE ... NO FLASHBACK ARCHIVE` first. It is a powerful privilege, so grant it only where you need it.
+- **AQ queue tables** cannot be dropped this way (ORA-24005). Drop them by hand first.
+- Objects named `REST_COMPILE`, `REST_COMPILE_CONFIG` and `REST_COMPILE_LOGS` are always kept, because [REST mode](rest-mode.md) needs them.
 
-    Keep in mind that you have to implement the fixes by your own. dbFlow won't reverse anything. When you want to clean you accidental applied files, you have to ship a cleanup script and put it in your stage folders: `ddl/patch/pre_${branch}` or `dml/patch/pre_${branch}`
+<span id="additional-arguments-in-init-mode_1"></span>
 
-## release
+### Apply a patch { #patch_1 }
 
-Most of the time we do a patch release. So in these cases you have to:
-
-1. Change to the target branch
-2. Merge the source branch into it
-3. Build the patch
-4. If necessary tag the version in Git *(optional to be implemented)*
-5. Apply the version in the target environment *(optional)*
-
-You don't have to do these steps manually if you use the ``.dbFlow/release.sh`` script. Here you can simply specify your target branch and the script does the appropriate steps to merge the respective branches itself.
-By omitting the parameters you can also see what is needed.
-
-```shell
-Usage:
-  ./release.sh --source <branch> --target <branch> --version <label> [--build]
-
-Options:
-  -h | --help             - Show this screen
-  -d | --debug            - Show additionaly output messages
-  -s | --source <branch>  - Optional Source branch (default current)to merge target branch into and determine the files to include in patch
-  -t | --target <branch>  - Required Target branch to reflect the predecessor of the source branch
-  -g | --gate             - Optional Gate branch to free source branch. If this is set, then the source branch will be merged into that
-  -v | --version <label>  - Required label of version this artifact represents (optional when buildflag is submitted)
-                          - Set <label> to major, minor or patch and the next semantic version is calculated automatically
-                          - Set <label> to current to keep the latest semantic version
-
-  -b | --build            - Optional buildflag to create 3 artifact for using as nighlybuilds
-  -a | --apply <folder>   - Optional path to apply the build(s) when buildflag is set
-  -k | --keep             - Optional flag to keep folders in depot path (will be passed to build.sh)
-  -f | --forceddl         - Optional flag to switch off checking for new table-file through git itself.
-                            This will run table_ddl scripts when matching table is present in patch mode
-
-Examples:
-  ./release.sh --target release --version 1.2.3
-  ./release.sh --source release --target test --version 1.2.3
-  ./release.sh --source develop --target master -b
-  ./release.sh --source develop --gate release --target test --version 2.0.3 --apply ../instances/test
+```bash
+.dbFlow/apply.sh --patch --version 1.1.0
 ```
 
-!!! success "Recommendation"
+A patch expects the previous release in the database.
 
-    **release.sh** does the handling / merging of the branches for you and calls build.sh afterwards. If you have the specific instance directory at hand "../instances/test" you can apply the patch directly by ommiting the corresponding args.
+### Continue after an error { #continue-after-an-error }
 
+When a deployment stops, you have two ways to go on. In both, you give the log of the failed run with `--redolog`, and dbFlow skips the steps that already worked. The failed run prints the exact commands at its end. `--redolog` needs bash 4 or later.
 
-```shell
-  .dbFlow/release.sh --source test --target master --version 1.2.3
+**The database was the problem**, for example a missing grant. Fix it there and run the same artifact again:
+
+```bash
+cp _logs/failure/1.1.0/patch_1.1.0.tar.gz .
+.dbFlow/apply.sh --patch --version 1.1.0 --redolog _logs/failure/1.1.0/<logfile>
 ```
 
-### Source branch
+**A file was the problem.** Fix it in the project, build the patch again, and apply it with the same `--redolog` option.
 
-Use the option `-s/--source <branch>` to specifiy which branch will be merged into the target branch. This option is optional and when not present the current branch will be taken.
+If something was installed that has to go, write a script for it and put it into a folder for [this stage only](#repair).
 
-### Target branch
+### All options of apply.sh { #additional-arguments-in-patch-mode_1 }
 
-Use the option `-t/--target <branch>` to specifiy to which branch the changes will be merged into. This option is **required**.
+| Option | What it does |
+|---|---|
+| `-v`, `--version <label>` | the version to install. Required |
+| `-n`, `--noextract` | does not get the artifact from the depot, but uses the files that are already unpacked in the instance directory |
+| `-r`, `--redolog <logfile>` | continues after an error, see above |
+| `-s`, `--stepwise` | asks before each step, see below |
 
-### Version identifier
+### Step by step { #interactive-execution }
 
-This option is required, when not running as nightly build tests (`-b/--build` ). You have to use semantinc naming conventions, which can be found here: [https://semver.org/](https://semver.org/).
-Since version 3 you can also give `major`, `minor` or `patch`: dbFlow then calculates the next version number from the last version tag. `current` keeps the version of the last tag. When there is no semver tag yet, dbFlow stops with an error.
+With `--stepwise`, dbFlow asks before each step whether to go on. In [CI mode](#ci-mode) nobody can answer, so `apply.sh` stops with an error before it deploys anything.
 
-If the version tag already exists on another commit, dbFlow asks whether to recreate the tag on the target branch. In [CI mode](#ci-mode) the tag is moved without asking.
+### REST mode { #rest-mode }
 
-```shell
-  .dbFlow/release.sh --source test --target master --version minor
+With `CONN_MODE=REST`, `apply.sh` sends the files over HTTPS instead of using SQL*Plus or SQLcl. The commands stay the same. See [REST mode](rest-mode.md).
+
+## release { #release }
+
+`release.sh` does what you would otherwise do by hand:
+
+1. switch to the target branch
+2. merge the source branch
+3. build the patch
+4. push, and tag the version
+
+```bash
+.dbFlow/release.sh --source test --target master --version 1.2.3
 ```
 
-#### Additional arguments for release:
+Then go to the instance directory and apply the patch.
 
-- ***gate***
+**Before you use it:**
 
-You can use a gate branch when releasing to a specific target branch. This will merge the changes throuth a gate branch in order to have the ability to work on future features.
+- The target branch must exist and have an upstream, because `release.sh` pushes. If it has none: `git push --set-upstream origin <branch>`.
+- **Conflicts are not shown to you.** `release.sh` merges with Git's option `theirs`: where both branches changed the same lines, the source branch wins. Merge a fix made directly on the target branch back into the source branch first.
 
-```shell
-$ .dbFlow/release.sh --source develop --gate release --target test --version 1.2.3
-```
-When looking at the git flow picture it becomes clear.
+### The version { #version-identifier }
 
-![](images/gitflow_01.png)
+| `--version` | Result |
+|---|---|
+| `1.2.3` | exactly this version |
+| `major`, `minor`, `patch` | the next version, calculated from the last version tag |
+| `current` | the version of the last tag again |
 
+The last three need at least one tag such as `1.0.0`. If the tag already exists on another commit, dbFlow asks whether to move it to the target branch. In [CI mode](#ci-mode) it moves the tag without asking.
 
-- ***build***
+### A branch in between { #additional-arguments-for-release }
 
-The release script can build three artifacts for you (flag ``-b/--build``). This functionality is for the so-called nightly builds. Here an initial release of the predecessor, a patch of the successor, and an initial release of the successor are built. Using a CI/CD server, such as Jenkins, you can then create these 3 artifacts and install them one after the other on the corresponding instance and of course test them. This creates 3 artifacts. These represent the current initial release, the previous initial release and the current patch release. All 3 artifacts can then be imported into the target environment in the appropriate order.
+With a gate branch, the source branch is merged into the gate first, and the gate into the target. Development on the source branch can go on while the release is tested:
 
-
-```shell
-.dbFlow/release.sh --source develop --target master --build
-```
-
-- ***apply***
-
-With the option ``-a/--apply`` and the following argument of the instance directory, the release or releases (nightly builds) will be applied directly to the target instance.
-
-```shell
-$ .dbFlow/release.sh --source develop --target master --build --apply ../instances/nightly
+```bash
+.dbFlow/release.sh --source develop --gate release --target test --version 1.2.3
 ```
 
-- ***keep***
+### Release tests (nightly builds) { #release-tests }
 
-The ``-k/--keep`` option prevents the working folders in the depot directory from being deleted.
+With `--build`, nothing is released. `release.sh` builds what you need to test the next release, on a temporary branch (`BUILD_BRANCH` in `build.env`):
 
-## Running in CI
+1. an init of the target branch, which is what is installed now
+2. the patch with the changes of the source branch
+3. an init of the new state
 
-In a CI/CD pipeline nobody answers questions and secrets come from the pipeline, not from files. dbFlow handles this with CI mode and environment overrides.
+```bash
+.dbFlow/release.sh --source develop --target master --build --apply ../instances/build
+```
 
-### CI mode
+`--apply` installs all three one after the other in the given instance directory. If that works, both the patch and a new installation work. Two init deployments run on the same database, so that instance needs `CLEAR_SCHEMA_ON_INIT=YES`.
 
-A run is in **CI mode** when no one is at the keyboard: the environment variable `DBFLOW_JENKINS` is set (any value), or stdin is not a terminal (a CI/CD job, a coding agent, `< /dev/null`, a pipe). In CI mode no dbFlow script waits for input. Each question either takes its default or stops the run with an error message and a non-zero exit code:
+### All options of release.sh { #options-of-release }
+
+<span id="source-branch"></span><span id="target-branch"></span>
+
+| Option | What it does |
+|---|---|
+| `-s`, `--source <branch>` | the branch with the changes, by default the current one |
+| `-t`, `--target <branch>` | the branch to release to. Required |
+| `-g`, `--gate <branch>` | a branch in between |
+| `-v`, `--version <label>` | the version. Required, except with `--build` |
+| `-b`, `--build` | builds the three artifacts of a release test |
+| `-a`, `--apply <folder>` | applies the result in this instance directory |
+| `-k`, `--keep` | keeps the unpacked artifacts in the depot |
+| `-f`, `--forceddl` | passed on to `build.sh`, see [above](#option-forceddl) |
+| `-d`, `--debug` | shows more output |
+
+## Running in CI { #running-in-ci }
+
+In a pipeline nobody can answer a question, and passwords come from the pipeline, not from a file. A deployment job needs no more than this:
+
+```bash
+export DB_APP_PWD="$SECRET_FROM_THE_PIPELINE"
+.dbFlow/apply.sh --patch --version 1.2.3
+```
+
+### CI mode { #ci-mode }
+
+dbFlow is in **CI mode** when
+
+- the environment variable `DBFLOW_JENKINS` is set to any value, or
+- there is no terminal, as in a CI job, in a coding agent or behind a pipe.
+
+It then never waits for input. Each question takes its default or stops the run with an error:
 
 | Situation | Interactive (terminal, no `DBFLOW_JENKINS`) | CI mode |
 |---|---|---|
@@ -371,28 +315,46 @@ A run is in **CI mode** when no one is at the keyboard: the environment variable
 | `release.sh`: the version tag exists on another commit | asks to recreate the tag | moves the tag to the target branch |
 | `build.sh` on master/main | asks to commit, tag and push the version | skipped |
 
-One check is not CI mode: when the depot is a git repository with a remote, `build.sh` commits and pushes the artifact to it. Only `DBFLOW_JENKINS` skips that push, with an info line saying so. Runs without a terminal but without `DBFLOW_JENKINS` (an IDE extension, a coding agent) still push.
+!!! note "Pushing to the depot"
 
-So in CI/CD, provide every value dbFlow would otherwise ask for (passwords, `DB_ADMIN_USER`, ...) as environment variables or in `apply.env`.
+    If the depot is a Git repository with a remote, `build.sh` commits and pushes the artifact there. Only `DBFLOW_JENKINS` switches that off, a missing terminal does not.
 
-#### Environment overrides apply.env
+#### Environment overrides apply.env { #environment-overrides-applyenv }
 
-Every variable that exists in the environment when a dbFlow script starts wins over the variable of the same name in `apply.env`, **even when it is empty** ([ADR 0002](adr/0002-environment-overrides-apply-env.md)). A pipeline that exports `DB_APP_PWD` keeps its password, even if `apply.env` contains a blank `DB_APP_PWD=` line, and `export STAGE=` empties a `STAGE` set in `apply.env`.
+**A variable in the environment always wins over the same variable in `apply.env`**, even when it is empty ([ADR 0002](adr/0002-environment-overrides-apply-env.md)). So you can keep `apply.env` in the instance directory without passwords and add them in the pipeline.
 
-- The rule covers `apply.env` only. `build.env` is versioned project configuration and is not affected; a variable set in `build.env` does not count as an environment value.
-- `build.env` and `apply.env` only assign values to variables ([ADR 0008](adr/0008-env-files-hold-only-assignments.md), see [Env files hold only assignments](setup.md#env-files-hold-only-assignments)). Every dbFlow script checks them before loading them and stops with an error naming the file, the line number and the line when one holds a command, a block or a value spanning several lines. A value that has to differ per stage or needs a command to compute is set in that instance's `apply.env` or exported by the pipeline.
-- A line inside `apply.env` that uses a variable, such as `URL=${DB_TNS}/ords`, uses the value `apply.env` itself sets for `DB_TNS` (earlier in the file), not the environment override: the overrides are put back after the whole file is read.
-- Each run prints one line with the **names** (never the values) of the variables taken from the environment, e.g. `DB_TNS, DB_APP_PWD <- environment`. The line lists only variables that `apply.env` also defines, so there is no line when there is no `apply.env` or no variable is in both. Watch out for a variable still exported in your shell from another project (`DB_TNS`, for example): it silently changes the target, the line tells you.
-- Passwords that came from the environment are never written to `apply.env`. Only passwords from `apply.env` itself are written back, base64 encoded behind a leading `!` (a stored password, not encryption). A value that refers to a variable, such as `DB_APP_PWD=${CI_SECRET}`, stays as it is.
-- The environment is the one the first dbFlow script started with. The feature scripts `setup.sh --install` runs reuse it, so variables `setup.sh` exports itself do not count as environment values, and the line is printed once. Only a script started directly by a script that sourced `lib.sh` reuses that script's environment. Any other script records its own, also one started from an interactive shell in which you once sourced `lib.sh`. `scripts/setup/rest_compile/test_endpoints.sh` follows the same rule when it loads `apply.env`.
+Each run lists the names of these variables, never their values:
 
-### Passwords in a pipeline
+```
+DB_TNS, DB_APP_PWD <- environment
+```
 
-Give the passwords as environment variables from the pipeline's secret store: `DB_APP_PWD` (and `DB_ADMIN_PWD` for `setup.sh --install`), or in REST mode `REST_CLIENT_TOKEN` and `REST_OAUTH_BASIC_B64`. In MULTI and FLEX, a `DBFLOW_<schema>_PWD` variable makes dbFlow connect directly as that schema instead of by proxy; the schema is the folder name without a number prefix, so `db/1_hr` uses `DBFLOW_hr_PWD`. When every schema being deployed has one, `DB_APP_PWD` is not needed. In SINGLE, dbFlow always connects as `DB_APP_USER`, and `DBFLOW_<schema>_PWD` is ignored.
+!!! warning "Look at this line when you work by hand"
 
-### Generating the env files in a pipeline
+    A `DB_TNS` that is still exported in your shell from another project silently changes the target.
 
-To write `build.env` and `apply.env` without questions, export the `wiz_*` variables and run `setup.sh` with `--wizard` (`-w`), which does **not** start the wizard (see [Without wizard](setup.md#without-wizard)):
+Details:
+
+- The rule is only for `apply.env`. Variables from `build.env` always come from the file.
+- `export STAGE=` empties the `STAGE` from `apply.env`.
+- The line lists only variables that are also in `apply.env`.
+- If a line in `apply.env` uses another variable, such as `URL=${DB_TNS}/ords`, it gets the value from the file, not the one from the environment.
+- Passwords from the environment are never written to `apply.env`. A password that is in the file in plain text is written back base64 encoded, with a `!` in front. That is not encryption.
+- What counts is the environment in which the first dbFlow script started. Scripts it calls, such as the feature scripts of `setup.sh --install`, use the same one.
+- [`test_endpoints.sh`](rest-mode.md#installing-rest_compile) follows the same rule.
+
+### Passwords in a pipeline { #passwords-in-a-pipeline }
+
+| Connection | Store as secrets |
+|---|---|
+| SQL*Net | `DB_APP_PWD`, and `DB_ADMIN_PWD` for `setup.sh --install` |
+| REST | `REST_CLIENT_TOKEN`, and `REST_OAUTH_BASIC_B64` in OAuth mode |
+
+In `MULTI` and `FLEX`, you can also give each schema its own password: with `DBFLOW_<schema>_PWD`, dbFlow connects directly as that schema instead of through the proxy user. If all schemas of the deployment have one, `DB_APP_PWD` is not needed. For a folder with a number in front, leave the number out: `db/1_hr` uses `DBFLOW_hr_PWD`. In `SINGLE` these variables are ignored.
+
+### Writing the settings files in a pipeline { #generating-the-env-files-in-a-pipeline }
+
+Export the `wiz_*` variables and run `setup.sh` with `-w`, which switches the wizard off (see [Without the wizard](setup.md#without-wizard)):
 
 ```bash
 export wiz_project_mode=S wiz_conn_mode=SQLNET wiz_build_branch=build wiz_create_changelogs=N \
@@ -401,15 +363,20 @@ export wiz_project_mode=S wiz_conn_mode=SQLNET wiz_build_branch=build wiz_create
 .dbFlow/setup.sh -g demo -w --envonly
 ```
 
-Answers piped into the interactive wizard are not supported.
+You cannot pipe answers into the wizard. The wizard itself and `setup.sh --add_workspace` need someone at the keyboard.
 
-!!! note "Not covered"
+## APEX import targets { #apex-import-targets }
 
-    `setup.sh --add_workspace` and the project wizard (`setup.sh --generate` without `-w`) are meant for development and still expect someone at the keyboard.
+Often an application gets another workspace, schema or id on the target than in development. You set that in the `apply.env` of the instance. The files in your project stay as they are:
 
-## APEX import targets
+```bash
+# import application 1111 as 12120 into another workspace and schema
+APEX_WORKSPACE=APEX_DX
+DB_APP_USER=WKSP_APEXDX
+APP_ID_MAP="1111:12120"
+```
 
-`apply.sh` imports every APEX application of the release into a workspace, with a parsing schema and an application id. These come from the project and can be changed per instance in `apply.env` (see [Configuration](configuration.md#applyenv)):
+If you set nothing, the values come from the project:
 
 | | SQLNET, SINGLE | SQLNET, MULTI and FLEX | REST |
 |---|---|---|---|
@@ -417,16 +384,14 @@ Answers piped into the interactive wizard are not supported.
 | Parsing schema | `DB_APP_USER` | the schema of the application's folder, without a number prefix | `REST_APP_SCHEMA` |
 | Application id | `APP_ID_MAP`, else the exported id plus `APP_OFFSET` | `APP_ID_MAP`, else the exported id plus `APP_OFFSET` | `APP_ID_MAP`, else the exported id |
 
-- `APP_ID_MAP` maps each exported id to its id on this instance, `source:target[,source:target]`, such as `APP_ID_MAP="1111:12120"`. When it is set, `APP_OFFSET` is ignored, and an application missing from the map stops the deployment.
-- `APP_OFFSET` is added to every exported id, for instances that host several copies of an application. The exported application alias is kept when it is free on the instance.
-- The folder under `db/` keeps its name; only the targets change. For example, a project with the folder `db/ati` deployed into a workspace of its own on a shared instance:
+**Application ids**
 
-```bash
-APEX_WORKSPACE=APEX_DX
-DB_APP_USER=WKSP_APEXDX
-APP_ID_MAP="1111:12120"
-```
+- `APP_ID_MAP` maps each exported id to its id on this instance: `source:target[,source:target]`. If it is set, it must contain every application of the release, and `APP_OFFSET` is ignored.
+- `APP_OFFSET` is added to every exported id. Use it for several copies of an application on one instance.
+- The alias of the application is kept if it is free on the instance.
 
-Before it changes anything (before the redo log, file deletions, setting the applications unavailable, or the hooks), `apply.sh` checks over SQLNET that each workspace exists and that its parsing schema is assigned to it, and resolves each application id. The application itself need not exist yet. A wrong assignment stops the deployment with exit 2: the log and the extracted artifact are kept, `version.md` is not written. Correct `apply.env` and run the same release again, with `--noextract` to reuse the extracted artifact. The import checks the assignment once more, so an import never falls back to the application's exported id.
+**The check before the import**
 
-Only the applications of the release are checked. In REST mode rest_compile always imports into its own workspace and schema (see [What a REST deployment does](rest-mode.md#what-a-rest-deployment-does)).
+Over SQL*Net, `apply.sh` checks before it changes anything that each workspace exists and that the parsing schema is assigned to it. If not, it stops with exit code 2. Correct `apply.env` and run the same release again with `--noextract`, because the artifact is already unpacked. `version.md` gets no entry in this case. The application itself does not have to exist yet, and only the applications of the release are checked.
+
+In REST mode, applications always go into the workspace and schema that rest_compile is installed in (see [What a REST deployment does](rest-mode.md#what-a-rest-deployment-does)).
