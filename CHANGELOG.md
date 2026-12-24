@@ -64,6 +64,7 @@
 - Upd: REST requests ask for a compressed answer (`curl --compressed`, which sends `accept-encoding` and decodes the answer): `rest_curl` in `lib.sh` (`apply.sh`, `test_endpoints.sh`), the test harness's `rest_request`, so the hosted run's user-agent probe too, and the harness's OAuth token request (`rest_access_token`). Akamai in front of oracleapex.com answers a request without `accept-encoding` with 403 #144
 - Fix: `gentest.sh`'s table `DBFLOW_TEST` (`scripts/test/tbl_dbflow_test.sql`) creates `dft_id` as an ordered identity (`generated always as identity (order)`): on a RAC each instance took identity values from its own cache, so the post hook's sort by `dft_id` did not follow the call order and failed with ORA-20002 #146
 - Upd: The hosted run (`tests/manual/hosted-rest.sh`) sends the browser headers of `rest_curl` with both canary requests, the `checks.sql` requests and the APEX version query too, which Akamai reset with curl's user agent (no answer, `APEX: unknown`, failing checks); the probe's `dbFlow/<version>` variant and the Docker harness's canary stay without them #146
+- Upd: `setup.sh --generate` / `--apply` with `--wizard` no longer requires `wiz_clear_schema_on_init`: unset or empty takes `CLEAR_SCHEMA_ON_INIT` from `apply.env` or the environment, else `NO`. dbFlux 5.7.1 does not send the variable, so its "Initialize dbFlow Project" would have stopped with `Not all vars set` #148
 
 ## [3.3.1 - 2025-03-10]
 - Fix: Remove first line in apply.env when obfuscating DB_APP_PWD

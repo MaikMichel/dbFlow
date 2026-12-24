@@ -19,6 +19,8 @@ function usage() {
   printf "  -g | --generate <project-name> - generates project structure\n"
   printf "                                   project-name is required, other options are read from env\n"
   printf "     └─[ -w | --wizard ]         - do NOT start with a wizard questionare, import from env\n"
+  printf "                                   (wiz_* variables, see docs/setup.md; wiz_clear_schema_on_init defaults to\n"
+  printf "                                   CLEAR_SCHEMA_ON_INIT from apply.env or the environment, else NO)\n"
   printf "     └─[ -e | --envonly ]        - option on generate, to create only environment files\n"
   printf "\n"
   printf "  -i | --install                 - installs project dependencies to db\n"
@@ -30,6 +32,8 @@ function usage() {
   printf "\n"
   printf "  -a | --apply                   - Generate and write apply.env only\n"
   printf "     └─[ -w | --wizard ]         - do NOT start with a wizard questionare, import from env\n"
+  printf "                                   (wiz_* variables, see docs/setup.md; wiz_clear_schema_on_init defaults to\n"
+  printf "                                   CLEAR_SCHEMA_ON_INIT from apply.env or the environment, else NO)\n"
   printf "\n"
   printf "  --agents [claude,codex]        - install or refresh the dbFlow agent skills and the routing block\n"
   printf "                                   claude: .claude/skills/ and CLAUDE.md, codex: .agents/skills/ and AGENTS.md\n"
@@ -1005,7 +1009,7 @@ function require_wiz_vars() {
 # check_apply_wiz_vars <conn_mode> <project_mode>
 # Validates the modes and the wiz_* variables apply.env is written from.
 # The modes as normalize_conn_mode and normalize_project_mode print them:
-# empty means unknown.
+# empty means unknown. Sets the default of wiz_clear_schema_on_init.
 function check_apply_wiz_vars() {
   local conn_mode=$1
   local project_mode=$2
@@ -1020,7 +1024,9 @@ function check_apply_wiz_vars() {
     exit 1
   fi
 
-  require_wiz_vars wiz_depot_path wiz_stage wiz_sqlcli wiz_logpath wiz_clear_schema_on_init
+  require_wiz_vars wiz_depot_path wiz_stage wiz_sqlcli wiz_logpath
+  # dbFlux 5.7.1 does not send it, and schema clearing is opt-in
+  wiz_clear_schema_on_init=${wiz_clear_schema_on_init:-${CLEAR_SCHEMA_ON_INIT:-NO}}
 
   if [[ ${conn_mode} == "REST" ]]; then
     ensure_rest_single_mode "${project_mode}" "${conn_mode}"
