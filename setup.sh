@@ -186,14 +186,14 @@ function show_generate_summary() {
   printf "|   %-22b %b\n" "|-- .hooks" ">> Scripts/Tasks to run pre or post db schema deployments"
   if [[ ${PROJECT_MODE} != "FLEX" ]]; then
     if [[ -d db/${PROJECT}_logic ]]; then
-      printf "|   %-22b %b\n" "|-- ${PROJECT}_data" ">> DB Schema responsible for data in MultiMode (3 Tier)"
-      printf "|   %-22b %b\n" "|-- ${PROJECT}_logic" ">> DB Schema responsible for logic in MultiMode (3 Tier)"
-      printf "|   %-22b %b\n" "|-- ${PROJECT}_app" ">> DB Schema responsible for app in MultiMode (3 Tier)"
+      printf "|   %-22b %b\n" "|-- ${PROJECT}_data" ">> DB Schema responsible for data in project mode MULTI (3 tier)"
+      printf "|   %-22b %b\n" "|-- ${PROJECT}_logic" ">> DB Schema responsible for logic in project mode MULTI (3 tier)"
+      printf "|   %-22b %b\n" "|-- ${PROJECT}_app" ">> DB Schema responsible for app in project mode MULTI (3 tier)"
     else
-      printf "|   %-22b %b\n" "|-- ${PROJECT}" ">> Main DB Schema mostly used for SingleMode"
+      printf "|   %-22b %b\n" "|-- ${PROJECT}" ">> The DB schema in project mode SINGLE"
     fi
   else
-  printf "|   %-22b %b\n" "|-- ${PROJECT}_app" ">> Example DB schema when using FlexMode"
+  printf "|   %-22b %b\n" "|-- ${PROJECT}_app" ">> Example DB schema in project mode FLEX"
   fi
   printf "|-- %-22b %b\n" "reports" ">> Place all your binaries for upload in a seperate folder here"
   printf "|-- %-22b %b\n" "rest" ">> REST Modules"
@@ -836,10 +836,10 @@ function wizard() {
   if [[ ${apply_only} == "NO" ]]; then
     if [[ ${wiz_conn_mode} == "REST" ]]; then
       wiz_project_mode="S"
-      printf "Project type is fixed to ${BWHITE}SINGLE${NC} because ${BWHITE}CONN_MODE=REST${NC}\n"
+      printf "Project mode is fixed to ${BWHITE}SINGLE${NC} because ${BWHITE}CONN_MODE=REST${NC}\n"
     else
       local local_project_mode=${PROJECT_MODE-"M"}
-      read -r -p "$(printf "Which dbFLow project type do you want to create? ${BUNLINE}S${NC}ingle, ${BUNLINE}M${NC}ulti or ${BUNLINE}F${NC}lex [${BGRAY}${local_project_mode:0:1}${NC}]: ")" wiz_project_mode
+      read -r -p "$(printf "Which dbFlow project mode do you want to use? ${BUNLINE}S${NC}ingle, ${BUNLINE}M${NC}ulti or ${BUNLINE}F${NC}lex [${BGRAY}${local_project_mode:0:1}${NC}]: ")" wiz_project_mode
       wiz_project_mode=${wiz_project_mode:-"${local_project_mode:0:1}"}
     fi
 
@@ -857,7 +857,7 @@ function wizard() {
 
     if [[ $(toLowerCase "${wiz_create_changelogs:-${local_gen_chlog_yn}}") == "y" ]]; then
       if [[ $(toLowerCase "${wiz_project_mode}") == "s" ]]; then
-        # when SingleSchema then there is only one possibility
+        # when SINGLE then there is only one possibility
         wiz_chl_schema=$(default_changelog_schema "${wiz_project_mode}" "${wiz_project_name}")
       elif [[ $(toLowerCase "${wiz_project_mode}") == "f" ]]; then
         local_default_chlog_schema=${CHANGELOG_SCHEMA:-$(default_changelog_schema "${wiz_project_mode}" "${wiz_project_name}")}
@@ -1360,17 +1360,17 @@ function generate() {
     echo ""
     echo ""
     if [[ $(toLowerCase "${wiz_project_mode}") == "m" ]]; then
-      echo "# In MultiSchema Mode, we have a classic 3 Tier model"
+      echo "# In project mode MULTI, we have a classic 3 tier model"
       echo "PROJECT_MODE=MULTI"
       echo "APP_SCHEMA=${wiz_project_name}_app"
       echo "DATA_SCHEMA=${wiz_project_name}_data"
       echo "LOGIC_SCHEMA=${wiz_project_name}_logic"
     elif [[ $(toLowerCase "${wiz_project_mode}") == "s" ]]; then
-      echo "# In SingleSchema Mode, we have a only one schema"
+      echo "# In project mode SINGLE, we have only one schema"
       echo "PROJECT_MODE=SINGLE"
       echo "APP_SCHEMA=${wiz_project_name}"
     elif [[ $(toLowerCase "${wiz_project_mode}") == "f" ]]; then
-      echo "# In FlexSchema Mode, you have to create the schemas by your own"
+      echo "# In project mode FLEX, you have to create the schemas on your own"
       echo "# and don't forget to grant connect through proxy_user "
       echo "PROJECT_MODE=FLEX"
     fi

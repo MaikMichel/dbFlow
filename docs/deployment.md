@@ -1,6 +1,6 @@
 # Deployment
 
-As already described in the [concept] dbFlow knows two types of releases. One is the initial release, which imports the complete product against empty schemas or clears them first, and the other is the patch release, which determines the delta of two commit levels and applies it on top to an existing installation.
+As already described in the [concept] dbFlow knows two types of releases. One is the initial release, which installs the complete product into empty schemas, and the other is the patch release, which determines the delta of two commit levels and applies it on top to an existing installation.
 
    [concept]: concept.md#2-phase-deployment
 
@@ -36,21 +36,7 @@ The files from the directories ``\*/[ddl|dml]/patch/\*`` and ``\*/tables/tables_
 The release itself is created from the current branch. If you want to create a release from another branch, you have to switch there with Git first.
 
 
-!!! info "Order of the directories"
-
-    | Num    | Folder                 | Num | Folder              | Num | Folder         |
-    |--------|------------------------|-----|---------------------|-----|----------------|
-    |   1    | .hooks/pre             |  11 | contexts            | 21  | ddl/init       |
-    |   2    | sequences              |  12 | policies            | 22  | dml/init       |
-    |   3    | tables                 |  13 | sources/types       | 23  | dml/base       |
-    |   4    | indexes/primaries      |  14 | sources/packages    | 24  | jobs           |
-    |   5    | indexes/uniques        |  15 | sources/functions   | 25  | .hooks/post    |
-    |   6    | indexes/defaults       |  16 | sources/procedures  |     |                |
-    |   7    | constraints/primaries  |  17 | views               |     |                |
-    |   8    | constraints/foreigns   |  18 | mviews              |     |                |
-    |   9    | constraints/checks     |  19 | sources/triggers    |     |                |
-    |  10    | constraints/uniques    |  20 | tests/packages      |     |                |
-
+The folders are applied in a fixed order, see [Installation sequence](concept.md#init).
 
 > If you use the flag -a/--apply then the release will be directly applied to the current environment.
 
@@ -77,25 +63,10 @@ In a **patch** release all changed files are determined. These files then become
 
 > Start should always be at least one commit prior to the end commit.
 
-The files from the directories ``\*/[ddl|dml]/init/\*`` are ignored. Additionally there is the import switch, which says, that if the table to be changed exists in the ``table`` folder **AND** in the ``table_ddl`` folder, **ONLY** the files with the same name from the ``table_ddl`` folder are imported.
+The files from the directories ``\*/[ddl|dml]/init/\*`` are ignored. Additionally there is the import switch, which says, that if the table to be changed exists in the ``tables`` folder **AND** in the ``tables/tables_ddl`` folder, **ONLY** the files with the same name from the ``tables_ddl`` folder are imported.
 
 
-!!! info "Order of the directories"
-
-    | Num  | Folder                    | Num  | Folder                    | Num  | Folder                    |
-    |------|---------------------------|------|---------------------------|------|---------------------------|
-    |  01  |  .hooks/pre               |  12  |  constraints/primaries    |  23  |  mviews                   |
-    |  02  |  ddl/patch/pre_${branch}  |  13  |  constraints/foreigns     |  24  |  sources/triggers         |
-    |  03  |  dml/patch/pre_${branch}  |  14  |  constraints/checks       |  25  |  tests/packages           |
-    |  04  |  ddl/patch/pre            |  15  |  constraints/uniques      |  26  |  ddl/patch/post_${branch} |
-    |  05  |  dml/patch/pre            |  16  |  contexts                 |  27  |  dml/patch/post_${branch} |
-    |  06  |  sequences                |  17  |  policies                 |  28  |  ddl/patch/post           |
-    |  07  |  tables                   |  18  |  sources/types            |  29  |  dml/base                 |
-    |  08  |  tables/tables_ddl        |  19  |  sources/packages         |  30  |  dml/patch/post           |
-    |  09  |  indexes/primaries        |  20  |  sources/functions        |  31  |  jobs                     |
-    |  00  |  indexes/uniques          |  21  |  sources/procedures       |  32  |  .hooks/post              |
-    |  11  |  indexes/defaults         |  22  |  views                    |      |                           |
-
+The folders are applied in a fixed order, see [Installation sequence](concept.md#patch).
 
 ```shell
 $ .dbFlow/build.sh --patch --version 1.1.0
@@ -138,6 +109,10 @@ With the flag ``-k / --keepfolder`` the working directory, which is created in t
 
 In order to always transsper/copy all files, you can specify the ``-t / --transferall`` flag. In this case not only the changed files but all files will be included in the patch. During the deployment only the changed files will be applied within the DB directory.
 
+- ***cached***
+
+With the flag ``-c / --cached`` the patch consists of the staged files (`git add`) instead of the difference between two commits. Use it on your development environment, to try changes before you commit them. It cannot be combined with ``--start`` and ``--end``.
+
 - ***forceddl***
 
 The -f / --forceddl flag can be used to force the execution of table_ddl files wheater the specific table file is new in the target branch or not.
@@ -165,7 +140,7 @@ Two arrays in `build.env` (see [Configuration](configuration.md#buildenv)) leave
 
 | Variable | Used by | Effect |
 |----------|---------|--------|
-| `EXCLUDE_SCAN_DB_PATHES` | `build.sh` | The folder is not scanned: its files do not become part of the artifact. An entry must name a folder of the order lists above exactly |
+| `EXCLUDE_SCAN_DB_PATHES` | `build.sh` | The folder is not scanned: its files do not become part of the artifact. An entry must name a folder of the [order lists](concept.md#init) exactly |
 | `EXCLUDE_EXEC_DB_PATHES` | `apply.sh` | The files are in the artifact, but their lines in the install file are commented out, so they are not run. An entry matches the folder and everything below it |
 
 ```bash
@@ -200,7 +175,7 @@ With `CONN_MODE=REST`, `apply.sh` sends every file to rest_compile instead of ru
 
 !!! danger "Warning"
 
-    Importing an init release leads to data loss!
+    With `CLEAR_SCHEMA_ON_INIT=YES`, an init release drops every object in the target schemas, tables and their data included. See [Schema clearing](#schema-clearing).
 
 
 
@@ -297,6 +272,7 @@ Options:
   -g | --gate             - Optional Gate branch to free source branch. If this is set, then the source branch will be merged into that
   -v | --version <label>  - Required label of version this artifact represents (optional when buildflag is submitted)
                           - Set <label> to major, minor or patch and the next semantic version is calculated automatically
+                          - Set <label> to current to keep the latest semantic version
 
   -b | --build            - Optional buildflag to create 3 artifact for using as nighlybuilds
   -a | --apply <folder>   - Optional path to apply the build(s) when buildflag is set
@@ -331,7 +307,7 @@ Use the option `-t/--target <branch>` to specifiy to which branch the changes wi
 ### Version identifier
 
 This option is required, when not running as nightly build tests (`-b/--build` ). You have to use semantinc naming conventions, which can be found here: [https://semver.org/](https://semver.org/).
-Since version 3 are allowed to place as argument on of the following constants: major|minor|patch . In this case dbFlow will calculate the next version number based on the last version tag. When this is not possible maybe due to a not present semver tag, dbFlow will cancel with an error.
+Since version 3 you can also give `major`, `minor` or `patch`: dbFlow then calculates the next version number from the last version tag. `current` keeps the version of the last tag. When there is no semver tag yet, dbFlow stops with an error.
 
 If the version tag already exists on another commit, dbFlow asks whether to recreate the tag on the target branch. In [CI mode](#ci-mode) the tag is moved without asking.
 

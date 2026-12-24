@@ -141,26 +141,28 @@ You will be asked the following questions when creating the project:
 
 | Question | Notes |
 |----------|-------|
-| Which **dbFlow** project type do you want to create? **==S==**ingle, **==M==**ulti or **==F==**lex [M] | This is the first question. Here you define the project mode. Default is **==M==**ulti . ( see: [project-types]) |
-| When running release tests, what is your prefered branch name [build] | Later you have the possibility to run so called release tests (NightlyBuilds) . Here you determine the branch name for the tests. The default here is **build**. |
-| Would you like to process changelogs during deployment [Y] | **dbFlow** offers the possibility to generate changlogs based on the commit messages. Here you activate this function. ( see: [changelog]) |
-| What is the schema the changelog is processed with [schema_name] | If you want changelogs to be displayed within your application, you can specify the target schema here, with which the corresponding TemplateCode should be executed. ( see: [changelog]) |
-| Enter database connections [localhost:1521/freepdb1] | Place your connection string like: host:port/service |
-| Enter username of admin user (admin, sys, ...) [sys] | This user is responsible for all scripts inside `db/_setup` folder |
-| Enter password for sys [leave blank and you will be asked for] | Nothing more to clarify. Password is written to apply.env which is mentioned in .gitignore. Passwords are saved base64 encoded, which is not encryption. When `apply.env` already has a stored password for this user, a blank answer keeps it. |
-| Enter password for deployment_user (proxyuser: ?_depl) [leave blank and you will be asked for] | Nothing more to clarify. Password is written to apply.env which is mentioned in .gitignore. Passwords are saved base64 encoded, which is not encryption. When `apply.env` already has a stored password for this user, a blank answer keeps it. |
-| Enter path to depot [_depot] | This is a relative path which points to the depot (artifactory) and is also mentioned in .gitignore (see: [depot])|
-| Enter stage of this configuration mapped to branch (develop, test, master) [develop] | When importing the deployment, this setting assigns the database connection to the source branch |
-| Do you wish to generate and install default tooling? (Logger, utPLSQL, teplsql, tapi) [Y] | Here you activate the initial installation of the different components/dependencies. These are placed in the `db/_setup/features` folder. There you can also place other features by yourself. If you don't need certain components, you can delete the corresponding file from the features folder (before running the actual installation)..
-| Install with sql(cl) or sqlplus? [sqlplus] | Here you define which CLI **dbFlow** should use to execute the SQL scripts. |
-| Enter path to place logfiles and artifacts into after installation? | After a successful and also after an unsuccessful installation, all log files are stored in the folder specified here. |
-| Enter path to place logfiles into after installation? | You can define a path where the log files will be stored as well. This is useful when you have instance repos and want to have a history of your deployments near by the instance itself. |
-| Enter application IDs (comma separated) you wish to use initialy (100,101,...) | Here you can already enter the application IDs that **dbFlow** should initially take care of |
-| Enter restful Moduls (comma separated) you wish to use initialy (api,test,...) | Here you can already specify the REST modules that **dbFlow** should initially take care of |
+| Which connection mode should be used? **==SQLNET==** or **==REST==** [SQLNET] | How dbFlow reaches the database. With `REST` the project mode is always `SINGLE`, and the questions about the database connection are replaced by the ones about [REST mode](rest-mode.md#configuring-applyenv) |
+| Which dbFlow project mode do you want to use? **==S==**ingle, **==M==**ulti or **==F==**lex [M] | See [project-modes] |
+| When running release tests, what is your prefered branch name [build] | The branch `release.sh --build` builds release tests (nightly builds) on |
+| Would you like to process changelogs during deployment [N] | Builds changelogs from the commit messages (see [changelog]) |
+| What is the schema the changelog is processed with [schema_name] | Only in `MULTI` and `FLEX`, and only with changelogs: the schema that runs the changelog template (see [changelog]) |
+| Enter database connections [localhost:1521/freepdb1] | The connection string `host:port/service` |
+| Enter username of admin user (admin, sys, ...) [sys] | This user runs the scripts in `db/_setup` |
+| Enter password for sys [leave blank and you will be asked for] | Written to `apply.env`, base64 encoded, which is not encryption. When `apply.env` already has a password for this user, a blank answer keeps it |
+| Enter password for deployment_user (proxyuser: ?_depl) [leave blank and you will be asked for] | The same for the deployment user. In `SINGLE` the question names the schema user instead |
+| Enter app id mapping source:target [,source:target] | Target ids of the APEX applications on this instance. Leave it blank to keep the exported ids (see [APEX import targets](deployment.md#apex-import-targets)) |
+| Enter path to depot [_depot] | A relative path to the depot. A depot inside the project is added to `.gitignore` (see [depot]) |
+| Enter stage of this configuration mapped to branch (develop, test, master) [develop] | The branch whose releases this instance gets |
+| Install with sql(cl) or sqlplus? [sqlplus] | The SQL client that runs the scripts |
+| Enter path to place logfiles and artifacts into after installation? [_logs] | Logs and installed files of every deployment are kept here, also of a failed one |
+| Clear target schema on init deployment? [NO] | `YES` drops every object in the schemas at the start of an init deployment (see [Schema clearing](deployment.md#schema-clearing)) |
+| Do you wish to generate and install default tooling? (Logger, utPLSQL, teplsql, tapi) [Y] | Copies the install scripts of these tools to `db/_setup/features`. Delete the ones you do not need before you run the installation, or add your own |
+| Enter application IDs (comma separated) you wish to use initialy (100,101,...) | Creates the folders for these APEX applications. Not asked in `FLEX` |
+| Enter restful Moduls (comma separated) you wish to use initialy (api,test,...) | Creates the folders for these REST modules. Not asked in `FLEX` |
 
 
   [changelog]: features.md#generating-changelogs
-  [project-types]: concept.md#project-types
+  [project-modes]: concept.md#project-types
   [depot]: concept.md#depot
 
 After answering all the questions, your project structure is created with some SQL and bash files inside. You can now modifiy these files and / or put some files of your own into the corresponding folders.
@@ -184,7 +186,7 @@ The `wiz_*` variables are the public interface for generating a project non-inte
 
 | Variable | Meaning | Default | Used by |
 |----------|---------|---------|---------|
-| `wiz_project_mode` | Project type: `S`, `M`, `F` or `SINGLE`, `MULTI`, `FLEX` (any case) (see: [project-types]). Must not be empty | **required** | all |
+| `wiz_project_mode` | Project mode: `S`, `M`, `F` or `SINGLE`, `MULTI`, `FLEX` (any case) (see: [project-modes]). Must not be empty | **required** | all |
 | `wiz_conn_mode` | Connection mode `SQLNET` or `REST`, `CONN_MODE` in `apply.env`. `REST` only works with `SINGLE` | `SQLNET` | all |
 | `wiz_build_branch` | Branch for release tests, `BUILD_BRANCH` in `build.env` | **required** | all |
 | `wiz_create_changelogs` | `Y` writes the changelog settings to `build.env` and copies the template to `reports/changelog` (see: [changelog]) | **required** | all |

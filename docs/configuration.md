@@ -12,7 +12,7 @@ Both files hold only assignments ([Env files hold only assignments](setup.md#env
 | Variable | Meaning | Default |
 |----------|---------|---------|
 | `PROJECT` | Name of the project, given with `setup.sh --generate <name>` | the name given |
-| `PROJECT_MODE` | Project mode: `SINGLE`, `MULTI` or `FLEX` (see [Project types](concept.md#project-types)) | `MULTI` in the wizard |
+| `PROJECT_MODE` | Project mode: `SINGLE`, `MULTI` or `FLEX` (see [Project modes](concept.md#project-types)) | `MULTI` in the wizard |
 | `APP_SCHEMA` | The application schema. In SINGLE the only schema, the label of the folder under `db/` | SINGLE: `<project>`, MULTI: `<project>_app` |
 | `DATA_SCHEMA` | MULTI only: the data schema | `<project>_data` |
 | `LOGIC_SCHEMA` | MULTI only: the logic schema | `<project>_logic` |
