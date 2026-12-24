@@ -380,7 +380,7 @@ In a CI/CD pipeline nobody answers questions and secrets come from the pipeline,
 
 ### CI mode
 
-A run is in **CI mode** when no one is at the keyboard: the environment variable `DBFLOW_JENKINS` is set (any value), or stdin is not a terminal (a CI/CD job, a coding agent, `</dev/null`, a pipe). In CI mode no dbFlow script waits for input. Each question either takes its default or stops the run with an error message and a non-zero exit code:
+A run is in **CI mode** when no one is at the keyboard: the environment variable `DBFLOW_JENKINS` is set (any value), or stdin is not a terminal (a CI/CD job, a coding agent, `< /dev/null`, a pipe). In CI mode no dbFlow script waits for input. Each question either takes its default or stops the run with an error message and a non-zero exit code:
 
 | Situation | Interactive (terminal, no `DBFLOW_JENKINS`) | CI mode |
 |---|---|---|
