@@ -92,7 +92,7 @@ For example like this:
 
 ## Generating Release Notes
 
-Unlike changelogs, release notes are not generated from commit messages. Instead, they can be created as Markdown files. The release notes are stored as report templates in the `reports/release_notes` folder. In `init` mode, **dbFlow** concatenates all files beginning with the prefix `release_log_` into a single file. In `patch` mode, only the modified files are merged. The files are sorted alphabetically.
+Unlike changelogs, release notes are not generated from commit messages. Instead, they can be created as Markdown files. The release notes are stored as report templates in the `reports/release_notes` folder. In `init` mode, **dbFlow** concatenates all files beginning with the prefix `release_note_` into a single file. In `patch` mode, only the modified files are merged. The files are sorted alphabetically.
 
 ### Configuration
 

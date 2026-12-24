@@ -24,12 +24,14 @@ For each target branch a separate database or database container is expected. Th
 
 ## 2 Phase deployment
 
-**dbFlow** can generate two types of artifacts, which can be applied to the databases. On the one hand this is a so-called **==INIT==**ial deployment, which clears the target schemas first, or expects empty schemas, and on the other hand a **==PATCH==** deployment, which requires the corresponding previous version of a deployment on the database.
+**dbFlow** can generate two types of artifacts, which can be applied to the databases. On the one hand this is a so-called **==INIT==**ial deployment, which builds the schemas from scratch and expects them to be empty, and on the other hand a **==PATCH==** deployment, which requires the corresponding previous version of a deployment on the database.
 
 
 !!! info
 
     Usually, the **==init==**ial deployment is only installed **ONCE** on a production system. After that, only **==patch==** versions are applied.
+
+    An init deployment does not drop anything by itself. It clears the schemas first only when `CLEAR_SCHEMA_ON_INIT=YES` is set for the instance (see [Schema clearing](deployment.md#schema-clearing)).
 
 The advantage of this two-phase approach is that a version of an application can always be built directly and thus forms the basis of a subsequent patch. For example, one can build the **==init==**ial version of a predecessor and install the current state as a **==patch==** on top of it. This procedure forms the basis of flawless releases.
 
@@ -43,7 +45,7 @@ With this approach it is easy to map the concept of NighlyBuilds with Jenkins or
     - In **==INIT==** mode, all files from all directories except those named with *patch* are applied.
     - In **==PATCH==** mode only the changed files are applied.
 
-    > Files inside ***.hook*** - folders will be always executed
+    > Files directly inside the ***.hooks/pre*** and ***.hooks/post*** folders are executed in both modes (see [Hooks](#hooks))
 
 ## SmartFS
 
@@ -61,15 +63,20 @@ To support this concept, a **dbFlow** project must have a certain directory stru
 | [**plugin**]    | opt. (managed by **dbFlux**) => In this folder the files are stored, which you upload later <br/>with the upload command to the static files of the respective plugin.
 
 
-### Project Types
+### Project modes { #project-types }
 
-This structure is independent from the project-type. **dbFlow** knows 3 types of projects: SingleSchema, MultiSchema and FlexSchema
+This structure is the same in every project mode. **dbFlow** knows three project modes: `SINGLE`, `MULTI` and `FLEX`. The mode is stored as `PROJECT_MODE` in `build.env`.
 
 
 ![](images/doc_project_modes.png)
 
-*`SingleSchema`* and *`MultiSchema`* are very similar. APEX applications and REST modules are imported or exported with the application user. The name of the workspace is stored in both modes in the project configuration. In *`MultiSchema`* mode two additional schemas (LOGIC and DATA) are used. Here a three layer model is built up, which holds the data in the DATA schema, the business logic in the LOGIC schema and everything that is application specific in the APP schema. In *`SingleSchema`* mode, a direct database connection is established with the respective schema. In *`MultiSchema`* mode, as well as in *`FlexSchema`* mode, a ProxyUser is used for the database connection, which then connects to the target schema.
-If the project is configured in *`FlexMode`*, you can freely configure the corresponding schemas and workspaces via the directory structure. When using *`FlexMode`*, APEX applications are stored within workspace folders, which are again located within schema folders. The same applies to the static subdirectories, of course. REST modules are also stored in their own schema folder in *`FlexMode`*. Importing or exporting is done via the proxy user, which connects to the respective schema, which is configured by directory name.
+| Project mode | Schemas | Folders under `db/` | Connection |
+|---|---|---|---|
+| `SINGLE` | one schema | one folder. Its name is only a label | directly as `DB_APP_USER`, the schema itself |
+| `MULTI` | three schemas in a three layer model: data, business logic, application | `<project>_data`, `<project>_logic`, `<project>_app` | `DB_APP_USER` is a proxy user that connects through to each schema |
+| `FLEX` | any number of schemas, which you choose yourself | one folder per schema, named like the schema | the same proxy connection as `MULTI` |
+
+APEX applications and REST modules belong to the application schema in `SINGLE` and `MULTI`, and the workspace is stored in `build.env`. In `FLEX`, the folders name both: applications are stored in a workspace folder inside a schema folder, and so are static files. REST modules are stored in a schema folder.
 
 
 ### Schema Folders
@@ -172,78 +179,90 @@ When a table needs more than one change script, number them: `employees.1.sql`, 
     - Alphabetically means byte order (`LC_COLLATE=C`), the same on every machine: digits before uppercase letters, uppercase letters before `_`, `_` before lowercase letters. Schema folders and REST folders are sorted ignoring case (`sort -f`, letters compared as uppercase), so there `_` comes after all letters (*New in Version 4*).
 
 
-#### init
-> The following schema directories are applied in exactly this order during an **==init==** deployment:
+This is the order inside each schema folder. A folder that does not exist is skipped.
 
-- .hooks/pre
-- sequences
-- tables
-- indexes/primaries
-- indexes/uniques
-- indexes/defaults
-- constraints/primaries
-- constraints/uniques
-- constraints/foreigns
-- constraints/checks
-- contexts
-- policies
-- sources/types
-- sources/packages
-- sources/functions
-- sources/procedures
-- views
-- mviews
-- sources/triggers
-- tests/packages
-- synonyms/private
-- synonyms/public
-- ddl
-- ddl/init
-- dml
-- dml/init
-- dml/base
-- jobs
-- .hooks/post
+#### init
+> An **==init==** deployment applies the folders of a schema in this order:
+
+1. `.hooks/pre`
+2. `.hooks/pre/init`
+3. `ddl/init/pre`
+4. `sequences`
+5. `tables`
+6. `indexes/primaries`
+7. `indexes/uniques`
+8. `indexes/defaults`
+9. `constraints/primaries`
+10. `constraints/uniques`
+11. `constraints/foreigns`
+12. `constraints/checks`
+13. `contexts`
+14. `policies`
+15. `sources/types`
+16. `sources/packages`
+17. `sources/functions`
+18. `sources/procedures`
+19. `views`
+20. `mviews`
+21. `sources/triggers`
+22. `tests/packages`
+23. `synonyms/private`
+24. `synonyms/public`
+25. `ddl`
+26. `ddl/base`
+27. `ddl/init`
+28. `dml`
+29. `dml/base`
+30. `dml/init`
+31. `jobs`
+32. `.hooks/post`
+
+The files in `ddl/patch`, `dml/patch` and `tables/tables_ddl` are not part of an init deployment.
 
 #### patch
-> The following schema directories are applied in exactly this order during a **==patch==** deployment:
+> A **==patch==** deployment applies the changed files of these folders in this order:
 
-- .hooks/pre
-- ddl/patch/pre_${*branch-name*}
-- dml/patch/pre_${*branch-name*}
-- ddl/patch/pre
-- dml/patch/pre
-- sequences
-- tables
-- tables/tables_ddl
-- indexes/primaries
-- indexes/uniques
-- indexes/defaults
-- constraints/primaries
-- constraints/uniques
-- constraints/foreigns
-- constraints/checks
-- contexts
-- policies
-- sources/types
-- sources/packages
-- sources/functions
-- sources/procedures
-- views
-- mviews
-- sources/triggers
-- tests/packages
-- synonyms/private
-- synonyms/public
-- ddl
-- ddl/patch/post_${*branch-name*}
-- dml/patch/post_${*branch-name*}
-- ddl/patch/post
-- dml
-- dml/base
-- dml/patch/post
-- jobs
-- .hooks/post
+1. `.hooks/pre`
+2. `.hooks/pre/patch`
+3. `ddl/patch/pre_${branch}`
+4. `dml/patch/pre_${branch}`
+5. `ddl/patch/pre`
+6. `dml/patch/pre`
+7. `sequences`
+8. `tables`
+9. `tables/tables_ddl/${branch}`
+10. `tables/tables_ddl`
+11. `indexes/primaries`
+12. `indexes/uniques`
+13. `indexes/defaults`
+14. `constraints/primaries`
+15. `constraints/uniques`
+16. `constraints/foreigns`
+17. `constraints/checks`
+18. `contexts`
+19. `policies`
+20. `sources/types`
+21. `sources/packages`
+22. `sources/functions`
+23. `sources/procedures`
+24. `views`
+25. `mviews`
+26. `sources/triggers`
+27. `tests/packages`
+28. `synonyms/private`
+29. `synonyms/public`
+30. `ddl`
+31. `ddl/base`
+32. `ddl/patch/post`
+33. `dml`
+34. `dml/base`
+35. `dml/patch/post`
+36. `jobs`
+37. `.hooks/post`
+
+`${branch}` is the branch the patch is built on. Because each branch belongs to a stage, files in these folders run on that stage only.
+
+The files in `ddl/init` and `dml/init` are not part of a patch.
 
 ### Hooks
 
@@ -278,11 +297,9 @@ On each level of the main directories there are so called `.hooks` folders. You 
 │  └─ schema_b
 │     ├─ .hooks
 │     │  ├─ pre
-│     │  │  └─ init
+│     │  │  ├─ init
 │     │  │  └─ patch
-│     │  ├─ post
-│     │  │  └─ init
-│     │  │  └─ patch
+│     │  └─ post
 │     └─ ...
 ├─ rest
 ├─ static
@@ -290,7 +307,9 @@ On each level of the main directories there are so called `.hooks` folders. You 
 ```
 
 
-To execute a hook on a specific object type, you can add this structure to the corresponding directory within the schema hook. In this case you won't have the ability to diffentiate between the to modes.
+The subfolders `init` and `patch` hold hooks for one mode only. In a schema folder they exist below `pre`, not below `post`.
+
+To execute a hook on a specific object type, you can add this structure to the corresponding directory within the schema hook. In this case you cannot differentiate between the two modes.
 
 ```
 ├─ db
@@ -389,7 +408,7 @@ Applications are stored in the apex directory. The applications will be expected
 │  └─ f2000
 ```
 
-In SingleSchema and MultiSchema mode, the workspace is stored in the project configuration. The target schema is always the APP schema. If you use FlexSchema mode, however, this information is stored in the directory tree itself.
+In `SINGLE` and `MULTI`, the workspace is stored in `build.env`, and the target schema is always the application schema. In `FLEX`, the directory tree itself holds this information.
 
 ```
 ├─ apex
@@ -412,7 +431,7 @@ If you use REST modules in your project, they are placed in the rest folder. Her
 │  │  ├─ roles
 │  │  ├─ privileges
 │  │  └─ mapping
-│  └─ module
+│  └─ modules
 │     ├─ module_name_a
 │     │  └─ module_name_a.module.sql
 │     └─ module_name_b

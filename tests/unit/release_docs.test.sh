@@ -97,6 +97,21 @@ assert_true "deployment.md: no 'APEX targets over SQLNET' any more" file_lacks "
 # --- setup.md / start.md -------------------------------------------------
 assert_true "start.md links to the Requirements in setup.md" file_has "${DOCS}/start.md" '\(setup\.md#requirements\)'
 
+# --- concept.md: the folder order is the one of define_folders --------------
+CONC="${DOCS}/concept.md"
+# doc_order <mode> : the numbered folders below "#### <mode>" in concept.md
+doc_order() { awk -v h="#### $1" '$0==h{f=1; next} /^##/{f=0} f' "${CONC}" | sed -n 's/^[0-9][0-9]*\. `\(.*\)`$/\1/p'; }
+# code_order <mode> : what define_folders scans, for the branch ${branch}
+define_folders_src="$(sed -n '/^function define_folders() {/,/^}/p' "${DBFLOW_DIR}/lib.sh")"
+code_order() { ( eval "${define_folders_src}"; define_folders "$1" '${branch}'; printf '%s\n' "${SCAN_PATHES[@]}" ); }
+for mode in init patch; do
+  assert_true "concept.md: ${mode} lists the folders" test -n "$(doc_order "${mode}")"
+  if [[ "$(doc_order "${mode}")" == "$(code_order "${mode}")" ]]; then pass "concept.md: the ${mode} order is the one of lib.sh"
+  else fail "concept.md: the ${mode} order is the one of lib.sh" "$(diff <(doc_order "${mode}") <(code_order "${mode}"))"; fi
+done
+hits="$(user_docs_matching 'project[- ]types?([^)]|$)|(Single|Multi|Flex)(Schema|Mode)' | grep -v '#project-types' || true)"
+if [[ -z "${hits}" ]]; then pass "user docs: say project mode"; else fail "user docs: say project mode" "${hits}"; fi
+
 # --- migrating.md --------------------------------------------------------
 MIGR="${DOCS}/migrating.md"
 assert_true "migrating.md: Upgrading to 4.0.0 comes first" in_order "${MIGR}" '^## Upgrading to 4\.0\.0' '^## Basic adjustments'

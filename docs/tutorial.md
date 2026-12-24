@@ -66,7 +66,7 @@ sources[master]$: git checkout -b develop
 
 ## 02. Setup dbFlow
 
-Now that we have set up the directory and Git, we can configure **dbFlow**. For our application and for demonstration purposes, a SingleSchema is entirely sufficient. Additionally, we place the depot one level up and disable the installation of the default features. I leave all other settings at their default values.
+Now that we have set up the directory and Git, we can configure **dbFlow**. For our application and for demonstration purposes, the project mode `SINGLE` is entirely sufficient. Additionally, we place the depot one level up and disable the installation of the default features. I leave all other settings at their default values. An empty input accepts the default in brackets.
 
 ```bash
 sources[develop]$: .dbFlow/setup.sh --generate todo
@@ -74,24 +74,25 @@ sources[develop]$: .dbFlow/setup.sh --generate todo
 
 !!! note "Input to project wizard"
 
-    | Question                                                                                | Input        |
-    |------------------------------------------------------------------------------------------|--------------|
-    | Generate Project                                                                         | todo         |
-    | Which dbFLow project type do you want to create? Single, Multi or Flex [M]               | S            |
-    | When running release tests, what is your prefered branch name [build]                    |              |
-    | Would you like to process changelogs during deployment [N]                               |              |
+    | Question                                                                                   | Input        |
+    |--------------------------------------------------------------------------------------------|--------------|
+    | Which connection mode should be used? SQLNET or REST [SQLNET]                              |              |
+    | Which dbFlow project mode do you want to use? Single, Multi or Flex [M]                    | S            |
+    | When running release tests, what is your prefered branch name [build]                      |              |
+    | Would you like to process changelogs during deployment [N]                                 |              |
     | Enter database connections [localhost:1521/freepdb1]                                       |              |
-    | Enter username of admin user (admin, sys, ...) [sys]                                     |              |
-    | Enter password for sys [leave blank and you will be asked for]                           | ************ |
-    | Enter password for user todo [leave blank and you will be asked for]                     | ************ |
-    | Enter path to depot [_depot]                                                             | ../_depot    |
-    | Enter stage of this configuration mapped to branch (develop, test, master) [develop]     |              |
-    | Do you wish to generate and install default tooling? (Logger, utPLSQL, teplsql, tapi) [Y]| N            |
-    | Install with sql(cl) or sqlplus? [sqlplus]                                               |              |
-    | Enter path to place logfiles and artifacts into after installation? [_log_path]          |              |
-    | Enter application IDs (comma separated) you wish to use initialy (100,101,...)           |              |
-    | Enter restful Moduls (comma separated) you wish to use initialy (api,test,...)           |              |
-
+    | Enter username of admin user (admin, sys, ...) [sys]                                       |              |
+    | Enter password for sys [leave blank and you will be asked for]                             | ************ |
+    | Enter password for user todo [leave blank and you will be asked for]                       | ************ |
+    | Enter app id mapping source:target [,source:target] [leave blank to write example comment] |              |
+    | Enter path to depot [_depot]                                                               | ../_depot    |
+    | Enter stage of this configuration mapped to branch (develop, test, master) [develop]       |              |
+    | Install with sql(cl) or sqlplus? [sqlplus]                                                 |              |
+    | Enter path to place logfiles and artifacts into after installation? [_logs]                |              |
+    | Clear target schema on init deployment? [NO]                                               |              |
+    | Do you wish to generate and install default tooling? (Logger, utPLSQL, teplsql, tapi) [Y]  | N            |
+    | Enter application IDs (comma separated) you wish to use initialy (100,101,...)             |              |
+    | Enter restful Moduls (comma separated) you wish to use initialy (api,test,...)             |              |
 
 
 !!! note "Output of dbFlow, when generating the project"
@@ -100,15 +101,19 @@ sources[develop]$: .dbFlow/setup.sh --generate todo
     Generating project with following options
       Project:                          todo
       Mode:                             S
+      Connection Mode:                  SQLNET
       Build Branch:                     build
-      Create Changelogs:                 N
-      Schema Changelog proccessed:
+      Create Changelogs:                N
+      Schema Changelog proccessed:      todo
       Connection:                       localhost:1521/freepdb1
       Admin User:                       sys
       Deployment User:                  todo
+      App ID Map:                       # 1111:12120,2222:22220
       Location depot:                   ../_depot
+      Location logs:                    _logs
       Branch is mapped to Stage:        develop
       SQl commandline:                  sqlplus
+      Clear schema on init:              NO
       Install default tools:            N
       Configure with default apps:
       Configure with default modules:
@@ -125,7 +130,7 @@ sources[develop]$: .dbFlow/setup.sh --generate todo
     as you specified them during the configuration.
 
     todo - directory structure
-    |-- _depot                 >> Path to store your build artifacts
+    |-- ../_depot              >> Path to store your build artifacts
     |-- _logs                  >> Path to store installation logs and artifacts to
     |-- .dbFlow                >> dbFlow itself
     |-- .hooks                 >> Scripts/Tasks to run pre or post deployment
@@ -133,7 +138,7 @@ sources[develop]$: .dbFlow/setup.sh --generate todo
     |-- db                     >> All DB Schemas used
     |   |-- _setup             >> Scripts to create schemas, features, workspaces, ...
     |   |-- .hooks             >> Scripts/Tasks to run pre or post db schema deployments
-    |   |-- todo               >> Main DB Schema mostly used for SingleMode
+    |   |-- todo               >> The DB schema in project mode SINGLE
     |-- reports                >> Place all your binaries for upload in a seperate folder here
     |-- rest                   >> REST Modules
     |   |-- access             >> Place all your privileges, roles and clients here (plsql)
@@ -163,7 +168,7 @@ sources[develop]$: .dbFlow/setup.sh --install
 
 !!! danger "Important"
 
-    Remember, **dbFlow** will delete the target schema on its own and create it again. If the target schema already exists, **dbFlow** will abort the installation. <br/>Only the `--force` option can be used to force this behavior.
+    If the target schema or the workspace already exists, **dbFlow** stops before it changes anything. With the `--force` option it drops both and creates them again, including all data in the schema.
 
 When everything is done, the actual work can begin. In our case, of course, we honor this with a corresponding commit.
 
@@ -208,7 +213,7 @@ sources[develop]$: .dbFlow/build.sh --init --version 1.0.0 --apply
 
 !!! warning "Attention"
 
-    **dbFlow** will prompt you to confirm before installing an initial release or artifact. This is because all used schemas will be cleared, meaning all objects will be removed.
+    **dbFlow** asks you to confirm before it installs an initial release. Our schema is still empty, so nothing can get lost. **dbFlow** clears a schema first only when `CLEAR_SCHEMA_ON_INIT=YES` is set in `apply.env` (see [Schema clearing](deployment.md#schema-clearing)).
 
 
 Then you can familiarize yourself with the application and the files it contains. In the schema you will find the *tasks* table and corresponding constraints, indexes and triggers. Additionally you will find the package *apx_tasks_util*, which contains the business logic of our application.
@@ -320,7 +325,7 @@ Now that we have everything set up, we can simply deploy the previously deployed
 instances/prod[master]$: .dbFlow/apply.sh --init --version 1.0.0
 ```
 
-> Since we want to do an `init` here, **dbFlow** will ask you if you really want to do this, cause an `init` will **ALWAYS** make all target schemas empty (delete all objects). In a CI/CD environment (no terminal, or the environment variable `DBFLOW_JENKINS="YES"` set) dbFlow runs in [CI mode](deployment.md#ci-mode) and does not ask.
+> Since we want to do an `init` here, **dbFlow** asks you to confirm. An `init` expects empty schemas. It drops the objects in them only when `CLEAR_SCHEMA_ON_INIT=YES` is set (see [Schema clearing](deployment.md#schema-clearing)). In a CI/CD environment (no terminal, or the environment variable `DBFLOW_JENKINS="YES"` set) dbFlow runs in [CI mode](deployment.md#ci-mode) and does not ask.
 
 Now you should be able to visit our ToDo Application on your target instance.
 
