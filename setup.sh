@@ -305,6 +305,14 @@ function default_changelog_schema() {
   fi
 }
 
+# normalize_sqlcli <value>
+# The command that runs the SQL scripts. The executable of SQLcl is "sql", but
+# people (and the dbFlux 5.7.1 wizard) call it sqlcl. Any other value, such as
+# a path, is printed as it is.
+function normalize_sqlcli() {
+  if [[ $(toLowerCase "$1") == "sqlcl" ]]; then echo "sql"; else echo "$1"; fi
+}
+
 function normalize_yes_no() {
   local raw_value=${1:-"NO"}
 
@@ -1009,7 +1017,8 @@ function require_wiz_vars() {
 # check_apply_wiz_vars <conn_mode> <project_mode>
 # Validates the modes and the wiz_* variables apply.env is written from.
 # The modes as normalize_conn_mode and normalize_project_mode print them:
-# empty means unknown. Sets the default of wiz_clear_schema_on_init.
+# empty means unknown. Sets the default of wiz_clear_schema_on_init and
+# turns wiz_sqlcli=sqlcl into sql.
 function check_apply_wiz_vars() {
   local conn_mode=$1
   local project_mode=$2
@@ -1025,6 +1034,7 @@ function check_apply_wiz_vars() {
   fi
 
   require_wiz_vars wiz_depot_path wiz_stage wiz_sqlcli wiz_logpath
+  wiz_sqlcli=$(normalize_sqlcli "${wiz_sqlcli}")
   # dbFlux 5.7.1 does not send it, and schema clearing is opt-in
   wiz_clear_schema_on_init=${wiz_clear_schema_on_init:-${CLEAR_SCHEMA_ON_INIT:-NO}}
 

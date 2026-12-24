@@ -181,6 +181,17 @@ project="$(make_project)"
 run_setup "${project}" wiz_project_mode=S wiz_clear_schema_on_init= "${DBFLUX_571[@]}" -- -g foo -w
 assert_line "an empty wiz_clear_schema_on_init takes the default" "${project}/apply.env" "CLEAR_SCHEMA_ON_INIT=NO"
 
+# the dbFlux 5.7.1 wizard offers "sqlcl", but the executable of SQLcl is "sql"
+DBFLUX_571_SQLCL=( "${DBFLUX_571[@]/wiz_sqlcli=sqlplus/wiz_sqlcli=sqlcl}" )
+project="$(make_project)"
+run_setup "${project}" wiz_project_mode=S "${DBFLUX_571_SQLCL[@]}" -- -g foo -w
+assert_eq "wiz_sqlcli=sqlcl: -g -w exits 0" "0" "${rc}"
+assert_line "wiz_sqlcli=sqlcl: -g -w writes SQLCLI=sql" "${project}/apply.env" "SQLCLI=sql"
+run_setup "${project}" "${DBFLUX_571_SQLCL[@]/wiz_sqlcli=sqlcl/wiz_sqlcli=SQLcl}" -- -a -w
+assert_line "wiz_sqlcli=SQLcl: -a -w writes SQLCLI=sql" "${project}/apply.env" "SQLCLI=sql"
+run_setup "${project}" "${DBFLUX_571_SQLCL[@]/wiz_sqlcli=sqlcl/wiz_sqlcli=/opt/sqlcl/bin/sql}" -- -a -w
+assert_line "wiz_sqlcli with a path is written as it is" "${project}/apply.env" "SQLCLI=/opt/sqlcl/bin/sql"
+
 #########################################
 # -e: environment files only
 #########################################

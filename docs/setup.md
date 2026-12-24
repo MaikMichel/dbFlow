@@ -191,7 +191,7 @@ The `wiz_*` variables are the public interface for generating a project non-inte
 | `wiz_chl_schema` | Schema the changelog is processed with, `CHANGELOG_SCHEMA` | SINGLE: `<project_name>`, MULTI/FLEX: `<project_name>_app` | `wiz_create_changelogs=Y` |
 | `wiz_depot_path` | Path to the depot, `DEPOT_PATH` (see: [depot]) | **required** | all |
 | `wiz_stage` | Stage this configuration is mapped to, `STAGE` | **required** | all |
-| `wiz_sqlcli` | CLI that runs the SQL scripts, `sqlplus` or `sql`, `SQLCLI` | **required** | all |
+| `wiz_sqlcli` | CLI that runs the SQL scripts, `sqlplus` or `sql` (SQLcl; `sqlcl` is written as `sql`), `SQLCLI` | **required** | all |
 | `wiz_logpath` | Path for logs and artifacts after installation, `LOG_PATH` | **required** | all |
 | `wiz_clear_schema_on_init` | `YES` or `NO`, `CLEAR_SCHEMA_ON_INIT`: `YES` clears the schemas at the start of an init deployment (see [Schema clearing](deployment.md#schema-clearing)). Empty takes the default | `CLEAR_SCHEMA_ON_INIT` from `apply.env` or the environment, else `NO` | all |
 | `wiz_app_id_map` | APEX app id mapping `source:target[,source:target]`, `APP_ID_MAP` | `APP_ID_MAP` from `apply.env` or the environment, else a commented example | all |
