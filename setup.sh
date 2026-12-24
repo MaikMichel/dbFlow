@@ -1022,7 +1022,7 @@ function check_apply_wiz_vars() {
 
   require_wiz_vars wiz_depot_path wiz_stage wiz_sqlcli wiz_logpath
   # dbFlux 5.7.1 does not send it, and schema clearing is opt-in
-  wiz_clear_schema_on_init=${wiz_clear_schema_on_init:-NO}
+  wiz_clear_schema_on_init=${wiz_clear_schema_on_init:-${CLEAR_SCHEMA_ON_INIT:-NO}}
 
   if [[ ${conn_mode} == "REST" ]]; then
     ensure_rest_single_mode "${project_mode}" "${conn_mode}"

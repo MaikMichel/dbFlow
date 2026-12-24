@@ -176,6 +176,29 @@ assert_line "an environment override of APP_OFFSET is written" "${env_file}" "AP
 assert_line "an own variable is kept as in the file, not from the environment" "${env_file}" "MY_HOOK_VAR=a"
 
 #########################################
+# wiz_clear_schema_on_init left out (issue #148)
+#########################################
+
+common_without_clearing=()
+for v in "${COMMON[@]}"; do [[ ${v%%=*} == "wiz_clear_schema_on_init" ]] || common_without_clearing+=( "${v}" ); done
+
+project="$(new_project SQLNET)"
+env_file="${project}/apply.env"
+run_setup "${project}" "${common_without_clearing[@]}" "${SQLNET[@]}" -- -a -w
+assert_eq "without wiz_clear_schema_on_init: exits 0" "0" "${rc}"
+assert_line "without wiz_clear_schema_on_init: keeps CLEAR_SCHEMA_ON_INIT=NO" "${env_file}" "CLEAR_SCHEMA_ON_INIT=NO"
+
+run_setup "${project}" wiz_clear_schema_on_init=YES "${common_without_clearing[@]}" "${SQLNET[@]}" -- -a -w
+run_setup "${project}" "${common_without_clearing[@]}" "${SQLNET[@]}" -- -a -w
+assert_line "without wiz_clear_schema_on_init: keeps CLEAR_SCHEMA_ON_INIT=YES" "${env_file}" "CLEAR_SCHEMA_ON_INIT=YES"
+
+run_setup "${project}" wiz_clear_schema_on_init=NO "${common_without_clearing[@]}" "${SQLNET[@]}" -- -a -w
+assert_line "wiz_clear_schema_on_init=NO wins over the previous YES" "${env_file}" "CLEAR_SCHEMA_ON_INIT=NO"
+
+run_setup "${project}" CLEAR_SCHEMA_ON_INIT=YES "${common_without_clearing[@]}" "${SQLNET[@]}" -- -a -w
+assert_line "an environment override of CLEAR_SCHEMA_ON_INIT is written" "${env_file}" "CLEAR_SCHEMA_ON_INIT=YES"
+
+#########################################
 # REST
 #########################################
 
