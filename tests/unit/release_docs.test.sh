@@ -101,6 +101,10 @@ assert_true "start.md links to the Requirements in setup.md" file_has "${DOCS}/s
 MIGR="${DOCS}/migrating.md"
 assert_true "migrating.md: Upgrading to 4.0.0 comes first" in_order "${MIGR}" '^## Upgrading to 4\.0\.0' '^## Basic adjustments'
 assert_true "migrating.md: applies from any 3.3.x" file_has "${MIGR}" 'from any 3\.3\.x'
+assert_true "migrating.md: dbFlux follows the SINGLE rule from 6.0.0 on" file_has "${MIGR}" 'dbFlux uses the same rule from version 6\.0\.0 on'
+assert_true "migrating.md: the note for dbFlux 5.7.1 users is part of Upgrading to 4.0.0" \
+  in_order "${MIGR}" '^### If you use dbFlux' '^## Basic adjustments'
+assert_true "faq.md: dbFlux follows the SINGLE rule from 6.0.0 on" file_has "${DOCS}/faq.md" 'dbFlux follows the same rule from version 6\.0\.0 on'
 assert_true "migrating.md: REST points link to the REST page" file_has "${MIGR}" '\(rest-mode\.md'
 # new in 4.0.0 are only the schema-level pre/<mode> hooks (e0dee10); the
 # global .hooks/pre/<mode> and db/.hooks/pre/<mode> ran in 3.3.1 already

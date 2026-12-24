@@ -23,7 +23,7 @@ CLEAR_SCHEMA_ON_INIT=YES
 
 ### 3. SINGLE always connects as `DB_APP_USER`
 
-- **What changed:** in SINGLE mode the folder under `db/` is only a label. dbFlow connects as `DB_APP_USER`, never by proxy, and ignores `DBFLOW_<schema>_PWD` ([ADR 0007](adr/0007-single-connects-as-db-app-user.md)). dbFlux uses the same rule.
+- **What changed:** in SINGLE mode the folder under `db/` is only a label. dbFlow connects as `DB_APP_USER`, never by proxy, and ignores `DBFLOW_<schema>_PWD` ([ADR 0007](adr/0007-single-connects-as-db-app-user.md)). dbFlux uses the same rule from version 6.0.0 on (see [If you use dbFlux](#if-you-use-dbflux)).
 - **Who is affected:** SINGLE projects whose `DB_APP_USER` is a separate deploy user that connected through to the schema by proxy. Such a setup would now deploy into the deploy user's own schema, so `apply.sh` and `exec-sql.sh` stop with exit 2 when `DB_APP_USER` may still connect through to a user named like the folder.
 - **What to do:** set `DB_APP_USER` to the schema owner and use its password, or switch the project to `PROJECT_MODE=MULTI` to keep the proxy. See the [FAQ](faq.md#single-schema-folder-differs-from-db_app_user-and-db_app_user-may-still-connect-through-to-it).
 
@@ -46,6 +46,15 @@ CLEAR_SCHEMA_ON_INIT=YES
 - Files in a schema's own `db/<schema>/.hooks/pre/init` and `db/<schema>/.hooks/pre/patch` now run, in their mode, after `db/<schema>/.hooks/pre`. Before, dbFlow ignored them. The global `.hooks/pre/<mode>` and `db/.hooks/pre/<mode>` folders ran already in 3.3.
 - `build.env` and `apply.env` may only assign values to variables ([Env files hold only assignments](setup.md#env-files-hold-only-assignments)): a command in either file stops every script.
 - Older versions of the `setup.sh` wizard offered an `APP_ID_MAP` built from the `apex/f*` folders, e.g. `APP_ID_MAP="100:100,200:200"`. If you accepted it, this identity map is still in your `apply.env`, and while it is set `APP_OFFSET` is ignored. Remove such a line by hand; the wizard no longer writes it.
+
+### If you use dbFlux
+
+dbFlux 5.7.1 and older are not fully compatible with dbFlow 4.0.0. Update dbFlux to 6.0.0 as soon as it is available (REST mode needs it anyway). Until then:
+
+- In SINGLE projects, dbFlux 5.7.1 still connects by proxy (`DB_APP_USER[folder]`) when the `db/` folder name differs from `DB_APP_USER`, and it still prefers a stored schema password, while dbFlow 4.0.0 always connects as `DB_APP_USER`. Keep the folder name equal to `DB_APP_USER` (and remove `dbFlux_<SCHEMA>_PWD` secrets) so editor and deployment target the same schema.
+- An `apply.env` written by "dbFlux: Convert to dbFlow" may contain unquoted special characters that dbFlow 4.0.0 now rejects, which stops every script, `setup.sh --apply` too. Move the file away (`mv apply.env apply.env.old`), run `.dbFlow/setup.sh --apply` and enter the values again.
+
+Schema clearing, error handling and deployment behaviour of dbFlow itself don't depend on the dbFlux version.
 
 ### If you used REST mode before 4.0.0
 

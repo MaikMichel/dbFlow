@@ -65,6 +65,7 @@
 - Fix: `gentest.sh`'s table `DBFLOW_TEST` (`scripts/test/tbl_dbflow_test.sql`) creates `dft_id` as an ordered identity (`generated always as identity (order)`): on a RAC each instance took identity values from its own cache, so the post hook's sort by `dft_id` did not follow the call order and failed with ORA-20002 #146
 - Upd: The hosted run (`tests/manual/hosted-rest.sh`) sends the browser headers of `rest_curl` with both canary requests, the `checks.sql` requests and the APEX version query too, which Akamai reset with curl's user agent (no answer, `APEX: unknown`, failing checks); the probe's `dbFlow/<version>` variant and the Docker harness's canary stay without them #146
 - Upd: `setup.sh --generate` / `--apply` with `--wizard` no longer requires `wiz_clear_schema_on_init`: unset or empty takes `CLEAR_SCHEMA_ON_INIT` from `apply.env` or the environment, else `NO`. dbFlux 5.7.1 does not send the variable, so its "Initialize dbFlow Project" would have stopped with `Not all vars set` #148
+- Upd: **dbFlux users:** dbFlux 5.7.1 and older are not fully compatible with dbFlow 4.0.0; update dbFlux to 6.0.0 as soon as it is available (REST mode needs it anyway). Until then, in SINGLE projects keep the `db/` folder name equal to `DB_APP_USER` and remove `dbFlux_<SCHEMA>_PWD` secrets, and when dbFlow rejects an `apply.env` written by "dbFlux: Convert to dbFlow", move it away and run `.dbFlow/setup.sh --apply`. See docs/migrating.md (If you use dbFlux) #149
 
 ## [3.3.1 - 2025-03-10]
 - Fix: Remove first line in apply.env when obfuscating DB_APP_PWD
