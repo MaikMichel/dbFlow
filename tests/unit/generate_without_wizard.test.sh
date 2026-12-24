@@ -149,6 +149,39 @@ run_setup "${project}" wiz_project_mode=F wiz_chl_schema=other wiz_db_app_user=f
 assert_line "a given wiz_chl_schema is kept" "${project}/build.env" "CHANGELOG_SCHEMA=other"
 
 #########################################
+# the variables dbFlux 5.7.1 sends (issue #148)
+#########################################
+
+# Exactly the env of GenerateDPFlowProjectProvider.ts at dbFlux tag v5.7.1:
+# modes and flags as their first letter, no wiz_conn_mode and no
+# wiz_clear_schema_on_init.
+DBFLUX_571=( wiz_project_name=foo wiz_build_branch=build wiz_create_changelogs=Y wiz_chl_schema=foo_app
+             wiz_db_tns=localhost:1521/freepdb1 wiz_db_admin_user=sys wiz_db_admin_pwd=admin_pwd
+             wiz_db_app_user=foo_depl wiz_db_app_pwd=app_pwd wiz_depot_path=_depot wiz_stage=develop
+             wiz_sqlcli=sqlplus wiz_with_tools=Y wiz_apex_ids=100,200 wiz_rest_modules=api
+             wiz_logpath=_log env_only=NO )
+
+for mode in SINGLE MULTI FLEX; do
+  project="$(make_project)"
+  run_setup "${project}" "wiz_project_mode=${mode:0:1}" "${DBFLUX_571[@]}" -- -g foo -w
+  assert_eq "dbFlux 5.7.1 x ${mode}: exits 0" "0" "${rc}"
+  assert_line "dbFlux 5.7.1 x ${mode}: build.env has the mode" "${project}/build.env" "PROJECT_MODE=${mode}"
+  assert_line "dbFlux 5.7.1 x ${mode}: apply.env is SQLNET" "${project}/apply.env" "CONN_MODE=SQLNET"
+  assert_line "dbFlux 5.7.1 x ${mode}: schema clearing is off" "${project}/apply.env" "CLEAR_SCHEMA_ON_INIT=NO"
+  summary="$(grep 'Clear schema on init:' <<< "${out}")"
+  if [[ ${summary} == *NO* ]]; then pass "dbFlux 5.7.1 x ${mode}: the summary shows NO"
+  else fail "dbFlux 5.7.1 x ${mode}: the summary shows NO" "got '${summary}'"; fi
+done
+
+project="$(make_project)"
+run_setup "${project}" wiz_project_mode=S wiz_clear_schema_on_init=YES "${DBFLUX_571[@]}" -- -g foo -w
+assert_line "an explicit wiz_clear_schema_on_init=YES wins over the default" "${project}/apply.env" "CLEAR_SCHEMA_ON_INIT=YES"
+
+project="$(make_project)"
+run_setup "${project}" wiz_project_mode=S wiz_clear_schema_on_init= "${DBFLUX_571[@]}" -- -g foo -w
+assert_line "an empty wiz_clear_schema_on_init takes the default" "${project}/apply.env" "CLEAR_SCHEMA_ON_INIT=NO"
+
+#########################################
 # -e: environment files only
 #########################################
 
@@ -188,7 +221,7 @@ assert_no_paths "-g foo with wiz_project_name=bar creates nothing named bar" "${
 # every required variable, left out one at a time, fails before anything is written
 sqlnet_all=( wiz_project_mode=S wiz_db_app_user=foo "${REQUIRED_COMMON[@]}" "${REQUIRED_SQLNET[@]}" )
 for missing in wiz_project_mode wiz_build_branch wiz_create_changelogs wiz_depot_path \
-               wiz_stage wiz_sqlcli wiz_logpath wiz_clear_schema_on_init \
+               wiz_stage wiz_sqlcli wiz_logpath \
                wiz_db_tns wiz_db_app_user wiz_db_admin_user; do
   vars=()
   for v in "${sqlnet_all[@]}"; do [[ ${v%%=*} == "${missing}" ]] || vars+=( "${v}" ); done

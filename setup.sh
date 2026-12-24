@@ -1005,7 +1005,7 @@ function require_wiz_vars() {
 # check_apply_wiz_vars <conn_mode> <project_mode>
 # Validates the modes and the wiz_* variables apply.env is written from.
 # The modes as normalize_conn_mode and normalize_project_mode print them:
-# empty means unknown.
+# empty means unknown. Sets the default of wiz_clear_schema_on_init.
 function check_apply_wiz_vars() {
   local conn_mode=$1
   local project_mode=$2
@@ -1020,7 +1020,9 @@ function check_apply_wiz_vars() {
     exit 1
   fi
 
-  require_wiz_vars wiz_depot_path wiz_stage wiz_sqlcli wiz_logpath wiz_clear_schema_on_init
+  require_wiz_vars wiz_depot_path wiz_stage wiz_sqlcli wiz_logpath
+  # dbFlux 5.7.1 does not send it, and schema clearing is opt-in
+  wiz_clear_schema_on_init=${wiz_clear_schema_on_init:-NO}
 
   if [[ ${conn_mode} == "REST" ]]; then
     ensure_rest_single_mode "${project_mode}" "${conn_mode}"
