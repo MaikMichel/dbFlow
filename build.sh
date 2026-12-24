@@ -13,7 +13,7 @@ function usage() {
   echo -e "  -h | --help             - Show this screen"
   echo -e ""
   echo -e "  -i | --init             - Flag to build a full installable artifact "
-  echo -e "                            this will delete all objects in target schemas upon install"
+  echo -e "                            it expects empty schemas; apply.sh clears them first only with CLEAR_SCHEMA_ON_INIT=YES"
   echo -e "  -p | --patch            - Flag to build an update/patch as artifact "
   echo -e "                            This will apply on top of the target schemas and consists"
   echo -e "                            of the difference between the starthash/tag and endhash/tag"
