@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="560" viewBox="0 0 1000 560" role="img" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif">
+<title>Git Flow: from feature branches through develop, release and test to master</title>
+<style>.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace}</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#8b94a8"/></marker></defs>
+<rect width="1000" height="560" rx="14" fill="#1b1f2b"/>
+<rect x="24" y="33" width="952" height="84" rx="10" fill="#b18cf5" fill-opacity="0.13" stroke="none" stroke-width="1.5"/>
+<text x="44" y="82" font-size="21" fill="#e8eaf0" text-anchor="start" font-weight="600" xml:space="preserve">master</text>
+<rect x="24" y="133" width="952" height="84" rx="10" fill="#2cc5cf" fill-opacity="0.13" stroke="none" stroke-width="1.5"/>
+<text x="44" y="182" font-size="21" fill="#e8eaf0" text-anchor="start" font-weight="600" xml:space="preserve">test</text>
+<rect x="24" y="233" width="952" height="84" rx="10" fill="#f0b93a" fill-opacity="0.13" stroke="none" stroke-width="1.5"/>
+<text x="44" y="282" font-size="21" fill="#e8eaf0" text-anchor="start" font-weight="600" xml:space="preserve">release</text>
+<rect x="24" y="333" width="952" height="84" rx="10" fill="#86b1f2" fill-opacity="0.13" stroke="none" stroke-width="1.5"/>
+<text x="44" y="382" font-size="21" fill="#e8eaf0" text-anchor="start" font-weight="600" xml:space="preserve">develop</text>
+<rect x="24" y="433" width="952" height="84" rx="10" fill="#a9d27c" fill-opacity="0.13" stroke="none" stroke-width="1.5"/>
+<text x="44" y="482" font-size="21" fill="#e8eaf0" text-anchor="start" font-weight="600" xml:space="preserve">feature/…</text>
+<path d="M215.0 91.0L215.0 157.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M215.0 191.0L215.0 357.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M231.0 375.0L282.0 375.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M316.0 375.0L367.0 375.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M401.0 375.0L482.0 375.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M516.0 375.0L582.0 375.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M616.0 375.0L672.0 375.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M706.0 375.0L772.0 375.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M806.0 375.0L912.0 375.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M304.6 359.7L324.8 292.2" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M346.0 275.0L412.0 275.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M335.3 259.9L359.1 192.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M435.3 259.9L459.1 192.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M470.3 159.9L494.1 92.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M439.2 288.1L489.7 360.3" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M506.6 389.6L537.6 458.6" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M561.0 475.0L602.0 475.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M629.2 461.9L679.7 389.7" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M793.9 359.5L810.6 292.5" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M819.6 259.7L839.8 192.2" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M850.3 159.9L874.1 92.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<circle cx="215" cy="375" r="13" fill="#86b1f2"/>
+<circle cx="300" cy="375" r="13" fill="#86b1f2"/>
+<circle cx="385" cy="375" r="13" fill="#86b1f2"/>
+<circle cx="500" cy="375" r="13" fill="#86b1f2"/>
+<circle cx="600" cy="375" r="13" fill="#86b1f2"/>
+<circle cx="690" cy="375" r="13" fill="#86b1f2"/>
+<circle cx="790" cy="375" r="13" fill="#86b1f2"/>
+<circle cx="930" cy="375" r="13" fill="#86b1f2"/>
+<circle cx="330" cy="275" r="13" fill="#f0b93a"/>
+<circle cx="430" cy="275" r="13" fill="#f0b93a"/>
+<circle cx="815" cy="275" r="13" fill="#f0b93a"/>
+<circle cx="215" cy="175" r="13" fill="#2cc5cf"/>
+<circle cx="365" cy="175" r="13" fill="#2cc5cf"/>
+<circle cx="465" cy="175" r="13" fill="#2cc5cf"/>
+<circle cx="845" cy="175" r="13" fill="#2cc5cf"/>
+<circle cx="215" cy="75" r="13" fill="#b18cf5"/>
+<circle cx="500" cy="75" r="13" fill="#b18cf5"/>
+<circle cx="880" cy="75" r="13" fill="#b18cf5"/>
+<circle cx="545" cy="475" r="13" fill="#a9d27c"/>
+<circle cx="620" cy="475" r="13" fill="#a9d27c"/>
+<text x="215" y="53" font-size="16" fill="#b18cf5" text-anchor="middle" font-weight="600" xml:space="preserve">1.0.0</text>
+<text x="500" y="53" font-size="16" fill="#b18cf5" text-anchor="middle" font-weight="600" xml:space="preserve">1.1.0</text>
+<text x="880" y="53" font-size="16" fill="#b18cf5" text-anchor="middle" font-weight="600" xml:space="preserve">1.2.0</text>
+<text x="430" y="311" font-size="16" fill="#f0b93a" text-anchor="middle" font-weight="400" xml:space="preserve">fix</text>
+<text x="500" y="543" font-size="16" fill="#a3abbd" text-anchor="middle" font-weight="400" xml:space="preserve">time →</text>
+</svg>

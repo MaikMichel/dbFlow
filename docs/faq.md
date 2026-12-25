@@ -6,7 +6,7 @@ For example, the init deployment of the current version no longer works, because
 
 Correct the error on the production branch (`master` or `main`) and merge it **down** through the stages to `develop`. From then on, every branch can build its previous version again.
 
-![A deployment is merged up to production, a correction is merged down from it](images/merge_deployment_vs_correction.png){ width="400" }
+![A deployment is merged up to production, a correction is merged down from it](images/merge_deployment_vs_correction.svg){ width="400" }
 
 ## dbFlow cannot connect: ORA-01017 { #proxyuser-connection-problems }
 

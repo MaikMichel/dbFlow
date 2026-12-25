@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="560" viewBox="0 0 700 560" role="img" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif">
+<title>A deployment is merged from develop up to master, a correction from master down to develop</title>
+<style>.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace}</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#8b94a8"/></marker></defs>
+<rect width="700" height="560" rx="14" fill="#1b1f2b"/>
+<rect x="24" y="88" width="652" height="84" rx="10" fill="#b18cf5" fill-opacity="0.13" stroke="none" stroke-width="1.5"/>
+<text x="44" y="138" font-size="24" fill="#e8eaf0" text-anchor="start" font-weight="600" xml:space="preserve">master</text>
+<rect x="24" y="188" width="652" height="84" rx="10" fill="#2cc5cf" fill-opacity="0.13" stroke="none" stroke-width="1.5"/>
+<text x="44" y="238" font-size="24" fill="#e8eaf0" text-anchor="start" font-weight="600" xml:space="preserve">test</text>
+<rect x="24" y="288" width="652" height="84" rx="10" fill="#f0b93a" fill-opacity="0.13" stroke="none" stroke-width="1.5"/>
+<text x="44" y="338" font-size="24" fill="#e8eaf0" text-anchor="start" font-weight="600" xml:space="preserve">release</text>
+<rect x="24" y="388" width="652" height="84" rx="10" fill="#86b1f2" fill-opacity="0.13" stroke="none" stroke-width="1.5"/>
+<text x="44" y="438" font-size="24" fill="#e8eaf0" text-anchor="start" font-weight="600" xml:space="preserve">develop</text>
+<text x="300" y="62" font-size="27" fill="#e8eaf0" text-anchor="middle" font-weight="600" xml:space="preserve">Deployment</text>
+<text x="540" y="62" font-size="27" fill="#e8eaf0" text-anchor="middle" font-weight="600" xml:space="preserve">Correction</text>
+<circle cx="300" cy="130" r="16" fill="#b18cf5"/>
+<circle cx="540" cy="130" r="16" fill="#b18cf5"/>
+<circle cx="300" cy="230" r="16" fill="#2cc5cf"/>
+<circle cx="540" cy="230" r="16" fill="#2cc5cf"/>
+<path d="M300.0 210.0L300.0 151.0" fill="none" stroke="#8b94a8" stroke-width="4" marker-end="url(#a)"/>
+<path d="M540.0 150.0L540.0 209.0" fill="none" stroke="#8b94a8" stroke-width="4" marker-end="url(#a)"/>
+<circle cx="300" cy="330" r="16" fill="#f0b93a"/>
+<circle cx="540" cy="330" r="16" fill="#f0b93a"/>
+<path d="M300.0 310.0L300.0 251.0" fill="none" stroke="#8b94a8" stroke-width="4" marker-end="url(#a)"/>
+<path d="M540.0 250.0L540.0 309.0" fill="none" stroke="#8b94a8" stroke-width="4" marker-end="url(#a)"/>
+<circle cx="300" cy="430" r="16" fill="#86b1f2"/>
+<circle cx="540" cy="430" r="16" fill="#86b1f2"/>
+<path d="M300.0 410.0L300.0 351.0" fill="none" stroke="#8b94a8" stroke-width="4" marker-end="url(#a)"/>
+<path d="M540.0 350.0L540.0 409.0" fill="none" stroke="#8b94a8" stroke-width="4" marker-end="url(#a)"/>
+<text x="300" y="512" font-size="22" fill="#a3abbd" text-anchor="middle" font-weight="400" xml:space="preserve">merge up</text>
+<text x="540" y="512" font-size="22" fill="#a3abbd" text-anchor="middle" font-weight="400" xml:space="preserve">merge down</text>
+</svg>
