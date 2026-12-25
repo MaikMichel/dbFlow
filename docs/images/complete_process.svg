@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="640" viewBox="0 0 1000 640" role="img" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif">
+<title>The complete process: merge, build into the depot, apply in the instance directory, deploy to the database</title>
+<style>.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace}</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#8b94a8"/></marker></defs>
+<rect width="1000" height="640" rx="14" fill="#1b1f2b"/>
+<text x="159.0" y="46" font-size="24" fill="#e8eaf0" text-anchor="middle" font-weight="700" xml:space="preserve">1. Merge</text>
+<text x="159.0" y="74" font-size="17" fill="#a3abbd" text-anchor="middle" font-weight="400" xml:space="preserve">Git repository</text>
+<rect x="24" y="92" width="270" height="330" rx="10" fill="#262c3b" fill-opacity="1" stroke="none" stroke-width="1.5"/>
+<text x="504.0" y="46" font-size="24" fill="#e8eaf0" text-anchor="middle" font-weight="700" xml:space="preserve">2. Build</text>
+<text x="504.0" y="74" font-size="17" fill="#a3abbd" text-anchor="middle" font-weight="400" xml:space="preserve">Depot</text>
+<rect x="394" y="92" width="220" height="330" rx="10" fill="#262c3b" fill-opacity="1" stroke="none" stroke-width="1.5"/>
+<text x="845.0" y="46" font-size="24" fill="#e8eaf0" text-anchor="middle" font-weight="700" xml:space="preserve">3. Apply</text>
+<text x="845.0" y="74" font-size="17" fill="#a3abbd" text-anchor="middle" font-weight="400" xml:space="preserve">Instance directories</text>
+<rect x="714" y="92" width="262" height="330" rx="10" fill="#262c3b" fill-opacity="1" stroke="none" stroke-width="1.5"/>
+<rect x="36" y="120" width="246" height="60" rx="10" fill="#b18cf5" fill-opacity="0.13" stroke="none" stroke-width="1.5"/>
+<text x="54" y="157" font-size="20" fill="#e8eaf0" text-anchor="start" font-weight="600" xml:space="preserve">master</text>
+<circle cx="222" cy="150" r="12" fill="#b18cf5"/>
+<rect x="36" y="192" width="246" height="60" rx="10" fill="#2cc5cf" fill-opacity="0.13" stroke="none" stroke-width="1.5"/>
+<text x="54" y="229" font-size="20" fill="#e8eaf0" text-anchor="start" font-weight="600" xml:space="preserve">test</text>
+<circle cx="222" cy="222" r="12" fill="#2cc5cf"/>
+<path d="M222.0 207.0L222.0 166.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<rect x="36" y="264" width="246" height="60" rx="10" fill="#f0b93a" fill-opacity="0.13" stroke="none" stroke-width="1.5"/>
+<text x="54" y="301" font-size="20" fill="#e8eaf0" text-anchor="start" font-weight="600" xml:space="preserve">release</text>
+<circle cx="222" cy="294" r="12" fill="#f0b93a"/>
+<path d="M222.0 279.0L222.0 238.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<rect x="36" y="336" width="246" height="60" rx="10" fill="#86b1f2" fill-opacity="0.13" stroke="none" stroke-width="1.5"/>
+<text x="54" y="373" font-size="20" fill="#e8eaf0" text-anchor="start" font-weight="600" xml:space="preserve">develop</text>
+<circle cx="222" cy="366" r="12" fill="#86b1f2"/>
+<path d="M222.0 351.0L222.0 310.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<rect x="408" y="116" width="192" height="104" rx="10" fill="#b18cf5" fill-opacity="0.13" stroke="#b18cf5" stroke-width="1.5"/>
+<text x="424" y="146" font-size="19" fill="#e8eaf0" text-anchor="start" font-weight="700" class="m" xml:space="preserve">master/</text>
+<text x="424" y="173" font-size="15" fill="#a3abbd" text-anchor="start" font-weight="400" class="m" xml:space="preserve">init_1.0.0.tar.gz</text>
+<text x="424" y="197" font-size="15" fill="#e8eaf0" text-anchor="start" font-weight="400" class="m" xml:space="preserve">patch_1.1.0.tar.gz</text>
+<rect x="728" y="116" width="234" height="104" rx="10" fill="#b18cf5" fill-opacity="0.13" stroke="#b18cf5" stroke-width="1.5"/>
+<text x="744" y="146" font-size="19" fill="#e8eaf0" text-anchor="start" font-weight="700" xml:space="preserve">Production</text>
+<text x="758" y="173" font-size="15" fill="#a3abbd" text-anchor="start" font-weight="400" class="m" xml:space="preserve">apply.env</text>
+<text x="758" y="197" font-size="15" fill="#a3abbd" text-anchor="start" font-weight="400" xml:space="preserve">logs, version.md</text>
+<path d="M604 168H722" fill="none" stroke="#b18cf5" stroke-width="3" marker-end="url(#a)"/>
+<rect x="408" y="246" width="192" height="104" rx="10" fill="#2cc5cf" fill-opacity="0.13" stroke="#2cc5cf" stroke-width="1.5"/>
+<text x="424" y="276" font-size="19" fill="#e8eaf0" text-anchor="start" font-weight="700" class="m" xml:space="preserve">test/</text>
+<text x="424" y="303" font-size="15" fill="#a3abbd" text-anchor="start" font-weight="400" class="m" xml:space="preserve">init_1.0.0.tar.gz</text>
+<text x="424" y="327" font-size="15" fill="#e8eaf0" text-anchor="start" font-weight="400" class="m" xml:space="preserve">patch_1.1.0.tar.gz</text>
+<rect x="728" y="246" width="234" height="104" rx="10" fill="#2cc5cf" fill-opacity="0.13" stroke="#2cc5cf" stroke-width="1.5"/>
+<text x="744" y="276" font-size="19" fill="#e8eaf0" text-anchor="start" font-weight="700" xml:space="preserve">Test</text>
+<text x="758" y="303" font-size="15" fill="#a3abbd" text-anchor="start" font-weight="400" class="m" xml:space="preserve">apply.env</text>
+<text x="758" y="327" font-size="15" fill="#a3abbd" text-anchor="start" font-weight="400" xml:space="preserve">logs, version.md</text>
+<path d="M604 298H722" fill="none" stroke="#2cc5cf" stroke-width="3" marker-end="url(#a)"/>
+<path d="M286 150H402" fill="none" stroke="#b18cf5" stroke-width="3" marker-end="url(#a)"/>
+<path d="M286 222H336Q346 222 346 232V288Q346 298 356 298H402" fill="none" stroke="#2cc5cf" stroke-width="3" marker-end="url(#a)"/>
+<text x="344" y="136" font-size="17" fill="#e8eaf0" text-anchor="middle" font-weight="600" class="m" xml:space="preserve">build.sh</text>
+<text x="664" y="154" font-size="17" fill="#e8eaf0" text-anchor="middle" font-weight="600" class="m" xml:space="preserve">apply.sh</text>
+<text x="504" y="392" font-size="16" fill="#a3abbd" text-anchor="middle" font-weight="400" xml:space="preserve">one folder per branch</text>
+<text x="845" y="392" font-size="16" fill="#a3abbd" text-anchor="middle" font-weight="400" xml:space="preserve">one per database</text>
+<path d="M790 424V474" fill="none" stroke="#b18cf5" stroke-width="3" marker-end="url(#a)"/>
+<path d="M900 424V474" fill="none" stroke="#2cc5cf" stroke-width="3" marker-end="url(#a)"/>
+<path d="M728 495A56.0 11 0 0 1 840 495V553A56.0 11 0 0 1 728 553Z" fill="#b18cf5" fill-opacity=".22" stroke="#b18cf5" stroke-width="2"/><path d="M728 495A56.0 11 0 0 0 840 495" fill="none" stroke="#b18cf5" stroke-width="2"/>
+<text x="784.0" y="536.0" font-size="19" fill="#e8eaf0" text-anchor="middle" font-weight="600" xml:space="preserve">Production</text>
+<path d="M850 495A56.0 11 0 0 1 962 495V553A56.0 11 0 0 1 850 553Z" fill="#2cc5cf" fill-opacity=".22" stroke="#2cc5cf" stroke-width="2"/><path d="M850 495A56.0 11 0 0 0 962 495" fill="none" stroke="#2cc5cf" stroke-width="2"/>
+<text x="906.0" y="536.0" font-size="19" fill="#e8eaf0" text-anchor="middle" font-weight="600" xml:space="preserve">Test</text>
+<text x="845" y="604" font-size="22" fill="#e8eaf0" text-anchor="middle" font-weight="700" xml:space="preserve">4. Deployed</text>
+<rect x="24" y="452" width="590" height="154" rx="10" fill="#f0b93a" fill-opacity="0.08" stroke="#f0b93a" stroke-width="1.5"/>
+<text x="46" y="486" font-size="20" fill="#e8eaf0" text-anchor="start" font-weight="600" xml:space="preserve">Release test, for example every night</text>
+<rect x="46" y="506" width="160" height="42" rx="8" fill="#86b1f2" fill-opacity="0.25" stroke="none" stroke-width="1.5"/>
+<text x="126.0" y="533" font-size="18" fill="#e8eaf0" text-anchor="middle" font-weight="400" xml:space="preserve">init 1.1.0</text>
+<rect x="236" y="506" width="160" height="42" rx="8" fill="#f0b93a" fill-opacity="0.25" stroke="none" stroke-width="1.5"/>
+<text x="316.0" y="533" font-size="18" fill="#e8eaf0" text-anchor="middle" font-weight="400" xml:space="preserve">patch 1.2.0</text>
+<rect x="426" y="506" width="160" height="42" rx="8" fill="#86b1f2" fill-opacity="0.25" stroke="none" stroke-width="1.5"/>
+<text x="506.0" y="533" font-size="18" fill="#e8eaf0" text-anchor="middle" font-weight="400" xml:space="preserve">init 1.2.0</text>
+<path d="M208 527H230" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M398 527H420" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<text x="46" y="582" font-size="17" fill="#a3abbd" text-anchor="start" font-weight="400" class="m" xml:space="preserve">release.sh --build</text>
+</svg>

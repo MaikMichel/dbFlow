@@ -11,7 +11,7 @@ dbFlow rests on four ideas:
 
 ### Git Flow in short
 
-![Changes flow from develop through release and test to master](images/gitflow_01.png)
+![Changes flow from develop through release and test to master](images/gitflow_01.svg)
 
 - You develop on the branch `develop`. Work that is not part of the next release stays in feature branches.
 - For a release, `develop` is merged into the next branch, for example `release`. From then on, development can continue without waiting for the release.
@@ -23,9 +23,9 @@ You choose the branches. A small project can do with `develop` and `master`.
 
 ### What this means for the database { #reflect-db-changes }
 
-Each of these branches has its own database. When you merge into a branch, dbFlow compares two commits, usually the state before and after the merge, and packs the changed files into an artifact. That artifact is then applied to the database of the branch.
+Each stage has its own database. In the picture these are `test` and `master`; the other branches share the development database. When you merge into a branch, dbFlow compares two commits, usually the state before and after the merge, and packs the changed files into an artifact. That artifact is then applied to the database of the branch.
 
-![Each merge produces an artifact for the database of the target branch](images/gitflow_02.png)
+![Each merge produces an artifact for the database of the target branch](images/gitflow_02.svg)
 
 You can also name the two commits yourself, as a commit hash or a tag.
 
@@ -52,9 +52,9 @@ Because the previous release can always be built as an init, you can test the ne
 2. Build the patch with the changes and apply it on top.
 3. If that works, the patch fits what is installed in production.
 
-![Nightly builds: init of the previous version, then the patch](images/nightly_builds.png)
+![Release test: init of the installed version, the patch on top, then an init of the new version](images/nightly_builds.svg)
 
-This is what `release.sh --build` does. Run every night by a CI server, it is called a nightly build (see [Release tests](deployment.md#release-tests)).
+This is what `release.sh --build` does. It also installs the new version from scratch, as an init. Run every night by a CI server, it is called a nightly build (see [Release tests](deployment.md#release-tests)).
 
 ## SmartFS: where files go { #smartfs }
 
@@ -74,7 +74,7 @@ A dbFlow project always has the same folders:
 
 The project mode says how many schemas your project has. You choose it when you generate the project, and it is stored as `PROJECT_MODE` in `build.env`.
 
-![The folders of the three project modes](images/doc_project_modes.png)
+![The folders of the three project modes](images/doc_project_modes.svg)
 
 | Project mode | Schemas | Folders under `db/` | Connection |
 |---|---|---|---|
@@ -433,7 +433,7 @@ _depot
    └─ patch_1.1.0.tar.gz
 ```
 
-![Artifacts go from the branches into the depot and from there to the instances](images/depot_and_flow.png)
+![Artifacts go from the branches into the depot and from there to the instances](images/depot_and_flow.svg)
 
 An **instance directory** is a folder for one target database. It holds its own `apply.env`, dbFlow and the logs, but no source code. We recommend one per database. The machine that deploys then needs access to the depot, but not to your development repository. If the depot is a Git repository of its own, `build.sh` commits and pushes each artifact to it.
 
@@ -443,4 +443,4 @@ After each deployment, the logs and the installed files are moved to the folder 
 
 ## The big picture { #big-picture }
 
-![The complete process from the development branch to the target databases](images/comlete_process.png)
+![The complete process from the development branch to the target databases](images/complete_process.svg)

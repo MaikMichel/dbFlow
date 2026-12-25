@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="600" viewBox="0 0 1000 600" role="img" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif">
+<title>Git Flow with one patch per merge, applied to the database of the branch</title>
+<style>.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace}</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#8b94a8"/></marker></defs>
+<rect width="1000" height="600" rx="14" fill="#1b1f2b"/>
+<rect x="24" y="33" width="736" height="84" rx="10" fill="#b18cf5" fill-opacity="0.13" stroke="none" stroke-width="1.5"/>
+<text x="44" y="82" font-size="21" fill="#e8eaf0" text-anchor="start" font-weight="600" xml:space="preserve">master</text>
+<rect x="24" y="133" width="736" height="84" rx="10" fill="#2cc5cf" fill-opacity="0.13" stroke="none" stroke-width="1.5"/>
+<text x="44" y="182" font-size="21" fill="#e8eaf0" text-anchor="start" font-weight="600" xml:space="preserve">test</text>
+<rect x="24" y="233" width="736" height="84" rx="10" fill="#f0b93a" fill-opacity="0.13" stroke="none" stroke-width="1.5"/>
+<text x="44" y="282" font-size="21" fill="#e8eaf0" text-anchor="start" font-weight="600" xml:space="preserve">release</text>
+<rect x="24" y="333" width="736" height="84" rx="10" fill="#86b1f2" fill-opacity="0.13" stroke="none" stroke-width="1.5"/>
+<text x="44" y="382" font-size="21" fill="#e8eaf0" text-anchor="start" font-weight="600" xml:space="preserve">develop</text>
+<rect x="24" y="433" width="736" height="84" rx="10" fill="#a9d27c" fill-opacity="0.13" stroke="none" stroke-width="1.5"/>
+<text x="44" y="482" font-size="21" fill="#e8eaf0" text-anchor="start" font-weight="600" xml:space="preserve">feature/…</text>
+<path d="M208.0 91.0L208.0 157.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M208.0 191.0L208.0 357.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M224.0 375.0L252.0 375.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M286.0 375.0L313.0 375.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M347.0 375.0L397.0 375.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M431.0 375.0L469.0 375.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M503.0 375.0L535.0 375.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M569.0 375.0L607.0 375.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M641.0 375.0L709.0 375.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M273.4 359.4L288.1 292.6" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M308.0 275.0L346.0 275.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M295.9 259.5L312.6 192.5" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M367.9 259.5L384.6 192.5" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M393.0 159.5L410.5 92.4" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M371.3 289.3L406.8 359.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M419.9 390.2L441.5 457.9" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M463.0 475.0L484.0 475.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M509.3 460.7L544.8 391.0" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M627.8 359.3L639.8 292.7" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M646.4 259.4L661.1 192.6" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M668.9 159.5L685.6 92.5" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<circle cx="208" cy="375" r="13" fill="#86b1f2"/>
+<circle cx="270" cy="375" r="13" fill="#86b1f2"/>
+<circle cx="331" cy="375" r="13" fill="#86b1f2"/>
+<circle cx="415" cy="375" r="13" fill="#86b1f2"/>
+<circle cx="487" cy="375" r="13" fill="#86b1f2"/>
+<circle cx="553" cy="375" r="13" fill="#86b1f2"/>
+<circle cx="625" cy="375" r="13" fill="#86b1f2"/>
+<circle cx="727" cy="375" r="13" fill="#86b1f2"/>
+<circle cx="292" cy="275" r="13" fill="#f0b93a"/>
+<circle cx="364" cy="275" r="13" fill="#f0b93a"/>
+<circle cx="643" cy="275" r="13" fill="#f0b93a"/>
+<circle cx="208" cy="175" r="13" fill="#2cc5cf"/>
+<circle cx="317" cy="175" r="13" fill="#2cc5cf"/>
+<circle cx="389" cy="175" r="13" fill="#2cc5cf"/>
+<circle cx="665" cy="175" r="13" fill="#2cc5cf"/>
+<circle cx="208" cy="75" r="13" fill="#b18cf5"/>
+<circle cx="415" cy="75" r="13" fill="#b18cf5"/>
+<circle cx="690" cy="75" r="13" fill="#b18cf5"/>
+<circle cx="447" cy="475" r="13" fill="#a9d27c"/>
+<circle cx="502" cy="475" r="13" fill="#a9d27c"/>
+<text x="208" y="53" font-size="16" fill="#b18cf5" text-anchor="middle" font-weight="600" xml:space="preserve">1.0.0</text>
+<text x="415" y="53" font-size="16" fill="#b18cf5" text-anchor="middle" font-weight="600" xml:space="preserve">1.1.0</text>
+<text x="690" y="53" font-size="16" fill="#b18cf5" text-anchor="middle" font-weight="600" xml:space="preserve">1.2.0</text>
+<path d="M223 75H400" fill="none" stroke="#b18cf5" stroke-width="2" stroke-dasharray="6 6"/>
+<path d="M311 60L326 75L311 90L296 75Z" fill="#b18cf5"/>
+<path d="M430 75H675" fill="none" stroke="#b18cf5" stroke-width="2" stroke-dasharray="6 6"/>
+<path d="M553 60L568 75L553 90L538 75Z" fill="#b18cf5"/>
+<path d="M223 175H302" fill="none" stroke="#2cc5cf" stroke-width="2" stroke-dasharray="6 6"/>
+<path d="M263 160L278 175L263 190L248 175Z" fill="#2cc5cf"/>
+<path d="M332 175H374" fill="none" stroke="#2cc5cf" stroke-width="2" stroke-dasharray="6 6"/>
+<path d="M353 160L368 175L353 190L338 175Z" fill="#2cc5cf"/>
+<path d="M404 175H650" fill="none" stroke="#2cc5cf" stroke-width="2" stroke-dasharray="6 6"/>
+<path d="M527 160L542 175L527 190L512 175Z" fill="#2cc5cf"/>
+<path d="M768 75H812" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M822 46A75.0 11 0 0 1 972 46V104A75.0 11 0 0 1 822 104Z" fill="#b18cf5" fill-opacity=".22" stroke="#b18cf5" stroke-width="2"/><path d="M822 46A75.0 11 0 0 0 972 46" fill="none" stroke="#b18cf5" stroke-width="2"/>
+<text x="897.0" y="87.0" font-size="19" fill="#e8eaf0" text-anchor="middle" font-weight="600" xml:space="preserve">Production</text>
+<path d="M768 175H812" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M822 146A75.0 11 0 0 1 972 146V204A75.0 11 0 0 1 822 204Z" fill="#2cc5cf" fill-opacity=".22" stroke="#2cc5cf" stroke-width="2"/><path d="M822 146A75.0 11 0 0 0 972 146" fill="none" stroke="#2cc5cf" stroke-width="2"/>
+<text x="897.0" y="187.0" font-size="19" fill="#e8eaf0" text-anchor="middle" font-weight="600" xml:space="preserve">Test</text>
+<path d="M768 240Q784 240 784 256V359Q784 375 800 375Q784 375 784 391V500Q784 516 768 516" fill="none" stroke="#8b94a8" stroke-width="2"/>
+<path d="M800 375H812" fill="none" stroke="#8b94a8" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M822 346A75.0 11 0 0 1 972 346V404A75.0 11 0 0 1 822 404Z" fill="#86b1f2" fill-opacity=".22" stroke="#86b1f2" stroke-width="2"/><path d="M822 346A75.0 11 0 0 0 972 346" fill="none" stroke="#86b1f2" stroke-width="2"/>
+<text x="897.0" y="387.0" font-size="19" fill="#e8eaf0" text-anchor="middle" font-weight="600" xml:space="preserve">Development</text>
+<path d="M44 549L55 560L44 571L33 560Z" fill="#b18cf5"/>
+<path d="M70 549L81 560L70 571L59 560Z" fill="#2cc5cf"/>
+<text x="92" y="566" font-size="17" fill="#a3abbd" text-anchor="start" font-weight="400" xml:space="preserve">patch: the changes between two merges, applied to the database of the branch</text>
+</svg>

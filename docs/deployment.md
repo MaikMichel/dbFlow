@@ -15,7 +15,7 @@ A deployment has two steps:
 
 A third script, [`release.sh`](#release), does the merge, the build and the tag in one go.
 
-![Artifacts go from the branches into the depot and from there to the instances](images/depot_and_flow.png)
+![Artifacts go from the branches into the depot and from there to the instances](images/depot_and_flow.svg)
 
 New here? [Init and patch](concept.md#2-phase-deployment) explains the two kinds of deployment.
 

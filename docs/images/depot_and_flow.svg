@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="300" viewBox="0 0 1000 300" role="img" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif">
+<title>build.sh packs the changes into the depot, apply.sh runs them on the target database</title>
+<style>.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace}</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#8b94a8"/></marker></defs>
+<rect width="1000" height="300" rx="14" fill="#1b1f2b"/>
+<g transform="translate(115 120) scale(1)"><rect x="-44" y="-44" width="88" height="88" rx="10" transform="rotate(45)" fill="#f0b93a" fill-opacity=".2" stroke="#f0b93a" stroke-width="2.5"/><path d="M-12 -26V26M-12 -14Q-12 4 16 4" fill="none" stroke="#e8eaf0" stroke-width="4"/><circle cx="-12" cy="-26" r="8" fill="#e8eaf0"/><circle cx="-12" cy="26" r="8" fill="#e8eaf0"/><circle cx="18" cy="4" r="8" fill="#e8eaf0"/></g>
+<g transform="translate(500 116) scale(1)" stroke="#2cc5cf" stroke-width="2.5" stroke-linejoin="round" fill="#2cc5cf"><path d="M0 -52L54 -26V32L0 60L-54 32V-26Z" fill-opacity=".2"/><path d="M-54 -26L0 2L54 -26M0 2V60M-27 -39L27 -11V8" fill="none"/></g>
+<path d="M810 77A75.0 11 0 0 1 960 77V161A75.0 11 0 0 1 810 161Z" fill="#b18cf5" fill-opacity=".22" stroke="#b18cf5" stroke-width="2"/><path d="M810 77A75.0 11 0 0 0 960 77" fill="none" stroke="#b18cf5" stroke-width="2"/>
+<text x="885.0" y="131.0" font-size="19" fill="#e8eaf0" text-anchor="middle" font-weight="600" xml:space="preserve"></text>
+<path d="M190 120H425" fill="none" stroke="#8b94a8" stroke-width="3" marker-end="url(#a)"/>
+<path d="M572 120H792" fill="none" stroke="#8b94a8" stroke-width="3" marker-end="url(#a)"/>
+<text x="307" y="104" font-size="22" fill="#e8eaf0" text-anchor="middle" font-weight="600" class="m" xml:space="preserve">build.sh</text>
+<text x="682" y="104" font-size="22" fill="#e8eaf0" text-anchor="middle" font-weight="600" class="m" xml:space="preserve">apply.sh</text>
+<text x="115" y="232" font-size="22" fill="#e8eaf0" text-anchor="middle" font-weight="600" xml:space="preserve">Project</text>
+<text x="115" y="260" font-size="17" fill="#a3abbd" text-anchor="middle" font-weight="400" xml:space="preserve">Git repository</text>
+<text x="500" y="232" font-size="22" fill="#e8eaf0" text-anchor="middle" font-weight="600" xml:space="preserve">Depot</text>
+<text x="500" y="260" font-size="17" fill="#a3abbd" text-anchor="middle" font-weight="400" xml:space="preserve">finished artifacts</text>
+<text x="885" y="232" font-size="22" fill="#e8eaf0" text-anchor="middle" font-weight="600" xml:space="preserve">Instance</text>
+<text x="885" y="260" font-size="17" fill="#a3abbd" text-anchor="middle" font-weight="400" xml:space="preserve">folder and database</text>
+</svg>
