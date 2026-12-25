@@ -76,6 +76,7 @@
 - Fix: The error for a line that is not allowed in `apply.env` names the variable and no longer shows the value, which can be a password #163
 - Fix: `setup.sh --copyto` names the right command at the end, `.dbFlow/setup.sh --install` #164
 - Upd: Docs: all diagrams redrawn as SVG in one style, with the current names (`SINGLE`, `MULTI`, `FLEX`) #155
+- Upd: README: the recordings of version 2.0.0 are replaced by links to the tutorials #155
 
 ## [3.3.1 - 2025-03-10]
 - Fix: Remove first line in apply.env when obfuscating DB_APP_PWD
