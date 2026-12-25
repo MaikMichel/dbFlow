@@ -101,7 +101,7 @@ jobs:
 Four details matter:
 
 - **`git checkout -B master`**: GitHub checks out the tag without a branch. dbFlow needs the name of the branch for the folder in the depot.
-- **`--transferall`**: the folder `_instance` is empty at the start of each run. With this option the artifact contains all files, including `build.env`. In the database, still only the changed ones run. **Without it, nothing would be installed**, and the run would still be green.
+- **`--transferall`**: the folder `_instance` is empty at the start of each run. With this option the artifact contains all files, including `build.env`. In the database, still only the changed ones run. Without `build.env`, `apply.sh` stops, because it does not know the schema.
 - **The folder `_instance`**: on `master`, `apply.sh` commits and pushes the instance directory if it is a Git repository. In a folder of its own it does not touch your sources.
 - **The password** is only in the step that needs it. There is no `apply.env`, because all its variables come from the environment.
 

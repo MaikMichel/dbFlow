@@ -25,6 +25,10 @@ function build_one() {
     echo "-- Source definition: ${def_display}"
     echo
     echo "set define off"
+    # the lines for apply.env, with the client token, are printed only once:
+    # SQL*Plus and SQLcl must show them, unwrapped (#161). SQL Workshop skips both.
+    echo "set serveroutput on size unlimited"
+    echo "set linesize 1000"
     echo
   } > "${out_file}"
 

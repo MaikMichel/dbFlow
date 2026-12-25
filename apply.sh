@@ -1077,7 +1077,7 @@ function check_vars() {
 
 
   if [[ -d ${DEPOT_PATH}/${STAGE} ]]; then
-    install_source_path=${basepath}/${DEPOT_PATH}/${STAGE}
+    install_source_path=$(get_depot_dir)/${STAGE}
   else
     echo_error "Targetstage ${STAGE} inside ${DEPOT_PATH} is unknown"
     echo_warning "Check your STAGE environment var in apply.env"
@@ -1635,7 +1635,14 @@ function clear_db_schemas_on_init() {
 function validate_schema_install_files() {
   [[ ${must_extract} == "TRUE" ]] || return 0
 
-  local entries folders schema db_install_file missing=()
+  # Without build.env no schema is known and nothing would be installed (#160).
+  # FLEX takes the schemas from the folders in db/, there may be none.
+  if [[ ${PROJECT_MODE:-} != "FLEX" && ${#SCHEMAS[@]} -eq 0 ]]; then
+    timelog "No schema is configured: build.env is missing in this directory and in ${mode}_${version}.tar.gz, or it sets no schema. Copy build.env here or build the artifact with --transferall" "${failure}"
+    manage_result "failure"
+  fi
+
+  local entries folders folder schema known db_install_file missing=() unknown=()
   entries=$(tar -tzf "${install_target_file}" | sed 's:^\./::')
   # db/<folder> of every entry below db/, compared as text, not as a pattern
   folders=$( (grep '^db/[^/]*/' <<< "${entries}" || true) | cut -d/ -f1-2)
@@ -1647,6 +1654,25 @@ function validate_schema_install_files() {
       missing+=("${db_install_file}")
     fi
   done
+
+  # an install file of a folder that is no schema of this project would be
+  # skipped without a word (#160)
+  while IFS= read -r folder; do
+    folder=${folder#db/}
+    [[ -n ${folder} ]] || continue
+    db_install_file="db/${folder}/${mode}_${folder}_${version}.sql"
+    grep -qxF "${db_install_file}" <<< "${entries}" || continue
+    known="NO"
+    for schema in "${DBFOLDERS[@]}"; do
+      [[ ${schema} != "${folder}" ]] || known="YES"
+    done
+    [[ ${known} == "YES" ]] || unknown+=("${db_install_file}")
+  done <<< "$(sort -u <<< "${folders}")"
+
+  if [[ ${#unknown[@]} -gt 0 ]]; then
+    timelog "Artifact ${mode}_${version}.tar.gz has install files for schemas build.env does not name: ${unknown[*]}" "${failure}"
+    manage_result "failure"
+  fi
 
   if [[ ${#missing[@]} -gt 0 ]]; then
     timelog "Artifact ${mode}_${version}.tar.gz has schema folders without install file: ${missing[*]}" "${failure}"

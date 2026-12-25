@@ -304,11 +304,25 @@ function is_env_file_line() {
   return 1
 }
 
+# get_depot_dir : prints the absolute path of the depot. A relative DEPOT_PATH
+# starts at the current directory (project or instance), an absolute one is
+# used as it is (#162).
+function get_depot_dir() {
+  if [[ ${DEPOT_PATH} == /* ]]; then
+    echo "${DEPOT_PATH}"
+  else
+    echo "$(pwd)/${DEPOT_PATH}"
+  fi
+}
+
 # check_env_file <file>
 # Prints an error naming <file>, the line number and the line for every line
-# that is not allowed in an env file, and returns 1 when there is one.
+# that is not allowed in an env file, and returns 1 when there is one. Lines of
+# apply.env can hold passwords and tokens, so only the variable is named (#163):
+# an upper case name in front of "=", anything else could be part of a value.
 function check_env_file() {
-  local file=$1 line nr=0 invalid=0
+  local file=$1 line nr=0 invalid=0 shown
+  local name_re='^[[:space:]]*(export[[:space:]]+)?([A-Z_][A-Z0-9_]*)='
 
   while IFS= read -r line || [[ -n ${line} ]]; do
     nr=$((nr + 1))
@@ -317,7 +331,12 @@ function check_env_file() {
       echo_fatal "${file} may only hold assignments and comments (docs/adr/0008-env-files-hold-only-assignments.md):"
     fi
     invalid=1
-    echo_error "${file}:${nr}: ${line%$'\r'}"
+    shown=${line%$'\r'}
+    if [[ ${file##*/} == "apply.env" ]]; then
+      shown="(line not shown, it may hold a secret)"
+      [[ ${line} =~ ${name_re} ]] && shown="${BASH_REMATCH[2]} (value not shown, it may hold a secret)"
+    fi
+    echo_error "${file}:${nr}: ${shown}"
   done < "${file}"
 
   if [[ ${invalid} -eq 1 ]]; then

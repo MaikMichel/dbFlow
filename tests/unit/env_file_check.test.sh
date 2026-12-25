@@ -2,7 +2,8 @@
 # Unit tests for env files (issue #114, docs/adr/0008-env-files-hold-only-assignments.md):
 # build.env and apply.env only assign values to variables. source_build_env
 # and source_apply_env check each file before sourcing it and stop on any other
-# line, naming the file, the line number and the line.
+# line, naming the file, the line number and the line. For apply.env, which
+# holds passwords, the error names the variable instead of the line (#163).
 # No database needed.
 #
 #   bash tests/unit/env_file_check.test.sh
@@ -140,15 +141,22 @@ assert_contains "a last line without a line break passes and is sourced" "loaded
 #########################################
 
 # rejected <description> <line>
+# build.env: the error shows the line. apply.env: only its number, and the
+# variable when there is one (#163).
 rejected() {
-  local description=$1 line=$2 env_name dir
+  local description=$1 line=$2 env_name dir shown
   for env_name in build.env apply.env; do
     dir="$(new_dir)"
     printf '# first\nPROJECT=foo\n%s\nAFTER=1\n' "${line}" > "${dir}/${env_name}"
     load "${dir}" 'echo "went on"'
     assert_eq "${env_name}: ${description} stops the script" "1" "${rc}"
-    assert_contains "${env_name}: ${description}: the error names file, line number and line" \
-      "./${env_name}:3: ${line}" "${out}"
+    shown=${line}
+    [[ ${env_name} == build.env ]] || shown=""
+    assert_contains "${env_name}: ${description}: the error names file and line number" \
+      "./${env_name}:3: ${shown}" "${out}"
+    if [[ ${env_name} == apply.env ]]; then
+      assert_not_contains "apply.env: ${description}: the error does not show the line" "./apply.env:3: ${line}" "${out}"
+    fi
     assert_not_contains "${env_name}: ${description}: nothing runs after the error" "went on" "${out}"
   done
 }
@@ -243,15 +251,32 @@ dir="$(new_dir)"
 printf 'A=1\nMULTI="first\nsecond"\nB=2\n' > "${dir}/apply.env"
 load "${dir}" 'echo "went on"'
 assert_eq "a value spanning several lines stops the script" "1" "${rc}"
-assert_contains "a value spanning several lines: the error names its first line" './apply.env:2: MULTI="first' "${out}"
+assert_contains "a value spanning several lines: the error names its first line" './apply.env:2: MULTI' "${out}"
+assert_not_contains "a value spanning several lines: the error does not show the value" 'first' "${out}"
 
 dir="$(new_dir)"
 printf 'A=$(date)\nB=1\nC=`date`\n' > "${dir}/apply.env"
 load "${dir}" 'echo "went on"'
-assert_contains "every invalid line is named: the first" './apply.env:1: A=$(date)' "${out}"
-assert_contains "every invalid line is named: the second" './apply.env:3: C=`date`' "${out}"
+assert_contains "every invalid line is named: the first" './apply.env:1: A' "${out}"
+assert_contains "every invalid line is named: the second" './apply.env:3: C' "${out}"
+assert_not_contains "apply.env: no value of an invalid line is shown" 'date' "${out}"
 assert_contains "the error lists the allowed lines, export included" \
   'Allowed: blank lines, comments, NAME=value, export NAME=value and NAME=( ... ) on one line.' "${out}"
+
+# the lines of apply.env can hold secrets, in every form a line can be wrong (#163)
+dir="$(new_dir)"
+printf 'DB_APP_PWD=my s3cret\nexport TOKEN=s3cret two\nDB_ADMIN_PWD: s3cret\nlowers3cret=a b\ns3cret"\n' > "${dir}/apply.env"
+load "${dir}" 'true'
+assert_eq "apply.env with a secret on an invalid line stops the script" "1" "${rc}"
+assert_not_contains "apply.env: a secret on an invalid line is not shown" 's3cret' "${out}"
+assert_contains "apply.env: the variable of an invalid line is named" './apply.env:1: DB_APP_PWD' "${out}"
+assert_contains "apply.env: an exported variable is named" './apply.env:2: TOKEN' "${out}"
+assert_contains "apply.env: a line without a variable is given by its number" './apply.env:3: ' "${out}"
+
+dir="$(new_dir)"
+printf 'A=$(date)\n' > "${dir}/build.env"
+load "${dir}" 'true'
+assert_contains "build.env: the invalid line is shown" './build.env:1: A=$(date)' "${out}"
 
 dir="$(new_dir)"
 printf 'A=$(touch sourced)\n' > "${dir}/build.env"
@@ -272,7 +297,7 @@ for ref in '${X[Y]}' '${X[$Y]}' '${X:Y}' '${X:0:Y}' '${!Y}' '"${!Y}"' '${!Y:-x}'
   dir="$(new_dir)"
   printf "X=( a b )\nY='a[\$(touch sourced)]'\nA=%s\n" "${ref}" > "${dir}/apply.env"
   load "${dir}" 'true'
-  assert_contains "A=${ref} with a command hidden in Y stops the script" "./apply.env:3: A=${ref}" "${out}"
+  assert_contains "A=${ref} with a command hidden in Y stops the script" "./apply.env:3: A" "${out}"
   assert_eq "A=${ref} with a command hidden in Y is not sourced" "no" "$([[ -e ${dir}/sourced ]] && echo yes || echo no)"
 done
 
@@ -341,8 +366,10 @@ for script in apply.sh build.sh setup.sh exec-sql.sh; do
     out="$(cd "${dir}" && env -i PATH="${PATH}" HOME="${HOME}" bash ".dbFlow/${script}" "${args[@]}" 2>&1 </dev/null)"
     rc=$?
     assert_eq "${script}: an invalid ${env_name} stops the script" "1" "${rc}"
-    assert_contains "${script}: an invalid ${env_name}: the error names file, line number and line" \
-      "./${env_name}:${line_nr}: if [[ \$STAGE == prod ]]; then MY_HOOK_VAR=prod; fi" "${out}"
+    shown='if [[ $STAGE == prod ]]; then MY_HOOK_VAR=prod; fi'
+    [[ ${env_name} == build.env ]] || shown="(line not shown"
+    assert_contains "${script}: an invalid ${env_name}: the error names file and line number" \
+      "./${env_name}:${line_nr}: ${shown}" "${out}"
   done
 done
 
@@ -356,8 +383,10 @@ for script_env in release.sh:build.env gentest.sh:build.env genchlog.sh:build.en
   out="$(cd "${dir}" && env -i PATH="${PATH}" HOME="${HOME}" bash ".dbFlow/${script}" --help 2>&1 </dev/null)"
   rc=$?
   assert_eq "${script}: an invalid ${env_name} stops the script" "1" "${rc}"
-  assert_contains "${script}: an invalid ${env_name}: the error names file, line number and line" \
-    "./${env_name}:2: A=\$(touch sourced)" "${out}"
+  shown='A=$(touch sourced)'
+  [[ ${env_name} == build.env ]] || shown="A (value not shown"
+  assert_contains "${script}: an invalid ${env_name}: the error names file and line number" \
+    "./${env_name}:2: ${shown}" "${out}"
   assert_eq "${script}: an invalid ${env_name} is not sourced" "no" "$([[ -e ${dir}/sourced ]] && echo yes || echo no)"
 done
 

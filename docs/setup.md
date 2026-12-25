@@ -107,7 +107,7 @@ The wizard asks these questions. Enter accepts the default in brackets:
 | Enter password for sys [leave blank and you will be asked for] | Written to `apply.env`, base64 encoded, which is not encryption. When `apply.env` already has a password for this user, a blank answer keeps it |
 | Enter password for deployment_user (proxyuser: ?_depl) [leave blank and you will be asked for] | The same for the deployment user. In `SINGLE` the question names the schema user instead |
 | Enter app id mapping source:target [,source:target] | Target ids of the APEX applications on this instance. Leave it blank to keep the exported ids (see [APEX import targets](deployment.md#apex-import-targets)) |
-| Enter path to depot [_depot] | A relative path to the depot. A depot inside the project is added to `.gitignore` (see [depot]) |
+| Enter path to depot [_depot] | The path to the depot, relative to the project or absolute. A depot inside the project is added to `.gitignore` (see [depot]) |
 | Enter stage of this configuration mapped to branch (develop, test, master) [develop] | The branch whose releases this instance gets |
 | Install with sql(cl) or sqlplus? [sqlplus] | The SQL client that runs the scripts |
 | Enter path to place logfiles and artifacts into after installation? [_logs] | Logs and installed files of every deployment are kept here, also of a failed one |
@@ -248,7 +248,7 @@ To remove a stored password, set `DB_APP_PWD=` in `apply.env` by hand. A referen
 
 ### What is allowed in the settings files { #env-files-hold-only-assignments }
 
-`build.env` and `apply.env` only assign values. They do not run commands. dbFlow checks both files before it loads them and stops with the file, the line number and the line if it finds anything else ([ADR 0008](adr/0008-env-files-hold-only-assignments.md)).
+`build.env` and `apply.env` only assign values. They do not run commands. dbFlow checks both files before it loads them and stops with the file and the line number if it finds anything else ([ADR 0008](adr/0008-env-files-hold-only-assignments.md)). For `build.env` it also shows the line. For `apply.env` it shows only the name of the variable, because the line can hold a password.
 
 **Allowed:**
 

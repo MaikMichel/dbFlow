@@ -70,6 +70,11 @@
 - Upd: Docs corrected for 4.0.0: an init deployment clears the schemas only with `CLEAR_SCHEMA_ON_INIT=YES` (the help of `build.sh` says so too), one folder order list as in `lib.sh` (docs/concept.md), the current wizard questions, and "project mode" with `SINGLE`, `MULTI` and `FLEX` everywhere, also in the `setup.sh` wizard #155
 - Upd: Docs: new navigation (Start, Concept, Tutorials, Guides, Reference) and a start page with a path for developers and one for people who run deployments; all pages rewritten in short sentences with tables and examples. All page addresses and section links stay valid #155
 - New: Docs: eight tutorials with the todo demo application: first project, changing a table, `release.sh`, hooks, changelog and release notes, REST mode, GitHub Actions, coding agents #155
+- Fix: `apply.sh` stops as a failure when it knows no schema (no `build.env` in the instance directory or the artifact), or when the artifact has an install file for a schema that `build.env` does not name. Before, it skipped the install files and reported success #160
+- Fix: `install.sql` and `install_no_oauth.sql` of rest_compile switch on the output in SQL*Plus and SQLcl and do not wrap it, so the client token, which is printed only once, is shown in one line #161
+- Fix: `DEPOT_PATH` can be an absolute path #162
+- Fix: The error for a line that is not allowed in `apply.env` names the variable and no longer shows the value, which can be a password #163
+- Fix: `setup.sh --copyto` names the right command at the end, `.dbFlow/setup.sh --install` #164
 
 ## [3.3.1 - 2025-03-10]
 - Fix: Remove first line in apply.env when obfuscating DB_APP_PWD

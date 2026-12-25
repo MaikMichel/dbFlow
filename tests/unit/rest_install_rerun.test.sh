@@ -130,6 +130,13 @@ else
   fail "drift-check.yml exists" "${WF} not found"
 fi
 
+# the client token is printed only once: SQL*Plus and SQLcl must show it, in one line (#161)
+for f in install.sql install_no_oauth.sql; do
+  head_part="$(sed '/^prompt >> Executing/q' "${RC_DIR}/${f}")"
+  assert_matches "${f}: server output is switched on before the first file" "^set serveroutput on" "${head_part}"
+  assert_matches "${f}: lines are not wrapped at 80 characters" "^set linesize [0-9]{4}" "${head_part}"
+done
+
 echo
 echo "${passes} passed, ${failures} failed"
 [[ ${failures} -eq 0 ]]
