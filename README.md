@@ -38,13 +38,9 @@
 - Run targeted SQL and PL/SQL checks with `.dbFlow/exec-sql.sh`
 
 
-### Generate project "demo"
+## See it in action
 
-  ![ScreenCast:  Generate demo project](docs/images/generate_demo.gif)
-
-### Install project "demo"
-
-  ![ScreenCast:  Install demo project](docs/images/install_demo.gif)
+The tutorial [First project](https://maikmichel.github.io/dbFlow/tutorial-first-project/) takes a small APEX application from an empty folder to a production database: generate the project, install it, build a release and deploy it. Seven more [tutorials](https://maikmichel.github.io/dbFlow/tutorial/) show one feature each, such as patches, hooks, REST mode and CI pipelines.
 
 </br>
 </br>
