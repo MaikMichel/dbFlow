@@ -1,11 +1,14 @@
 # Configuration
 
-A **dbFlow** project is configured by two env files, written by `setup.sh` (see [Setting up a project](setup.md#setting-up-a-project)):
+This page lists every variable of a dbFlow project. They are in two files, both written by [`setup.sh`](setup.md#setting-up-a-project):
 
-- `build.env` describes the project itself. It is versioned, and it is the same for every instance.
-- `apply.env` describes one instance: its connection, its stage and its secrets. It is listed in `.gitignore` and is not versioned. Every instance directory has its own.
+| File | Describes | In Git? |
+|---|---|---|
+| `build.env` | the project. It is the same for every instance | yes |
+| `apply.env` | one instance: its connection, stage and secrets. Every instance directory has its own | no |
 
-Both files hold only assignments ([Env files hold only assignments](setup.md#env-files-hold-only-assignments)). A variable in the environment wins over the same variable in `apply.env`, even when it is empty, but never over `build.env` ([Environment overrides apply.env](deployment.md#environment-overrides-applyenv)). This page lists every variable; the other pages link here instead of repeating them.
+- Both files may only [assign values](setup.md#env-files-hold-only-assignments).
+- A variable in the environment [wins over `apply.env`](deployment.md#environment-overrides-applyenv), even when it is empty. It never wins over `build.env`.
 
 ## build.env
 
@@ -18,16 +21,16 @@ Both files hold only assignments ([Env files hold only assignments](setup.md#env
 | `LOGIC_SCHEMA` | MULTI only: the logic schema | `<project>_logic` |
 | `WORKSPACE` | The APEX workspace the applications belong to. Not written in FLEX, where the folder below `apex/` names the workspace | `<project>` |
 | `BUILD_BRANCH` | Branch `release.sh --build` builds the release tests (nightly builds) on | `build` in the wizard |
-| `CHANGELOG_SCHEMA` | Schema that runs `reports/changelog/template.sql` on apply (see [Generating Changelogs](features.md#generating-changelogs)) | SINGLE: `<project>`, MULTI/FLEX: `<project>_app` |
+| `CHANGELOG_SCHEMA` | Schema that runs `reports/changelog/template.sql` on apply (see [Changelogs](features.md#generating-changelogs)) | SINGLE: `<project>`, MULTI/FLEX: `<project>_app` |
 | `INTENT_PREFIXES` | Array of commit message prefixes the changelog groups by | `( Feat Fix )` |
 | `INTENT_NAMES` | Array of headings, one for each prefix | `( Features Fixes )` |
 | `INTENT_ELSE` | Heading for commits without a known prefix | `"Others"` |
 | `TICKET_MATCH` | Regular expression that finds a ticket key in a commit message | `"[A-Z]\+-[0-9]\+"` |
 | `TICKET_URL` | URL the ticket key is appended to | a placeholder URL |
-| `RELEASENOTES_SCHEMA` | MULTI and FLEX: schema that runs `reports/release_notes/template.sql` (see [Generating Release Notes](features.md#generating-release-notes)) | none |
+| `RELEASENOTES_SCHEMA` | MULTI and FLEX: schema that runs `reports/release_notes/template.sql` (see [Release notes](features.md#generating-release-notes)) | none |
 | `REMIND_ME` | A reminder `apply.sh` shows before it deploys, asking to proceed; in CI mode it is printed as a warning | `""` (none) |
-| `EXCLUDE_SCAN_DB_PATHES` | Array of folders below a schema folder that `build.sh` does not scan, such as `( tests/packages )` (see [Excluding paths](deployment.md#excluding-paths)) | none |
-| `EXCLUDE_EXEC_DB_PATHES` | Array of folders below a schema folder whose files `apply.sh` does not run (see [Excluding paths](deployment.md#excluding-paths)) | none |
+| `EXCLUDE_SCAN_DB_PATHES` | Array of folders below a schema folder that `build.sh` does not scan, such as `( tests/packages )` (see [Leaving out folders](deployment.md#excluding-paths)) | none |
+| `EXCLUDE_EXEC_DB_PATHES` | Array of folders below a schema folder whose files `apply.sh` does not run (see [Leaving out folders](deployment.md#excluding-paths)) | none |
 
 `build.env` is part of the artifact: `apply.sh` loads the `build.env` of the release it deploys.
 
@@ -45,8 +48,8 @@ Both files hold only assignments ([Env files hold only assignments](setup.md#env
 | `CLEAR_SCHEMA_ON_INIT` | `YES` (uppercase) clears the schemas at the start of an init deployment (see [Schema clearing](deployment.md#schema-clearing)); anything else keeps them | `NO` |
 | `APP_ID_MAP` | Exact target ids of the APEX applications, `source:target[,source:target]`, such as `"1111:12120"`. When set, `APP_OFFSET` is ignored (see [APEX import targets](deployment.md#apex-import-targets)) | none |
 | `APP_OFFSET` | SQLNET only, without `APP_ID_MAP`: number added to every APEX application id on import | `0` |
-| `TEAMS_WEBHOOK_URL` | Microsoft Teams webhook that gets a message after a deployment (see [MS Teams Notification](features.md#ms-teams-notification)) | none |
-| `VAR_LIST` | Variables handed to the global hook scripts, separated by colons, such as `"STAGE:DEPOT_PATH"` (see [Usage of environment variables](features.md#usage-of-environment-variables)) | none |
+| `TEAMS_WEBHOOK_URL` | Microsoft Teams webhook that gets a message after a deployment (see [MS Teams notification](features.md#ms-teams-notification)) | none |
+| `VAR_LIST` | Variables handed to the global hook scripts, separated by colons, such as `"STAGE:DEPOT_PATH"` (see [Variables in hooks](features.md#usage-of-environment-variables)) | none |
 
 ### SQLNET
 
@@ -87,6 +90,6 @@ These are read from the environment, not from the env files:
 |----------|---------|
 | `DBFLOW_JENKINS` | Any value switches on [CI mode](deployment.md#ci-mode), even with a terminal, and skips pushing the artifact to a depot repository |
 | `DBFLOW_<schema>_PWD` | MULTI and FLEX (and SINGLE without `DB_APP_USER`): password of a schema, dbFlow then connects directly as that schema instead of by proxy. The schema is the folder name without a number prefix: `db/1_hr` uses `DBFLOW_hr_PWD` |
-| `wiz_*` | The answers of `setup.sh --generate <name> --wizard` (see [Without wizard](setup.md#without-wizard)) |
+| `wiz_*` | The answers of `setup.sh --generate <name> --wizard` (see [Without the wizard](setup.md#without-wizard)) |
 | `DBFLOW_DEBUG` | `1`, `TRUE` or `YES`: `apply.sh` keeps a copy of everything it sends in REST mode in `<LOG_PATH>/debug_<version>/`. The copies may contain secrets |
 | `DEBUG` | `1`, `yes` or `true` (also in `build.env`): every command is traced with its values, secrets included |

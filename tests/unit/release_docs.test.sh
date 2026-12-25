@@ -42,12 +42,19 @@ in_order() {
 user_docs_matching() { grep -EHn -- "$1" "${DOCS}"/*.md || true; }
 
 # --- nav -----------------------------------------------------------------
-assert_true "nav: Configuration after Setup, REST mode after How to deploy" in_order "${DBFLOW_DIR}/mkdocs.yml" \
+assert_true "nav: Start, Concept, Tutorials, Guides, Reference" in_order "${DBFLOW_DIR}/mkdocs.yml" \
+  '^ *- Start: start\.md' \
+  '^ *- Concept: concept\.md' \
+  '^ *- Tutorials:' \
+  '^ *- Guides:' \
   '^ *- Setup: setup\.md' \
-  '^ *- Configuration: configuration\.md' \
   '^ *- How to deploy: deployment\.md' \
   '^ *- REST mode: rest-mode\.md' \
-  '^ *- Features: features\.md'
+  '^ *- Features: features\.md' \
+  '^ *- Reference:' \
+  '^ *- Configuration: configuration\.md' \
+  '^ *- FAQ: faq\.md' \
+  '^ *- Migrating: migrating\.md'
 
 # --- configuration.md ----------------------------------------------------
 CONF="${DOCS}/configuration.md"
@@ -87,7 +94,7 @@ DEPL="${DOCS}/deployment.md"
 assert_true "deployment.md: the new sections in place" in_order "${DEPL}" \
   '^## build' \
   '--onefile' \
-  '^### Excluding paths' \
+  '^### Leaving out folders \{ #excluding-paths \}' \
   '^## apply' \
   '^#### Schema clearing' \
   '^## Running in CI' \

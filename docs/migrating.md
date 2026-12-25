@@ -4,6 +4,16 @@
 
 This applies when you upgrade from any 3.3.x. Update the submodule as described in [Basic adjustments](#basic-adjustments), then go through the points below, in this order.
 
+| Check | Affects you if |
+|---|---|
+| [1. Schema clearing](#1-schema-clearing-is-opt-in) | you use init deployments, for example in nightly builds |
+| [2. Errors stop a deployment](#2-a-deployment-stops-on-the-first-sql-error) | always |
+| [3. SINGLE connections](#3-single-always-connects-as-db_app_user) | your project mode is `SINGLE` and `DB_APP_USER` is not the schema itself |
+| [4. Scripted setup](#4-scripted-setupsh-input) | a script answers the questions of `setup.sh` |
+| [5. genchlog.sh](#5-genchlogsh-prints-to-stdout) | a script of yours calls `genchlog.sh` |
+| [Also check](#also-check) | always |
+| [dbFlux](#if-you-use-dbflux) | you use dbFlux 5.7.1 or older |
+
 ### 1. Schema clearing is opt-in
 
 - **What changed:** `apply.sh --init` clears the schemas only with `CLEAR_SCHEMA_ON_INIT=YES` (uppercase). Up to 3.3.x every init deployment cleared them.
@@ -31,7 +41,7 @@ CLEAR_SCHEMA_ON_INIT=YES
 
 - **What changed:** the wizard asks in a new order (the connection mode first), and answers piped into it are not supported.
 - **Who is affected:** scripts that fed answers to `setup.sh --generate` or `setup.sh --apply` on stdin.
-- **What to do:** export the `wiz_*` variables and run `setup.sh -g <name> -w` (see [Without wizard](setup.md#without-wizard) and [Running in CI](deployment.md#running-in-ci)).
+- **What to do:** export the `wiz_*` variables and run `setup.sh -g <name> -w` (see [Without the wizard](setup.md#without-wizard) and [Running in CI](deployment.md#running-in-ci)).
 
 ### 5. `genchlog.sh` prints to stdout
 
@@ -44,7 +54,7 @@ CLEAR_SCHEMA_ON_INIT=YES
 - With `APP_OFFSET`, the exported application alias is kept when it is free on the instance; there is no forced `<id>_<offset>` alias any more.
 - A wrong workspace or parsing schema assignment of an APEX import now stops the deployment with exit 2 before anything changes (see [APEX import targets](deployment.md#apex-import-targets)).
 - Files in a schema's own `db/<schema>/.hooks/pre/init` and `db/<schema>/.hooks/pre/patch` now run, in their mode, after `db/<schema>/.hooks/pre`. Before, dbFlow ignored them. The global `.hooks/pre/<mode>` and `db/.hooks/pre/<mode>` folders ran already in 3.3.
-- `build.env` and `apply.env` may only assign values to variables ([Env files hold only assignments](setup.md#env-files-hold-only-assignments)): a command in either file stops every script.
+- `build.env` and `apply.env` may only assign values to variables ([What is allowed in the settings files](setup.md#env-files-hold-only-assignments)): a command in either file stops every script.
 - Older versions of the `setup.sh` wizard offered an `APP_ID_MAP` built from the `apex/f*` folders, e.g. `APP_ID_MAP="100:100,200:200"`. If you accepted it, this identity map is still in your `apply.env`, and while it is set `APP_OFFSET` is ignored. Remove such a line by hand; the wizard no longer writes it.
 
 ### If you use dbFlux
@@ -66,86 +76,77 @@ REST mode was not part of a 3.3.x release. If you used it from the development b
 
 ## Basic adjustments
 
-If you want to migrate from an old version to a new version, you have to do the following steps
+To move a project to a new version of dbFlow:
 
-1. pull the current dbFlow version from github
-2. Adjust the directory structure from top to bottom
+1. Update the submodule:
 
-!!! info "Important"
-
-    This means that you have to make the changes in the master branch and merge them through the stage branches to the development branch. This way, there is no new delta to be imported for these adjustments in the next release.
-
-    ```shell
-      # after the changes
-      $...@master: git commit -m "migrating dbFlow new structure"
-      $...@master: git push
-
-      # checkout user acceptence stage
-      $...@master: git checkout uac
-      $...@uac: git merge master
-      $...@uac: git push
-
-      # checkout user test stage
-      $...@uac: git checkout test
-      $...@test: git merge uac
-      $...@test: git push
-
-      # checkout user development stage
-      $...@test: git checkout develop
-      $...@develop: git merge test
-      $...@develop: git push
-
+    ```bash
+    git -C .dbFlow fetch --tags
+    git -C .dbFlow checkout 4.0.0
     ```
 
-## You need to look at
+2. Make the changes described on this page.
 
-### Sequence in processing the folders in version 3.3.0
+!!! info "Start at the production branch"
 
-- This is the first release which will handle the content of the `base` folder before the `init` folder
-> So you have to check the dependency on underlying files not to depent on files running inside `init` folder
+    Make the changes on `master` and merge them down through the stages to `develop`. Then they are not part of the next patch. For example, with the stages `uac` and `test`:
 
+    ```bash
+    # on master, after the changes
+    git add .
+    git commit -m "migrating to the new dbFlow version"
+    git push
 
+    git checkout uac
+    git merge master
+    git push
 
+    git checkout test
+    git merge uac
+    git push
 
-### Following changes in directory structure from 0.9.8 - stable to 1.0.0
+    git checkout develop
+    git merge test
+    git push
+    ```
 
-1. The folder `tables_ddl` becomes a subfolder of the folder `tables`.
-2. The directories `dml/pre` and `dml/post`, and `ddl/pre` and `ddl/post` become:
-    `dml/patch/pre` and `dml/patch/post`, and `ddl/patch/pre` and `ddl/patch/post`.
-3. In old versions there was the folder `source`. This is treated as plural now and must be renamed to `sources`.
+## Older versions { #you-need-to-look-at }
 
+### From 3.2.0 to 3.3.0 { #following-changes-in-directory-structure-from-320-stable-to-330 }
 
-### Following changes in build.env from 0.9.8 - stable to 1.0.0 have to be done
+<span id="sequence-in-processing-the-folders-in-version-330"></span>
 
-1. You have to store project mode inside build.env
-  ```shell
-    # Following values are valid: SINGLE, MULTI or FLEX
-    PROJECT_MODE=MULTI
-  ```
-2. When you want to use release.sh for nightlybuild, you have to name the build branch
-  ```shell
-    # Name of the branch, where release tests are build
-    BUILD_BRANCH=build
-  ```
+- **`base` runs before `init`**, in `ddl` as well as in `dml`. Files in `base` must not depend on files in `init`. If the data in one file depends on another file, use prefixes such as `010_`, because the files run in alphabetical order.
+- **Synonyms have their own folders**, `synonyms/private` and `synonyms/public`. You no longer have to put them into `ddl`.
 
-3. When you are using the generate changelog feature you have to adjust the following vars
-  ```shell
-    # Generate a changelog with these settings
-    # When template.sql file found in reports/changelog then it will be
-    # executed on apply with the CHANGELOG_SCHEMA .
-    # The changelog itself is structured using INTENT_PREFIXES to look
-    # for in commits and to place them in corresponding INTENT_NAMES inside
-    # the file itself. You can define a regexp in TICKET_MATCH to look for
-    # keys to link directly to your ticketsystem using TICKET_URL
-    CHANGELOG_SCHEMA=schema_name
-    INTENT_PREFIXES=( Feat Fix )
-    INTENT_NAMES=( Features Fixes )
-    INTENT_ELSE="Others"
-    TICKET_MATCH="[A-Z]\+-[0-9]\+"
-    TICKET_URL="https://url-to-your-issue-tracker-like-jira/browse"    
-  ```
+### From 0.9.8 to 1.0.0: folders { #following-changes-in-directory-structure-from-098-stable-to-100 }
 
-### Following changes in directory structure from 3.2.0 - stable to 3.3.0
+| Old | New |
+|---|---|
+| `tables_ddl` | `tables/tables_ddl` |
+| `ddl/pre`, `ddl/post` | `ddl/patch/pre`, `ddl/patch/post` |
+| `dml/pre`, `dml/post` | `dml/patch/pre`, `dml/patch/post` |
+| `source` | `sources` |
 
-1. The Folder `dml/base` is now executed prior `dml/init`. Files inside base directory are meant to run each time they are touched. If there is data depending on other data, you should provide a prefix to the files. Because all file are run in order.
-2. You have now the option to place synonyms in specific folders `synonyms/private` and `synoynms/public`. So you do not have to put them as ddl files anymore.
+### From 0.9.8 to 1.0.0: build.env { #following-changes-in-buildenv-from-098-stable-to-100-have-to-be-done }
+
+Add these variables to `build.env`:
+
+```bash
+# SINGLE, MULTI or FLEX
+PROJECT_MODE=MULTI
+
+# the branch for release tests, if you use release.sh --build
+BUILD_BRANCH=build
+```
+
+If you use changelogs, add these too. [Configuration](configuration.md#buildenv) explains them:
+
+```bash
+CHANGELOG_SCHEMA=schema_name
+INTENT_PREFIXES=( Feat Fix )
+INTENT_NAMES=( Features Fixes )
+INTENT_ELSE="Others"
+TICKET_MATCH="[A-Z]\+-[0-9]\+"
+TICKET_URL="https://url-to-your-issue-tracker-like-jira/browse"
+```

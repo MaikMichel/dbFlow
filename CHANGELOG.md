@@ -68,6 +68,7 @@
 - Upd: **dbFlux users:** dbFlux 5.7.1 and older are not fully compatible with dbFlow 4.0.0; update dbFlux to 6.0.0 as soon as it is available (REST mode needs it anyway). Until then, in SINGLE projects keep the `db/` folder name equal to `DB_APP_USER` and remove `dbFlux_<SCHEMA>_PWD` secrets, and when dbFlow rejects an `apply.env` written by "dbFlux: Convert to dbFlow", move it away and run `.dbFlow/setup.sh --apply`. See docs/migrating.md (If you use dbFlux) #149
 - Fix: `setup.sh` writes `SQLCLI=sql` when `sqlcl` is given, in the wizard or as `wiz_sqlcli`: the executable of SQLcl is `sql`. The dbFlux 5.7.1 wizard offers `sqlcl`, and such a project could not install or deploy #153
 - Upd: Docs corrected for 4.0.0: an init deployment clears the schemas only with `CLEAR_SCHEMA_ON_INIT=YES` (the help of `build.sh` says so too), one folder order list as in `lib.sh` (docs/concept.md), the current wizard questions, and "project mode" with `SINGLE`, `MULTI` and `FLEX` everywhere, also in the `setup.sh` wizard #155
+- Upd: Docs: new navigation (Start, Concept, Tutorials, Guides, Reference) and a start page with a path for developers and one for people who run deployments; all pages rewritten in short sentences with tables and examples. All page addresses and section links stay valid #155
 
 ## [3.3.1 - 2025-03-10]
 - Fix: Remove first line in apply.env when obfuscating DB_APP_PWD

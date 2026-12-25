@@ -1,13 +1,24 @@
-## Generating Changelogs
+# Features { #features }
 
-With dbFlow you have the possibility to create changelogs automatically. These are based on the commit messages of the commits that lead to a patch. The changelog file itself is kept as markdown. Additionally the changelog can be automatically processed (uploaded to the DB) during the deployment if there is a subdirectory named changelog in the reports-folder.
+| Feature | Use it when you want to |
+|---|---|
+| [Changelogs](#generating-changelogs) | get a list of changes from your commit messages |
+| [Release notes](#generating-release-notes) | ship texts you wrote yourself with a release |
+| [Maintenance page](#switching-off-the-applications) | show users a page of your own during a deployment |
+| [MS Teams notification](#ms-teams-notification) | get a message after a deployment |
+| [Variables in hooks](#usage-of-environment-variables) | use your own settings in hook scripts |
+| [Coding agents](#working-with-coding-agents) | let Claude Code or Codex work in your project |
 
-### Configuration
+## Changelogs { #generating-changelogs }
 
-After creating the directory structure and environment files, the following variables were created in the build.env file.
+dbFlow can write a changelog from the commit messages of a release. If you like, it also stores it in a table of your database, so that your application can show it.
 
-```
-CHANGELOG_SCHEMA=<schema_name>
+### Switch it on { #configuration }
+
+Answer `Y` to the question about changelogs in the wizard. That adds these lines to `build.env`:
+
+```bash
+CHANGELOG_SCHEMA=demo
 INTENT_PREFIXES=( Feat Fix )
 INTENT_NAMES=( Features Fixes )
 INTENT_ELSE="Others"
@@ -15,12 +26,30 @@ TICKET_MATCH="[A-Z]\+-[0-9]\+"
 TICKET_URL="https://[your-jira-url]/browse"
 ```
 
-Their meaning and defaults are listed in [Configuration](configuration.md#buildenv).
+A commit message that starts with `Feat` then appears under "Features", one that starts with `Fix` under "Fixes", and all others under "Others". A ticket number such as `XYZ-71` becomes a link. [Configuration](configuration.md#buildenv) explains each variable.
 
+### What you get { #example }
 
-A template.sql file is stored in the ``reports/changelog`` directory by default. This file contains the code you have to change to upload this changelog as a clob to a target table.
+```md
+# Project XYZ - Changelog
 
-For example like this:
+## Version 1.2.3 (2022-04-08)
+
+### Features
+
+* Managing total revenues per corporations #XYZ-71 [View](https://your-own-jira-url-for-example.com/browse/XYZ-71)
+
+### Others
+
+* Add some unit tests
+* XYZ-74: Aliases in own table [View](https://your-own-jira-url-for-example.com/browse/XYZ-74)
+```
+
+The file is part of the artifact and is called `changelog_<mode>_<version>.md`.
+
+### Store it in the database { #changelog-in-the-database }
+
+If `reports/changelog/template.sql` exists, `apply.sh` runs it at the end of the deployment in `CHANGELOG_SCHEMA`. The wizard puts a template there. Adapt the part between `START custom code` and `END custom code` to your own table:
 
 ```sql
   /***********************************************
@@ -56,102 +85,21 @@ For example like this:
   /***********************************************
     -------     TEMPLATE END              -------
   ************************************************/
-
-
 ```
 
-### Example
+## Release notes { #generating-release-notes }
+
+Release notes are texts you write yourself, as Markdown files in `reports/release_notes`. The file names must start with `release_note_`:
+
+- An init release contains all of them, joined in alphabetical order.
+- A patch contains only the ones that changed.
+
+### Example { #example_1 }
+
+You work in sprints and write one file per sprint:
 
 ```md
-# Project XYZ - Changelog
-
-## Version 1.2.3 (2022-04-08)
-
-### Features
-
-* Changelogs and Version infos are now displayed
-* Emailfrom is included in ref_codes based on stage #XYZ-69 [View](https://your-own-jira-url-for-example.com/browse/XYZ-69)
-* Managing total revenues per corporations #XYZ-71 [View](https://your-own-jira-url-for-example.com/browse/XYZ-71)
-* Reporting Dashboard includes total revenues #XYZ-72 [View](https://your-own-jira-url-for-example.com/browse/XYZ-72)
-
-
-### Others
-
-* Add some unit tests
-* Application processes outsourced to package
-* Color Settings for VSCode
-* Fix Refresh Facetted Search after transaction occured
-* Refactored revenue_totals to be more testable
-* Set missing max length
-* Set plsql searchPath
-* XYZ-50: Changed Buttontext on confirm Email [View](https://your-own-jira-url-for-example.com/browse/XYZ-50)
-* XYZ-50: Update Email text of invitation [View](https://your-own-jira-url-for-example.com/browse/XYZ-50)
-* XYZ-74: Aliases in own table [View](https://your-own-jira-url-for-example.com/browse/XYZ-74)
-* XYZ-74: Nach Nachfrage aus bestehenden Supplier einen Alias machen [View](https://your-own-jira-url-for-example.com/browse/XYZ-74)
-```
-
-## Generating Release Notes
-
-Unlike changelogs, release notes are not generated from commit messages. Instead, they can be created as Markdown files. The release notes are stored as report templates in the `reports/release_notes` folder. In `init` mode, **dbFlow** concatenates all files beginning with the prefix `release_note_` into a single file. In `patch` mode, only the modified files are merged. The files are sorted alphabetically.
-
-### Configuration
-
-First, the `reports/release_notes` directory must be created. Additionally, **dbFlow** expects a `template.sql` file. This file is executed when the release is applied and must follow this structure:
-
-```sql
-  /***********************************************
-    -------     TEMPLATE START            -------
-    l_bin         >>> file content as blob
-    l_file_name   >>> filename
-  ************************************************/
-
-
-  Begin
-    dbms_output.put_line(gc_green||'File: ' || l_file_name ||gc_reset);
-    dbms_output.put_line(gc_green||'Blob: ' || dbms_lob.getlength(l_bin) ||gc_reset);
-  End;
-
-  /***********************************************
-    -------     TEMPLATE END              -------
-  ************************************************/
-
-```
-The easiest way to do this is to use VSCode with the [dbFlux](https://marketplace.visualstudio.com/items?itemName=MaikMichel.dbflow) plugin. Here you can then execute the command: `dbFlux: Add REPORT Type`.
-
-The code between Begin and End can be adapted according to your own wishes. This means that the release notes can be inserted into a corresponding target table during import.
-
-If the project mode is *MULTI* or *FLEX*, the variable `RELEASENOTES_SCHEMA` with the target schema must be defined in the `build.env` file. For example like this:
-
-```bash
-...
-RELEASENOTES_SCHEMA=todo_app
-...
-```
-
-You are now ready to write the actual release notes.
-
-### Example
-
-Let's assume you work in sprints. Then you could create the following files.
-
-reports/release_notes/release_note_sprint_1.md
-```md
-
-## Version 1.2 (22.08.2024)
-
-### Features
-
-- Add due date to task record
-- Add ability to check / uncheck tasks in classic report
-
-### Fixes
-
-- Fixed typo in modal dialog of task record
-```
-
-reports/release_notes/release_note_sprint_2.md
-```md
-
+<!-- reports/release_notes/release_note_sprint_2.md -->
 ## Version 1.3 (23.08.2024)
 
 ### Features
@@ -163,18 +111,43 @@ reports/release_notes/release_note_sprint_2.md
 - Fixed error when submitting by doubleclick
 ```
 
-In the case of an initial release, both files are copied together and processed by the `template.sql` file. And for a patch release 1.3.0, only the modified file `reports/release_notes/release_note_sprint_2.md` is passed through `template.sql`.
+The patch 1.3.0 then contains only `release_note_sprint_2.md`. An init release also contains `release_note_sprint_1.md`.
 
-> You can then determine how the header or footer looks in the possible target table for yourself by modifying the template.sql data.
+### Set it up { #configuration_1 }
 
-> You will always find the summarized ReleaseNotes file in the log directory.
+1. Create the folder `reports/release_notes`.
+2. Put a `template.sql` into it. `apply.sh` runs it with the joined file. This one only prints the name and size. Replace the code between `Begin` and `End`, for example to insert the text into a table:
+
+    ```sql
+      /***********************************************
+        -------     TEMPLATE START            -------
+        l_bin         >>> file content as blob
+        l_file_name   >>> filename
+      ************************************************/
 
 
-## Switching off the applications
+      Begin
+        dbms_output.put_line(gc_green||'File: ' || l_file_name ||gc_reset);
+        dbms_output.put_line(gc_green||'Blob: ' || dbms_lob.getlength(l_bin) ||gc_reset);
+      End;
 
-During installation all known APEX applications will be set to unavailable. This is done by APEX's own API apex_util.set_application_status. The content of the file .dbFlow/maintence.html will be displayed as a message to the end user. But you have the option to use your own maintence.html file. dbFlow will first try to read the apex/maintence.html file. If it is found, the content will be displayed as a message. Otherwise the one that exists in the .dbFlow directory.
+      /***********************************************
+        -------     TEMPLATE END              -------
+      ************************************************/
 
-### Example
+    ```
+
+3. In `MULTI` and `FLEX`, name the schema in `build.env`: `RELEASENOTES_SCHEMA=todo_app`.
+
+In VS Code, the command `dbFlux: Add REPORT Type` creates the folder and the template for you. The joined file is kept in the log folder of the deployment.
+
+## Maintenance page { #switching-off-the-applications }
+
+During a deployment, dbFlow sets the applications to unavailable, so that nobody works in a half installed release. <span id="rest-modules"></span>REST modules are unpublished for the same time.
+
+Users see the page `.dbFlow/maintence.html`. To show your own, create `apex/maintence.html` in your project. Mind the spelling of the file name.
+
+### Example { #example_2 }
 
 ```html
 <title>Site Maintenance</title>
@@ -199,104 +172,95 @@ During installation all known APEX applications will be set to unavailable. This
 </article>
 ```
 
-### REST modules
+The page is passed on as SQL text. That is why `@media` is written as `'||'@'||'media` here, and why you need HTML entities such as `&rsquo;` instead of a single quote.
 
-Additionally, all REST modules are also unpublished during an installation.
+## MS Teams notification { #ms-teams-notification }
 
-## MS Teams Notification
-
-After a deployment **dbFlow** is able to send a message to a Microsoft Teams hook. All you have to do is to provide the hook link set the variable TEAMS_WEBHOOK_URL.
+dbFlow can send a message to a Microsoft Teams channel after each successful deployment. Set the address of the incoming webhook in `apply.env`:
 
 ```bash
 TEAMS_WEBHOOK_URL=https://url-to-your-incoming-teams-webhook
 ```
 
-## Usage of environment variables
+## Variables in hooks { #usage-of-environment-variables }
 
-This section is about handing variables to your hook scripts. How dbFlow itself takes its settings and passwords from the environment, for example in a pipeline, is described in [Running in CI](deployment.md#running-in-ci).
+The [hooks](concept.md#hooks) in `.hooks` and `db/.hooks` can use variables. `VERSION` and `MODE` are always there. For others, list their names in `apply.env`, separated by colons:
 
-In addition to the installation mode (`MODE`) and the currently installed version (`VERSION`), you can use your own environment variables within the global hook SQL scripts from dbFlow 3.2 onwards.
-To be able to use environment variables, these must exist and be made known to dbFlow. For this purpose, dbFlow reads the variable `VAR_LIST`. As of version 3.2, this is generated in the apply.env file or can be added manually.
-
-
-```shell
-...
-# List of Environment Vars to inject into global hooks, separated by colons
+```bash
 VAR_LIST="STAGE:DEPOT_PATH"
 ```
 
-While dbFlow prepares the call of the global hooks, these are defined by SQLplus/SQLcl.
-
-
-> ```sql
-> -- Example to show, how dbFlow prepars a var. You don't have to do this on your own
-> define LOG_PATH="${LOG_PATH}" "UNDEFINED"
-> ```
-
-You can then use the variables in your hook scripts.
+In the hook, write a `^` in front of the name:
 
 ```sql
-PROMPT ********************************************************************
-PROMPT * VERSION:    ^VERSION
-PROMPT * MODE:       ^MODE
-PROMPT * STAGE:      ^STAGE
-PROMPT * DEPOT_PATH: ^DEPOT_PATH
-PROMPT ********************************************************************
+prompt * VERSION:    ^VERSION
+prompt * MODE:       ^MODE
+prompt * STAGE:      ^STAGE
+prompt * DEPOT_PATH: ^DEPOT_PATH
 ```
-The output would look something like this
-> ```text
-> ********************************************************************
-> * VERSION:    1.2.3
-> * MODE:       patch
-> * STAGE:      develop
-> * DEPOT_PATH: ./_logs
-> ********************************************************************
-> ```
 
-## Working with coding agents
+The output in the log:
 
-Coding agents such as Claude Code or Codex can work in a **dbFlow** project with the same scripts you use. Two things help them do it the way dbFlow intends.
+```text
+* VERSION:    1.2.3
+* MODE:       patch
+* STAGE:      develop
+* DEPOT_PATH: ../_depot
+```
 
-### exec-sql.sh
+This is about your own scripts. How dbFlow takes its settings from the environment is described in [Running in CI](deployment.md#running-in-ci).
 
-`.dbFlow/exec-sql.sh` runs a SQL file or an inline statement against the database of the project's `apply.env`, connecting exactly as `apply.sh` does: same stored passwords, same proxy and project mode rules, same [environment overrides](deployment.md#environment-overrides-applyenv). An agent (or you) uses it to compile a unit or run a query without building a `sqlplus` or `sql` command line:
+## Working with coding agents { #working-with-coding-agents }
+
+Coding agents such as Claude Code or Codex use the same scripts as you. Two things help them: a script for single SQL statements, and instructions called **agent skills**.
+
+### exec-sql.sh { #exec-sqlsh }
+
+`exec-sql.sh` runs one file or one statement in a schema. You can use it yourself too:
 
 ```bash
-$ .dbFlow/exec-sql.sh <schema> db/<schema>/sources/packages/my_package.pkb
-$ .dbFlow/exec-sql.sh <schema> "select count(*) from my_table;"
+.dbFlow/exec-sql.sh demo db/demo/sources/packages/my_package.pkb
+.dbFlow/exec-sql.sh demo "select count(*) from my_table;"
 ```
 
-`<schema>` is a folder under `db/`. The exit code is the SQL client's. It works over SQL*Net only, not in REST mode. Without a terminal it runs in [CI mode](deployment.md#ci-mode), so it never waits for a password.
+- The first argument is a folder below `db/`.
+- It connects in the same way as `apply.sh`: with the same `apply.env`, passwords and [environment variables](deployment.md#environment-overrides-applyenv).
+- The exit code is the one of the SQL client.
+- It works over SQL*Net only, not in REST mode.
+- Without a terminal it is in [CI mode](deployment.md#ci-mode) and never waits for a password.
 
-### Installing the agent skills
+### Installing the agent skills { #installing-the-agent-skills }
 
 ```bash
-$ .dbFlow/setup.sh --agents                # asks for the targets, default both
-$ .dbFlow/setup.sh --agents claude,codex   # claude, codex or both, without asking
+.dbFlow/setup.sh --agents                # asks for which agent
+.dbFlow/setup.sh --agents claude,codex   # for both, without asking
 ```
 
-It installs three **agent skills**, copied from `.dbFlow/docs/agents/skills/`:
+This installs three skills:
 
 | Skill | For | Scripts |
-|-------|-----|---------|
+|---|---|---|
 | `dbflow-exec-sql` | run SQL or PL/SQL, compile a unit, query the database | `exec-sql.sh` |
-| `dbflow-build` | list a patch's files, build an artifact, make a release | `build.sh`, `release.sh` |
+| `dbflow-build` | list the files of a patch, build an artifact, make a release | `build.sh`, `release.sh` |
 | `dbflow-apply` | deploy an artifact to the development database | `apply.sh` |
 
-The target decides where they go:
-
-| Target | Skills | Routing block |
-|--------|--------|---------------|
+| Target | Skills go to | Instructions go to |
+|---|---|---|
 | `claude` (Claude Code) | `.claude/skills/` | `CLAUDE.md` |
-| `codex` (Codex and other `AGENTS.md` agents) | `.agents/skills/` | `AGENTS.md` |
+| `codex` (Codex and others that read `AGENTS.md`) | `.agents/skills/` | `AGENTS.md` |
 
-The **routing block** is a short block between `<!-- dbFlow:BEGIN skills -->` and `<!-- dbFlow:END skills -->` that tells the agent which skill to use for which task. A missing `CLAUDE.md` or `AGENTS.md` is created; in an existing one only the block is replaced, the rest of the file stays as it is. When one file is a link to the other, the block is written once. In CI mode, `--agents` without a value installs both.
+**What the skills allow**
 
-The skills carry guardrails: `dbflow-apply` deploys only to the development database of the project's own `apply.env` and asks before any other instance, and before an init with `CLEAR_SCHEMA_ON_INIT=YES`. `dbflow-build` runs `release.sh` only after you said yes to that run, naming source, target and version, and never picks the version itself.
+- `dbflow-apply` deploys only to the development database in the `apply.env` of the project. It asks you before it uses another instance, and before an init with `CLEAR_SCHEMA_ON_INIT=YES`.
+- `dbflow-build` runs `release.sh` only after you agreed to that run with its source, target and version. It never chooses the version itself.
 
-Each skill carries the dbFlow version it came with. After updating the submodule, run `setup.sh --agents` again to refresh the copies; `build.sh` and `exec-sql.sh` warn while an installed copy is from another dbFlow version.
+These are instructions to the agent, not a technical barrier. What an agent can really do is decided by the database user in `apply.env`.
 
-### Removing the agent skills
+**What happens to CLAUDE.md and AGENTS.md:** dbFlow adds a short block that tells the agent which skill to use, the **routing block**. It stands between `<!-- dbFlow:BEGIN skills -->` and `<!-- dbFlow:END skills -->`. The rest of the file stays as it is. If the file does not exist, it is created. If one file is a link to the other, the block is written once.
+
+**After an update of dbFlow**, run `setup.sh --agents` again. `build.sh` and `exec-sql.sh` warn you while the skills are from another version. In CI mode, `--agents` without a value installs both.
+
+### Removing the agent skills { #removing-the-agent-skills }
 
 There is no uninstall command. To remove the skills by hand, in the project root:
 
