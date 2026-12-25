@@ -493,6 +493,42 @@ for conn_mode in SQLNET REST; do
     "ERROR when setting" "${result}"
 done
 
+#########################################
+# An artifact whose schemas are unknown (#160): no build.env in the instance
+# and none in the artifact used to install nothing and report success
+#########################################
+
+project="${WORK}/no_build_env"
+make_project "${project}" SQLNET t1
+rm "${project}/build.env"
+result="$(run_apply "${project}")"
+assert_eq "no build.env: the deployment fails" "1" "${result%%|*}"
+assert_contains "no build.env: the message names it" "build.env" "${result}"
+assert_contains "no build.env: recorded as failure" "failure" "$(cat "${project}/version.md" 2>/dev/null)"
+assert_eq "no build.env: nothing runs in the database" "" "$(cat "${WORK}/stub.log")"
+
+project="${WORK}/unknown_schema"
+make_project "${project}" SQLNET t1
+sed 's/^APP_SCHEMA=.*/APP_SCHEMA=other/' "${project}/build.env" > "${project}/build.env.new"
+mv "${project}/build.env.new" "${project}/build.env"
+result="$(run_apply "${project}")"
+assert_eq "install file of an unknown schema: the deployment fails" "1" "${result%%|*}"
+assert_contains "install file of an unknown schema: the message names the file" "db/app/init_app_1.0.0.sql" "${result}"
+assert_eq "install file of an unknown schema: nothing runs in the database" "" "$(cat "${WORK}/stub.log")"
+
+#########################################
+# An absolute DEPOT_PATH (#162)
+#########################################
+
+project="${WORK}/absolute_depot"
+make_project "${project}" SQLNET t1
+mv "${project}/_depot" "${WORK}/abs_depot"
+sed "s|^DEPOT_PATH=.*|DEPOT_PATH=${WORK}/abs_depot|" "${project}/apply.env" > "${project}/apply.env.new"
+mv "${project}/apply.env.new" "${project}/apply.env"
+result="$(run_apply "${project}")"
+assert_eq "absolute DEPOT_PATH: apply.sh finds and installs the artifact" "0" "${result%%|*}"
+assert_contains "absolute DEPOT_PATH: the install file runs" "init_app_1.0.0.sql" "$(cat "${WORK}/stub.log")"
+
 echo
 echo "${passes} passed, ${failures} failed"
 [[ ${failures} -eq 0 ]]

@@ -338,7 +338,7 @@ function setup_env() {
   table_set=()
 
   # folder outside git repo
-  depotpath="$(pwd)/$DEPOT_PATH/$branch"
+  depotpath="$(get_depot_dir)/$branch"
   targetpath="${depotpath}"/${mode}_${version}
   sourcepath="."
 
@@ -1251,7 +1251,7 @@ function check_push_to_depot() {
   local current_path=$(pwd)
 
   # go to depot
-  cd "$(pwd)/$DEPOT_PATH"
+  cd "$(get_depot_dir)"
 
   # is this a git repo with a remote?
   if [[ -d ".git" ]] && [[ -n "$(git remote)" ]]; then

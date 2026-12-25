@@ -2,6 +2,8 @@
 -- Source definition: install.def
 
 set define off
+set serveroutput on size unlimited
+set linesize 1000
 
 
 prompt >> Executing rest_compile_logs.sql

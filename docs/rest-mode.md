@@ -39,10 +39,9 @@ The endpoints and the rules for other clients are described in the readme of res
 | `TRUE` (default) | `db/_setup/rest_compile/install.sql` (OAuth mode) |
 | `FALSE` | `db/_setup/rest_compile/install_no_oauth.sql` (token-only mode) |
 
-**2. Run it in the target schema**, either in SQL Workshop > SQL Scripts > Upload and run, or with SQLcl or SQL*Plus connected as that schema. In SQLcl and SQL*Plus, switch on the output first. Otherwise you do not see the lines you need in the next step, or they are cut in two:
+**2. Run it in the target schema**, either in SQL Workshop > SQL Scripts > Upload and run, or with SQLcl or SQL*Plus connected as that schema:
 
 ```sql
-set serveroutput on linesize 500
 @db/_setup/rest_compile/install.sql
 ```
 

@@ -177,7 +177,8 @@ project="$(make_project "DB_APP_PWD=\"!${unwrapped}\"
 DB_ADMIN_PWD=\"!${wrapped}\"")"
 out="$(unset DB_APP_PWD DB_ADMIN_PWD; in_lib "${project}" 'source_apply_env; echo "went on"')"
 assert_contains "an older password wrapped after 76 characters stops the script, naming its first line" \
-  "./apply.env:2: DB_ADMIN_PWD=\"!${wrapped%%$'\n'*}" "${out}"
+  "./apply.env:2: DB_ADMIN_PWD" "${out}"
+if [[ "${out}" != *"${wrapped%%$'\n'*}"* ]]; then pass "and does not show the password"; else fail "and does not show the password"; fi
 assert_not_contains "an older password wrapped after 76 characters: nothing runs after the error" "went on" "${out}"
 
 #########################################

@@ -613,7 +613,7 @@ function copytopath() {
 
   echo "After changing your database connection you just have to execute:"
   if [[ $(normalize_conn_mode "${CONN_MODE:-SQLNET}") == "SQLNET" ]]; then
-    printf "${YELLOW}.dbFlow/setup.sh install${NC}\n"
+    printf "${YELLOW}.dbFlow/setup.sh --install${NC}\n"
     echo "to install your base dependencies"
   else
     echo ".dbFlow/setup.sh --install is only available with CONN_MODE=SQLNET"
