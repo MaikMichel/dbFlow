@@ -254,6 +254,8 @@ The files in `ddl/init` and `dml/init` are not part of a patch.
 
 A hook is a script that runs before (`pre`) or after (`post`) a deployment or a part of it, whether it changed or not. Use hooks for work that belongs to every deployment, such as generating table APIs, granting rights or compiling a schema.
 
+The [hooks tutorial](tutorial-hooks.md) builds three of them.
+
 **A minimal example:** this file runs at the end of every deployment, in the schema `demo`:
 
 ```sql

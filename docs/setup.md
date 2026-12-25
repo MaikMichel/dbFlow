@@ -263,7 +263,7 @@ Quote a value with spaces or special characters, and quote it **as a whole**.
 
 ```bash
 # rejected                                      # write instead
-DEPOT_PATH=$(pwd)/../depot                      DEPOT_PATH=/home/me/projects/depot
+DEPOT_PATH=$(pwd)/../depot                      DEPOT_PATH=../depot
 APP_SCHEMA="${PROJECT}"_app                     APP_SCHEMA="${PROJECT}_app"
 PORTS=( [I]=8080 )                              PORTS=( [0]=8080 )
 TIMEOUT=$[60*5]                                 TIMEOUT=300

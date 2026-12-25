@@ -11,7 +11,7 @@
 
 ## Changelogs { #generating-changelogs }
 
-dbFlow can write a changelog from the commit messages of a release. If you like, it also stores it in a table of your database, so that your application can show it.
+dbFlow can write a changelog from the commit messages of a release. If you like, it also stores it in a table of your database, so that your application can show it. The tutorial [Changelog and release notes](tutorial-changelog.md) shows both step by step.
 
 ### Switch it on { #configuration }
 
@@ -31,18 +31,18 @@ A commit message that starts with `Feat` then appears under "Features", one that
 ### What you get { #example }
 
 ```md
-# Project XYZ - Changelog
+# Changelog
 
-## Version 1.2.3 (2022-04-08)
+## 1.2.3 (2026-12-25)
 
 ### Features
 
-* Managing total revenues per corporations #XYZ-71 [View](https://your-own-jira-url-for-example.com/browse/XYZ-71)
+* total revenue per customer #XYZ-71 [View](https://jira.example.com/browse/XYZ-71)
 
 ### Others
 
 * Add some unit tests
-* XYZ-74: Aliases in own table [View](https://your-own-jira-url-for-example.com/browse/XYZ-74)
+* XYZ-74: aliases in their own table [View](https://jira.example.com/browse/XYZ-74)
 ```
 
 The file is part of the artifact and is called `changelog_<mode>_<version>.md`.
@@ -212,7 +212,7 @@ This is about your own scripts. How dbFlow takes its settings from the environme
 
 ## Working with coding agents { #working-with-coding-agents }
 
-Coding agents such as Claude Code or Codex use the same scripts as you. Two things help them: a script for single SQL statements, and instructions called **agent skills**.
+Coding agents such as Claude Code or Codex use the same scripts as you. Two things help them: a script for single SQL statements, and instructions called **agent skills**. There is also a [tutorial](tutorial-agents.md).
 
 ### exec-sql.sh { #exec-sqlsh }
 

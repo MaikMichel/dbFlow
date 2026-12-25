@@ -41,7 +41,7 @@ This page lists every variable of a dbFlow project. They are in two files, both 
 | Variable | Meaning | Default |
 |----------|---------|---------|
 | `CONN_MODE` | Connection mode: `SQLNET` or `REST` (see [REST mode](rest-mode.md); `REST` needs a SINGLE project) | `SQLNET` |
-| `DEPOT_PATH` | Path to the depot the artifacts are written to and read from (see [Depot](concept.md#depot)) | `_depot` in the wizard |
+| `DEPOT_PATH` | Path to the depot the artifacts are written to and read from, relative to the project or instance directory (see [Depot](concept.md#depot)) | `_depot` in the wizard |
 | `STAGE` | Stage of this instance, the branch whose artifacts it deploys (`develop`, `test`, `master`, ...) | `develop` in the wizard |
 | `SQLCLI` | The SQL client that runs the scripts: `sqlplus` or `sql` (SQLcl) | `sqlplus` in the wizard |
 | `LOG_PATH` | Path the logs and the installed files of each deployment are kept in, below the version and `success` or `failure` | `_logs` |
