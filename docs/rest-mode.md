@@ -18,6 +18,8 @@ flowchart LR
 3. Copy the lines it prints into `apply.env`.
 4. Build and apply as usual.
 
+The [REST tutorial](tutorial-rest.md) goes through these steps with an example.
+
 **Limit:** REST mode works for `SINGLE` projects only, because rest_compile runs everything in the one schema it is installed in. `setup.sh` refuses `REST` for the other project modes.
 
 The endpoints and the rules for other clients are described in the readme of rest_compile: [Client contract](https://github.com/MaikMichel/dbFlow/blob/4.0.0/scripts/setup/rest_compile/readme.md#client-contract) (also `db/_setup/rest_compile/readme.md` in your project).
@@ -37,7 +39,12 @@ The endpoints and the rules for other clients are described in the readme of res
 | `TRUE` (default) | `db/_setup/rest_compile/install.sql` (OAuth mode) |
 | `FALSE` | `db/_setup/rest_compile/install_no_oauth.sql` (token-only mode) |
 
-**2. Run it in the target schema**, either in SQL Workshop > SQL Scripts > Upload and run, or with SQLcl or SQL*Plus connected as that schema.
+**2. Run it in the target schema**, either in SQL Workshop > SQL Scripts > Upload and run, or with SQLcl or SQL*Plus connected as that schema. In SQLcl and SQL*Plus, switch on the output first. Otherwise you do not see the lines you need in the next step, or they are cut in two:
+
+```sql
+set serveroutput on linesize 500
+@db/_setup/rest_compile/install.sql
+```
 
 **3. Copy the lines it prints into `apply.env`:**
 

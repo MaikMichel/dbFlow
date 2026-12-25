@@ -286,6 +286,8 @@ With `--build`, nothing is released. `release.sh` builds what you need to test t
 
 ## Running in CI { #running-in-ci }
 
+The [CI tutorial](tutorial-ci.md) contains a complete workflow for GitHub Actions.
+
 In a pipeline nobody can answer a question, and passwords come from the pipeline, not from a file. A deployment job needs no more than this:
 
 ```bash

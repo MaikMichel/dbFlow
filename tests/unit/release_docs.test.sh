@@ -56,6 +56,13 @@ assert_true "nav: Start, Concept, Tutorials, Guides, Reference" in_order "${DBFL
   '^ *- FAQ: faq\.md' \
   '^ *- Migrating: migrating\.md'
 
+# --- tutorials: every page is in the nav and on the overview ---------------
+for page in "${DOCS}"/tutorial-*.md; do
+  page=$(basename "${page}")
+  assert_true "nav: lists ${page}" file_has "${DBFLOW_DIR}/mkdocs.yml" ": ${page/./\\.}\$"
+  assert_true "tutorial.md: links ${page}" file_has "${DOCS}/tutorial.md" "\\(${page/./\\.}\\)"
+done
+
 # --- configuration.md ----------------------------------------------------
 CONF="${DOCS}/configuration.md"
 assert_true "configuration.md: build.env and apply.env sections" in_order "${CONF}" '^## build\.env' '^## apply\.env'

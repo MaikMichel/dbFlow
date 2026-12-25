@@ -15,8 +15,8 @@ flowchart LR
 |---|---|
 | Install dbFlow and create a project: the steps below | Understand [how a release travels](concept.md#git-flow-to-db) and what the [depot](concept.md#depot) is |
 | Learn [where which file goes](concept.md#smartfs) | [Build and apply](deployment.md) releases |
-| Build the todo app in the [tutorial](tutorial.md) | Deploy [from a CI pipeline](deployment.md#running-in-ci) |
-| Use [hooks](concept.md#hooks), [changelogs](features.md#generating-changelogs) and [coding agents](features.md#working-with-coding-agents) | Deploy over HTTPS with [REST mode](rest-mode.md), without SQL*Net |
+| Do the [first tutorial](tutorial-first-project.md) with the todo app, then [change a table](tutorial-patch.md) | Release [through the stages](tutorial-release.md), or from a [CI pipeline](tutorial-ci.md) |
+| Use [hooks](tutorial-hooks.md), [changelogs](tutorial-changelog.md) and [coding agents](tutorial-agents.md) | Deploy over HTTPS with [REST mode](tutorial-rest.md), without SQL*Net |
 | Look up a [question of the wizard](setup.md#generate-project) | Look up a [variable](configuration.md) |
 
 Coming from an older version? Read [Upgrading to 4.0.0](migrating.md#upgrading-to-400) first.
@@ -90,6 +90,6 @@ Your database and your project folder are ready. Put your first table into `db/d
 .dbFlow/build.sh --init --version 0.1.0 --apply
 ```
 
-The [tutorial](tutorial.md) goes on from here with a complete application.
+The [tutorials](tutorial.md) show each main feature with a complete application.
 
 For the daily work we recommend VS Code with the extension [dbFlux](https://marketplace.visualstudio.com/items?itemName=MaikMichel.dbflow). It compiles single files into your development database and exports APEX applications into the project folders.

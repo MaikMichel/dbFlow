@@ -3,7 +3,15 @@ nav:
     - Start: start.md
     - Concept: concept.md
     - Tutorials:
-        - A first application: tutorial.md
+        - Overview: tutorial.md
+        - 1. First project: tutorial-first-project.md
+        - 2. Changing a table: tutorial-patch.md
+        - 3. Releasing through the stages: tutorial-release.md
+        - 4. Hooks: tutorial-hooks.md
+        - 5. Changelog and release notes: tutorial-changelog.md
+        - 6. REST mode: tutorial-rest.md
+        - 7. CI pipeline: tutorial-ci.md
+        - 8. Coding agents and exec-sql.sh: tutorial-agents.md
     - Guides:
         - Setup: setup.md
         - How to deploy: deployment.md
